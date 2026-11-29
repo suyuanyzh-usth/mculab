@@ -30,3 +30,7 @@ certs/
 *.tgz
 *.tar.gz
 release/
+
+# 本地调试脚本与截图（不进版本库）
+.tmp/
+.dbg*.*

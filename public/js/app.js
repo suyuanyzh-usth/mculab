@@ -153,15 +153,33 @@ function applySiteInfo(info) {
     regTab.title = allow ? '' : '教师已关闭自助注册';
     const noInp = regForm.querySelector('input[name=studentNo]');
     const clsInp = regForm.querySelector('input[name=className]');
-    const needRoster = info.requireRoster !== false;
-    if (noInp) noInp.required = needRoster;
-    if (clsInp) clsInp.required = needRoster;
+    const nameInp = regForm.querySelector('input[name=name]');
+    /*
+     * 必填项由服务端下发的"匹配项模式"决定，而不是一律把学号设成必填：
+     * 名单只有"班级+姓名"（教务直接导出的那种）时，学号根本不存在，
+     * 强制必填等于把所有人都挡在门外。
+     */
+    const needNo = info.needStudentNo === true;
+    const needCls = info.needClassName === true;
+    const needName = info.needName === true;
+    if (noInp) {
+      noInp.required = needNo;
+      noInp.placeholder = needNo ? '教师名单中的学号' : '可留空（本校名单未收录学号）';
+    }
+    if (clsInp) clsInp.required = needCls;
+    if (nameInp) {
+      nameInp.required = needName;
+      nameInp.placeholder = needName ? '必须与教师名单一致' : '真实姓名';
+    }
+    // 不要求学号时，"登录账号建议用学号"这句就不成立了，换个说法
+    const unameInp = regForm.querySelector('input[name=username]');
+    if (unameInp) unameInp.placeholder = needNo ? '建议使用学号' : '自己设一个（如姓名拼音）';
     const hint = regForm.querySelector('.hint');
     if (hint) {
       hint.innerHTML = !allow
         ? '当前已关闭自助注册，请使用教师下发的账号密码登录。'
-        : needRoster
-          ? '只有教师已导入名单中的「学号 + 班级」才能注册；若提示不在名单中，请联系教师。'
+        : info.registerHint
+          ? info.registerHint
           : '当前允许自由注册，学号可留空（教师可在后台开启名单校验）。';
     }
     if (!allow && !regForm.classList.contains('hidden')) {
@@ -366,6 +384,13 @@ function bindAuth() {
 /* ================================================================ 进入应用 */
 async function enterApp(user, opts = {}) {
   state.user = user;
+  /*
+   * 调试入口：把应用状态挂到 window 上。
+   * 教师/学生在控制台里可以查 state.sim.devices、state.cpu.pc 等，
+   * 排查"灯不亮/没现象"这类问题时比截图猜快得多（本项目就靠它定位过
+   * 595 输出没有参与电平判定的 bug）。只读用途，不影响业务逻辑。
+   */
+  try { window.__mculab = state; } catch { }
   try { sessionStorage.setItem('mculab.tabAuthed', '1'); } catch { }
   armUnloadGuard(true);
   $('#authView').classList.add('hidden');

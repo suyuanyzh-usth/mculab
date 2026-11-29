@@ -1175,8 +1175,11 @@ function pinDots(part, highlight = null) {
     /*
      * 视觉上的点很小（1.6），但在它上面盖一个 r=6 的透明圆当点击热区。
      * 只缩点不加热区的话，连线模式里根本点不中引脚（尤其 DIP-40 这种密排）。
+     * 点本身带上 data-part/data-pin，是为了让"连线时鼠标悬停到引脚"能高亮它
+     * （见 view-circuit 的 setPinHover）——只靠热区圆是没法改样式的（透明）。
      */
-    s += `<circle cx="${x}" cy="${y}" r="${hl ? 3.4 : 1.6}"
+    s += `<circle class="pin-dot" data-part="${part.id}" data-pin="${i}"
+           cx="${x}" cy="${y}" r="${hl ? 3.4 : 1.6}"
            fill="${hl ? C.accent : '#ffffff'}" stroke="${hl ? C.accent : C.pin}" stroke-width="1" pointer-events="none"/>`;
     s += `<circle class="pin-hit" data-part="${part.id}" data-pin="${i}" cx="${x}" cy="${y}" r="6"
            fill="transparent" stroke="none"/>`;

@@ -217,6 +217,17 @@ const CASES = [
   {
     id: 'spi_595', preset: 'spi_595', cycles: 3_500_000,
     name: '实验十三 SPI 驱动 74HC595',
+    /*
+     * 每 6000 周期采一次"8 只 LED 的亮灭位图"，用来验证流水效果。
+     * 采样放在 onSlice 里，而不是只看最后一帧 —— 只看末帧无法区分
+     * "一直在亮同一只"和"真的在流水"。
+     */
+    onSlice(env) {
+      const leds = findPart(env.sch, 'led_s');
+      let bits = 0;
+      leds.forEach((p, i) => { if (env.sim.devices.get(p.id)?.on) bits |= (1 << i); });
+      (env._ledSamples || (env._ledSamples = [])).push(bits);
+    },
     check(env, obs) {
       const ev = env.cpu.events;
       const sck = ev.filter(e => e.v === 1).length;
@@ -225,6 +236,20 @@ const CASES = [
       ok('移位时钟有大量上升沿（≥16）', sck >= 16, `上升沿 ${sck}`);
       ok('74HC595 并行输出发生改变', st.out !== 0xFF && st.out !== 0, `out=${hx(st.out)}`);
       ok('锁存后驱动 LED', st.sr !== 0, `sr=${hx(st.sr)}`);
+
+      /*
+       * 关键补充：以前这里只检查 595 内部寄存器，所以"寄存器在移、LED 一个都不亮"
+       * 这种最容易被学生发现的问题反而测不出来（Q 输出没接进电平判定，
+       * 网络永远读成悬空高）。现在直接查 LED 器件状态。
+       */
+      const leds = findPart(env.sch, 'led_s');
+      const samples = env._ledSamples || [];
+      const litCounts = samples.map(v => dipCount(v));
+      const maxLit = Math.max(0, ...litCounts);
+      const distinct = new Set(samples.filter(v => v !== 0)).size;
+      ok('8 只 LED 中有被点亮的', maxLit >= 1, `最多同时亮 ${maxLit} 只，采样 ${samples.length} 次`);
+      ok('点亮位置随时间变化（流水效果）', distinct >= 2, `出现过 ${distinct} 种点亮组合`);
+      ok('任意时刻不会全亮全灭（单点流水）', maxLit <= 2, `最多同时亮 ${maxLit} 只`);
     }
   },
   {
@@ -391,7 +416,7 @@ for (const c of CASES) {
     const r = env.cpu.loadHex(fs.readFileSync(hexPath, 'utf8'));
     if (!r.loaded) throw new Error('HEX 未载入');
     env.sim.refresh();
-    const obs = runAndObserve(env, c.cycles, c.slice || 6000);
+    const obs = runAndObserve(env, c.cycles, c.slice || 6000, c.onSlice ? (e) => c.onSlice(e) : null);
     out.push(`  ${c.name}  (${c.preset}, ${r.loaded}B, ${(c.cycles / 921600).toFixed(1)}s 仿真)`);
     c.check(env, obs);
     ok('无未定义操作码', (env.cpu.undefinedOpcode || []).length === 0,

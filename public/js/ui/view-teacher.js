@@ -115,9 +115,32 @@ async function loadSettings() {
     const pf = s.platform || {};
     $('#chkRequireRoster').checked = pf.requireRoster !== false;
     $('#chkAllowRegister').checked = pf.allowSelfRegister !== false;
+    const selMatch = $('#selRosterMatch');
+    if (selMatch) selMatch.value = pf.rosterMatch || 'auto';
+    renderRosterHint(pf);
     $('#siteNameInput').value = pf.siteName || '';
     $('#announceInput').value = pf.announce || '';
   } catch (e) { toast('设置加载失败：' + e.message, 'err'); }
+}
+
+/**
+ * 把"自动"解析成实际生效的匹配项，并说明名单现状。
+ * 教师看到的应该是"现在到底按什么核对"，而不是一个含义模糊的 auto。
+ */
+function renderRosterHint(pf) {
+  const box = $('#rosterMatchHint');
+  if (!box) return;
+  const eff = pf.rosterMatchEffective || 'no_cls';
+  const label = { no_cls: '学号 + 班级', cls_name: '班级 + 姓名', all: '学号 + 班级 + 姓名', never: '不校验' }[eff] || eff;
+  const autoNote = (pf.rosterMatch === 'auto' || !pf.rosterMatch)
+    ? `当前「自动」实际按 <b>${label}</b> 生效${pf.rosterHasStudentNo ? '（名单全员带学号）' : `（名单里有 ${pf.rosterMissingStudentNo || 0} 人没有学号）`}。`
+    : '';
+  const count = pf.rosterCount != null ? `已导入名单 <b>${pf.rosterCount}</b> 条。` : '';
+  box.innerHTML = `
+    ${autoNote}${count}<br>
+    两个勾选框都打开：只有名单内学生能注册（推荐）。<br>
+    关闭「名单匹配」：任何学生都能注册（学号可留空），适合公开课/试听。<br>
+    关闭「允许自助注册」：注册入口失效，学生只能用教师下发的账号密码登录。`;
 }
 
 async function loadTeacherQA() {
@@ -313,13 +336,29 @@ async function doImport() {
       }
     });
     const x = r.result;
+    const modeLabel = { no_cls: '学号 + 班级', cls_name: '班级 + 姓名', all: '学号 + 班级 + 姓名', never: '不校验' }[r.rosterMatch] || r.rosterMatch;
+    /*
+     * 名单里没有学号时（教务直接导出的班级名单很常见），是无法预建账号的，
+     * 学生只能自己注册。这里必须把这件事说清楚，否则教师会以为"导入失败"。
+     */
+    const onlyRoster = x.rosterOnly > 0
+      ? `<div class="small muted" style="margin-top:4px">
+           其中 <b>${x.rosterOnly}</b> 行没有学号，已只录入名单（不预建账号）；
+           这些学生请用「班级 + 姓名」自助注册。
+         </div>`
+      : '';
     $('#importResult').innerHTML = `
       <div class="diag-item ok"><b>导入完成</b>
-        新建 ${x.created} 人 · 更新 ${x.updated} 人 · 跳过 ${x.skipped} 人
+        新建 ${x.created} 人 · 更新 ${x.updated} 人 · 跳过 ${x.skipped} 人 · 仅入名单 ${x.rosterOnly || 0} 人
         ${x.errors?.length ? `<div class="err small">${x.errors.length} 条错误：${esc(x.errors.slice(0, 3).join('; '))}</div>` : ''}
+        ${onlyRoster}
+        <div class="small muted" style="margin-top:4px">
+          名单共 ${r.rosterCount} 条；当前注册校验按 <b>${esc(modeLabel)}</b> 匹配。
+        </div>
       </div>`;
-    toast(`导入完成：新增 ${x.created} 人`, 'ok');
+    toast(`导入完成：新建 ${x.created} 人，仅入名单 ${x.rosterOnly || 0} 人`, 'ok');
     await loadStudents(); await loadStats();
+    try { await loadSettings(); } catch { /* 刷新设置失败不影响导入结果 */ }
   } catch (e) { toast(e.message, 'err'); }
   finally { btn.classList.remove('busy'); }
 }
@@ -415,16 +454,19 @@ async function testLLM() {
 
 async function savePlatform() {
   try {
-    await api('/api/settings/platform', {
+    const r = await api('/api/settings/platform', {
       method: 'POST',
       body: {
         requireRoster: $('#chkRequireRoster').checked,
         allowSelfRegister: $('#chkAllowRegister').checked,
+        rosterMatch: $('#selRosterMatch') ? $('#selRosterMatch').value : 'auto',
         siteName: $('#siteNameInput').value.trim(),
         announce: $('#announceInput').value.trim()
       }
     });
     toast('平台设置已保存', 'ok');
+    // 保存后回读一次，让"当前实际生效的匹配项"立刻反映出来
+    try { await loadSettings(); } catch { /* 回读失败不影响已保存 */ }
     const info = await api('/api/info');
     document.title = info.siteName;
     $('#siteName').textContent = info.siteName;

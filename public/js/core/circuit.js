@@ -699,6 +699,23 @@ export class CircuitSim {
     }
     if (net.low) return 0;
     if (net.high) return 1;
+    /*
+     * 器件输出驱动。
+     *
+     * 这是"595 驱动 LED 完全没反应"的根因：74HC595 的 Q0..Q7 是推挽输出，
+     * 但旧版 netLevel 只认 CPU 引脚、按键拉低和电源，接在 Q 上的网络
+     * （Q + 电阻 + LED）里既没有 CPU 引脚也没有电源，于是永远落到最后那行
+     * "悬空 → 视为高"，不管移位寄存器里移进了什么，LED 都不动。
+     *
+     * 放在 CPU 判断之后：同一条网络上如果既有 CPU 引脚又有 595 输出（少见），
+     * 以 CPU 为准。OE 使能无效时返回 null（高阻），让网络按"没有人驱动"处理。
+     */
+    for (const m of net.members) {
+      const c = this.components.find(x => x.id === m.comp);
+      if (!c) continue;
+      const drv = this.deviceDrive(c, m.pin);
+      if (drv !== null && drv !== undefined) return drv;
+    }
     if (depth >= 4) return 1;
 
     // 通过无源器件（电阻 / 电感 / 排阻）把电平传到本网络
@@ -707,7 +724,12 @@ export class CircuitSim {
     for (const m of net.members) {
       const c = this.components.find(x => x.id === m.comp);
       if (!c) continue;
-      if (!/^(resistor|resistor_net|inductor)$/.test(c.type)) continue;
+      /*
+       * 注意要把 resistor_s（1 格高的紧凑电阻）也算进来：
+       * 74HC595 预设就是"Q → 470Ω → LED 阴极"，漏掉它的话阴极网络永远
+       * 读成"悬空高"，LED 一颗都不亮（这个漏项真实存在过）。
+       */
+      if (!/^(resistor|resistor_s|resistor_net|inductor)$/.test(c.type)) continue;
       for (const peer of this._passivePeers(c, m.pin)) {
         const ni = this.netlist.netOf(this.netlist.pinNet, c.id, peer);
         if (ni === undefined || seen.has(ni)) continue;
@@ -735,6 +757,29 @@ export class CircuitSim {
   }
 
   pinIndexOf(compId, pin) { return pin; }
+
+  /**
+   * 某个器件引脚"主动驱动"的电平（0/1），不驱动则返回 null。
+   *
+   * 目前只有 74HC595 需要：它的 Q0..Q7 是推挽输出，能把网络拉高或拉低，
+   * 是这条网络唯一的电平来源。其余器件（LED、数码管、按键、三极管）
+   * 都是"负载"或"被读的一方"，不在这里处理。
+   */
+  deviceDrive(c, pinIdx) {
+    const def = DEVICE_DEFS[c.type];
+    if (!def || def.sim !== 'hc595') return null;
+    const st = this.devices.get(c.id);
+    if (!st) return null;
+    const name = def.pins[pinIdx]?.name || '';
+    const m = /^Q([0-7])$/.exec(name);
+    if (m) {
+      // /OE 为高时输出高阻：不驱动，交给网络自己决定（下拉/悬空）
+      if (!st.enabled) return null;
+      return (st.out >> Number(m[1])) & 1;
+    }
+    if (name === 'Q7S') return st.enabled ? ((st.out >> 7) & 1) : null;
+    return null;
+  }
   /** 元件引脚 → CPU 引脚编号（P0.0 → 0, P1.0 → 8 ...） */
   pinIdOf(compId, pinIdx) {
     const c = this.components.find(x => x.id === compId);

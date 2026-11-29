@@ -506,8 +506,16 @@
         <div class="panel-head"><h2>平台设置</h2></div>
         <div class="llm-form">
           <label class="inline"><input type="checkbox" id="chkAllowRegister"> 允许学生自助注册</label>
-          <label class="inline"><input type="checkbox" id="chkRequireRoster"> 注册时必须与导入名单匹配（学号 + 班级）</label>
-          <div class="small muted" style="margin-top:-2px">
+          <label class="inline"><input type="checkbox" id="chkRequireRoster"> 注册时必须与导入名单匹配</label>
+          <label>匹配项（学生自注册时要与名单一致的字段）
+            <select id="selRosterMatch" class="input sm">
+              <option value="auto">自动（名单有学号就用学号+班级，没有就用班级+姓名）</option>
+              <option value="no_cls">学号 + 班级</option>
+              <option value="cls_name">班级 + 姓名（学号可留空）</option>
+              <option value="all">学号 + 班级 + 姓名（最严）</option>
+            </select>
+          </label>
+          <div class="small muted" style="margin-top:-2px" id="rosterMatchHint">
             两者都勾选：只有名单内学生能注册（推荐）。<br>
             关闭「名单匹配」：任何学生都能注册（学号可留空），适合公开课/试听。<br>
             关闭「允许自助注册」：注册入口失效，学生只能用教师下发的账号密码登录。

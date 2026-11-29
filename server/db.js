@@ -291,6 +291,58 @@ export class DB {
     return this.sql.prepare("SELECT class_name, COUNT(*) n FROM users WHERE role='student' AND class_name<>'' GROUP BY class_name ORDER BY class_name").all();
   }
 
+  /**
+   * 按解析好的名单批量建号 + 写名单快照。
+   *
+   * 抽成 DB 方法是为了让"教师后台导入"和命令行 `tools/import_students.mjs`
+   * 走同一段逻辑 —— 两处各写一遍必然会分叉（以前就出现过 CLI 能导、
+   * 界面上导不进来的情况）。
+   *
+   * 没有学号的行不建账号（没有可用的账号名，用姓名当账号名会重名），
+   * 只写进 roster 快照，供"班级+姓名"注册校验使用。
+   */
+  importStudents(rows, opts = {}) {
+    const defaultPwd = opts.defaultPassword || '123456';
+    const resetExisting = !!opts.resetExisting;
+    const result = { created: 0, updated: 0, skipped: 0, rosterOnly: 0, errors: [] };
+    const findStu = this.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no=? AND class_name=?");
+    const findNo = this.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no=?");
+    for (const r of rows) {
+      try {
+        const no = String(r.studentNo || '').trim();
+        const name = String(r.name || '').trim();
+        const cls = String(r.className || '').trim();
+        if (!no) {
+          if (!name) { result.skipped++; continue; }
+          result.rosterOnly++;
+          continue;
+        }
+        const exist = cls ? findStu.get(no, cls) : findNo.get(no);
+        const pwd = r.password || defaultPwd;
+        if (exist) {
+          if (resetExisting) { this.setPassword(exist.id, pwd, 1); result.updated++; }
+          else result.skipped++;
+        } else {
+          this.createUser({ username: no, password: pwd, role: 'student', name, className: cls, studentNo: no, mustChange: 1 });
+          result.created++;
+        }
+      } catch (e) { result.errors.push(`${r.studentNo || r.name}: ${e.message}`); }
+    }
+    // 名单快照：去重必须带上姓名，否则"无学号"的同一班只会留下第一个人
+    const roster = this.getJSON('roster', []);
+    const norm = (v) => String(v == null ? '' : v).trim();
+    const sameRow = (x, y) => norm(x.studentNo) === norm(y.studentNo)
+      && norm(x.className) === norm(y.className)
+      && norm(x.name) === norm(y.name);
+    for (const r of rows) {
+      if (!norm(r.name) && !norm(r.studentNo)) continue;
+      const row = { studentNo: norm(r.studentNo), className: norm(r.className), name: norm(r.name) };
+      if (!roster.some(x => sameRow(x, row))) roster.push(row);
+    }
+    this.setSetting('roster', roster);
+    return { ...result, rosterCount: roster.length };
+  }
+
   /* ---------------------------------------------------------- 会话 */
   createSession(userId, days = 14) {
     const token = newToken();
@@ -437,38 +489,45 @@ export class DB {
  * 支持 CSV / TSV / 空格分隔；表头识别中英文列名。
  * 列：学号(student_no/no/学号)、姓名(name/姓名)、班级(class/班级)、
  *     初始密码(password/pwd/密码，可选)
+ *
+ * 关键约定：**有表头时，缺哪列就是没有这一列**，绝不能拿别的列顶替。
+ * 旧实现里"没找到学号列 → 默认第 0 列"，于是「班级、姓名」两列的名单
+ * 会被解析成"学号=班级名"，121 个人全变成同一个学号，导入后互相覆盖。
  */
 export function parseStudentTable(text) {
-  const lines = String(text).replace(/\r\n?/g, '\n').split('\n').map(l => l.trim()).filter(Boolean);
+  const raw = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
   if (!lines.length) return { rows: [], header: [] };
   const split = (l) => (l.includes('\t') ? l.split('\t') : (l.split(',').length > 1 ? l.split(',') : l.split(/\s{2,}|\s/))).map(s => s.trim().replace(/^["']|["']$/g, ''));
-  const header = split(lines[0]).map(h => h.toLowerCase());
-  const find = (...keys) => header.findIndex(h => keys.some(k => h === k || h.includes(k)));
-  let iNo = find('student_no', 'studentno', 'no', '学号', '编号', 'id');
-  let iName = find('name', '姓名', '名字');
-  let iClass = find('class', '班级', '班');
-  let iPwd = find('password', 'pwd', '密码');
-  let start = 1;
-  // 无表头（首行就是数据）时兜底按 学号,姓名,班级,密码 解析
-  if (iNo < 0 && iName < 0 && iClass < 0) {
-    const looksHeader = /no|name|class|学号|姓名|班级/i.test(lines[0]);
-    if (looksHeader) { iNo = 0; iName = 1; iClass = 2; iPwd = 3; start = 1; }
-    else { iNo = 0; iName = 1; iClass = 2; iPwd = 3; start = 0; }
+  const headerCells = split(lines[0]).map(h => h.toLowerCase().replace(/\s+/g, ''));
+  const find = (...keys) => headerCells.findIndex(h => keys.some(k => h === k || h.includes(k)));
+  // 首行是不是表头：出现任一已知列名即认为是表头
+  const hasHeader = /学号|姓名|班级|密码|student|name|class|password|pwd/i.test(lines[0]);
+  let iNo = -1, iName = -1, iClass = -1, iPwd = -1;
+  if (hasHeader) {
+    iNo = find('student_no', 'studentno', '学号', '编号');
+    if (iNo < 0) iNo = headerCells.findIndex(h => h === 'no' || h === 'id');   // 整词匹配，避免 no 命中 note
+    iName = find('name', '姓名', '名字');
+    iClass = find('class', '班级');
+    iPwd = find('password', 'pwd', '密码');
   } else {
-    if (iNo < 0) iNo = 0;
-    if (iName < 0) iName = 1;
-    if (iClass < 0) iClass = 2;
+    // 无表头：按约定顺序 学号,姓名,班级,密码
+    iNo = 0; iName = 1; iClass = 2; iPwd = 3;
   }
-  const rows = [];
-  for (let i = start; i < lines.length; i++) {
+  const rows = [], seen = new Set();
+  for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
     const c = split(lines[i]);
-    if (!c.length || !c[iNo]) continue;
-    rows.push({
-      studentNo: String(c[iNo] || '').trim(),
-      name: String(c[iName] ?? '').trim(),
-      className: String(c[iClass] ?? '').trim(),
-      password: iPwd >= 0 ? String(c[iPwd] ?? '').trim() : ''
-    });
+    if (!c.length) continue;
+    const no = iNo >= 0 ? String(c[iNo] ?? '').trim() : '';
+    const name = iName >= 0 ? String(c[iName] ?? '').trim() : '';
+    const cls = iClass >= 0 ? String(c[iClass] ?? '').trim() : '';
+    const pwd = iPwd >= 0 ? String(c[iPwd] ?? '').trim() : '';
+    // 姓名和学号都没有的行没有意义（表格里的空行、分隔行）
+    if (!no && !name) continue;
+    const key = [no, cls, name].join('\u0001');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ studentNo: no, name, className: cls, password: pwd });
   }
-  return { rows, header };
+  return { rows, header: headerCells };
 }

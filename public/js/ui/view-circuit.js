@@ -15,6 +15,9 @@ let svg = null, root = null;
 let vb = { x: 0, y: 0, w: 700, h: 480 };
 let pendingType = null;
 let drag = null;
+// 连线过程的视觉反馈：悬停的引脚、虚线预览
+let hoverPin = null;
+let previewLayer = null;
 // 连击判定（双击打开属性）
 let lastClickPart = null;
 let lastClickAt = 0;
@@ -37,9 +40,12 @@ export function init() {
     $$('.tool-btn[data-tool]').forEach(x => x.classList.toggle('active', x === b));
     svg.classList.remove('tool-select', 'tool-wire', 'tool-delete');
     svg.classList.add('tool-' + sch.tool);
-    hint(sch.tool === 'wire' ? '连线模式：依次点击两个引脚，系统自动正交布线并优先选择零交叉路径。'
+    hint(sch.tool === 'wire'
+      ? '连线模式：点一个引脚作为起点（会出现跟随鼠标的虚线），再点目标引脚完成连接；Esc / 右键取消。'
       : sch.tool === 'delete' ? '删除模式：点击元件或导线即可删除。'
-        : '选择模式：拖动移动元件；滚轮缩放；空白处拖动平移。');
+        : '选择模式：单击选中、拖动移动、空白处拖框多选；按住滚轮平移；滚轮缩放。');
+    setPinHover(null);
+    clearWirePreview();
     render();
   }));
 
@@ -235,6 +241,8 @@ function render() {
   // 空画布提示层：有元件就收起来，没有就盖在画布上给操作指引
   const wrap = $('#canvasWrap');
   if (wrap) wrap.classList.toggle('is-empty', sch.parts.length === 0);
+  // 连线起点在重绘后要重新标出来（root 的 DOM 被整体重建了）
+  if (sch.pendingWire) paintPin(sch.pendingWire.comp, sch.pendingWire.pin);
   renderDiag();
   renderNets();
   renderCounts();
@@ -484,12 +492,148 @@ function marqueeHits() {
   return out;
 }
 
+/* ================================================================ 连线过程的视觉反馈
+ *
+ * 需求原话："点击一个管脚出现从这个管脚走出的虚线线端作为待连接状态，
+ *          点击目标管脚后连接，且当连线时鼠标放在管脚处管脚应显示一个备选状态。
+ *          现在的状态是什么反应都没有。"
+ *
+ * 以前点完第一个引脚，画面上除了状态栏一句提示之外毫无变化，学生根本不知道
+ * "我现在到底是在连线、还是点空了"。这里补三件事：
+ *   1) 点中源引脚 → 该引脚变大变蓝（起点已锁定）；
+ *   2) 鼠标移动时画一条**虚线**，从源引脚按正交折线跟到鼠标，末端带一个小圆圈；
+ *   3) 鼠标悬停到任意引脚 → 该引脚放大并变成候选色（绿=可连，点下去就连上）。
+ */
+const PIN_IDLE = { r: 1.6, fill: '#ffffff', stroke: null };
+const PIN_HOVER = { r: 3.8, fill: '#0f9d58', stroke: '#0f9d58' };
+const PIN_SOURCE = { r: 4.2, fill: '#1a73e8', stroke: '#1a73e8' };
+
+function pinDotEl(comp, pin) {
+  return root.querySelector(`circle.pin-dot[data-part="${comp}"][data-pin="${pin}"]`);
+}
+function stylePin(el, st) {
+  if (!el) return;
+  el.setAttribute('r', st.r);
+  el.setAttribute('fill', st.fill);
+  if (st.stroke) el.setAttribute('stroke', st.stroke);
+}
+
+/**
+ * 按"当前状态"重画一个引脚的样式：连线起点=蓝、鼠标悬停=绿、其余=白点。
+ * 注意要改的是 `circle.pin-dot`（看得见的小圆），不是 `circle.pin-hit`
+ * （透明热区）—— 只改热区等于什么都没发生。
+ */
+function paintPin(comp, pin) {
+  const el = pinDotEl(comp, pin);
+  if (!el) return;
+  const p = sch.pendingWire;
+  const isSource = p && p.comp === comp && p.pin === pin;
+  const isHover = hoverPin && hoverPin.comp === comp && hoverPin.pin === pin;
+  stylePin(el, isSource ? PIN_SOURCE : isHover ? PIN_HOVER : { ...PIN_IDLE, stroke: '#5a6474' });
+}
+
+/** 高亮/取消高亮"鼠标下的引脚" */
+function setPinHover(hitEl) {
+  const next = hitEl ? { comp: hitEl.dataset.part, pin: Number(hitEl.dataset.pin) } : null;
+  const prev = hoverPin;
+  if (prev && next && prev.comp === next.comp && prev.pin === next.pin) return;
+  hoverPin = next;
+  if (prev) paintPin(prev.comp, prev.pin);
+  if (next) {
+    paintPin(next.comp, next.pin);
+    if (sch.tool === 'wire') {
+      hint(sch.pendingWire
+        ? `目标：${pinLabel(next)} —— 点击即完成连线（Esc / 右键取消）`
+        : `${pinLabel(next)}：点击从这里开始拉线`);
+    }
+    return;
+  }
+  if (sch.tool === 'wire') {
+    hint(sch.pendingWire
+      ? '已选定起点：移动鼠标到目标引脚，虚线会跟过来，点击完成连线（Esc / 右键取消）。'
+      : '连线模式：先点一个引脚作为起点，再点目标引脚；鼠标移到引脚上会高亮显示可连状态。');
+  }
+}
+
+/** 虚线预览层（挂在 <svg> 上，整图重绘不会把它冲掉） */
+function ensurePreview() {
+  if (previewLayer && previewLayer.parentNode === svg) return previewLayer;
+  previewLayer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  previewLayer.setAttribute('class', 'wire-preview');
+  previewLayer.setAttribute('pointer-events', 'none');
+  svg.append(previewLayer);
+  return previewLayer;
+}
+function clearWirePreview() {
+  if (previewLayer) previewLayer.innerHTML = '';
+}
+
+/**
+ * 画"待连接"的虚线：从源引脚按正交折线跟到鼠标。
+ * 折线走向与真正连线时的 L 形一致（先横后竖），让学生"看到的"就是"连上的"。
+ */
+function drawWirePreview(evt) {
+  const p = sch.pendingWire;
+  const layer = ensurePreview();
+  if (!p) { layer.innerHTML = ''; return; }
+  const part = sch.parts.find(x => x.id === p.comp);
+  if (!part) { layer.innerHTML = ''; return; }
+  const a = part.pinGrid(p.pin);
+  // 优先吸附到鼠标下的引脚，这样虚线末端会"咬"在引脚上，而不是浮在半个格子外
+  let bx, by, snapped = false;
+  if (hoverPin) {
+    const hp = sch.parts.find(x => x.id === hoverPin.comp);
+    if (hp && !(hoverPin.comp === p.comp && hoverPin.pin === p.pin)) {
+      const g = hp.pinGrid(hoverPin.pin);
+      bx = g.x; by = g.y; snapped = true;
+    }
+  }
+  if (!snapped) {
+    const g = toGrid(evt);
+    bx = g.gx; by = g.gy;
+  }
+  const pts = [];
+  if (bx === a.x || by === a.y) pts.push([a.x, a.y], [bx, by]);
+  else pts.push([a.x, a.y], [bx, a.y], [bx, by]);
+  const d = pts.map(q => `${q[0] * GRID},${q[1] * GRID}`).join(' ');
+  const col = snapped ? '#0f9d58' : '#1a73e8';
+  layer.innerHTML = `
+    <polyline points="${d}" fill="none" stroke="${col}" stroke-width="${snapped ? 2.2 : 1.6}"
+      stroke-dasharray="6 4" stroke-linecap="round" opacity="0.95"/>
+    <circle cx="${a.x * GRID}" cy="${a.y * GRID}" r="5" fill="none" stroke="#1a73e8" stroke-width="1.6"/>
+    <circle cx="${bx * GRID}" cy="${by * GRID}" r="${snapped ? 4 : 3.4}"
+      fill="${snapped ? '#0f9d58' : '#ffffff'}" stroke="${col}" stroke-width="1.6"/>`;
+}
+
+/** 鼠标在画布上移动（没有按下时） */
+function onCanvasHover(e) {
+  if (!sch) return;
+  const t = e.target;
+  const pinEl = (t && t.closest) ? t.closest('.pin-hit') : null;
+  if (sch.tool === 'wire') {
+    setPinHover(pinEl);
+    if (sch.pendingWire) drawWirePreview(e);
+    return;
+  }
+  // 非连线模式：不需要悬停高亮，避免误以为在连线
+  if (hoverPin) setPinHover(null);
+  clearWirePreview();
+}
+
 function bindCanvas() {
   svg.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     pendingType = null; sch.pendingWire = null; $('.canvas-wrap').style.cursor = '';
+    setPinHover(null);
+    clearWirePreview();
     hint('已取消放置/连线。');
     render();
+  });
+
+  // 鼠标移出画布：清掉悬停高亮与虚线（否则会"粘"在边缘）
+  svg.addEventListener('pointerleave', () => {
+    setPinHover(null);
+    clearWirePreview();
   });
 
   svg.addEventListener('pointerdown', (e) => {
@@ -539,8 +683,10 @@ function bindCanvas() {
       const hit = { comp: partId, pin: Number(pinIdx) };
       if (!sch.pendingWire) {
         sch.pendingWire = hit;
-        hint(`起点：${pinLabel(hit)}。请点击目标引脚（右键或 Esc 取消）。`);
+        hint(`起点：${pinLabel(hit)}。请点击目标引脚（虚线会跟着鼠标走，右键或 Esc 取消）。`);
         render();
+        // 立刻画一次预览，让"已经进入待连接状态"这件事马上可见
+        drawWirePreview(e);
       } else {
         const a = sch.pendingWire, b = hit;
         const A = sch.parts.find(x => x.id === a.comp), B = sch.parts.find(x => x.id === b.comp);
@@ -552,6 +698,7 @@ function bindCanvas() {
           if (w) pushHistory();
         }
         sch.pendingWire = null;
+        clearWirePreview();
         render();
       }
       return;
@@ -651,7 +798,7 @@ function bindCanvas() {
   });
 
   svg.addEventListener('pointermove', (e) => {
-    if (!drag) return;
+    if (!drag) { onCanvasHover(e); return; }
     if (drag.mode === 'pan') {
       const dx = e.clientX - drag.px, dy = e.clientY - drag.py;
       const k = vb.w / (svg.clientWidth || 1);
@@ -821,14 +968,23 @@ function bindCanvas() {
 
 function pinLabel(hit) {
   const p = sch.parts.find(x => x.id === hit.comp);
-  return (p?.def.isMcu ? '' : (p?.label + '.')) + (p?.def.pins[hit.pin]?.name || '?');
+  const name = p?.def.pins[hit.pin]?.name || '?';
+  // 单片机只显示引脚名（P1.0 / XTAL1…）；其它元件加元件名做前缀，
+  // 但像 GND 符号这种"元件名与引脚名相同"的就不重复写了，否则会出现 "GND.GND"。
+  if (p?.def.isMcu) return name;
+  const lab = p?.label || '';
+  if (!lab || lab === name) return name;
+  return lab + '.' + name;
 }
 
 function onKey(e) {
   if (state.view !== 'circuit') return;
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea') return;
-  if (e.key === 'Escape') { pendingType = null; sch.pendingWire = null; sch.sel.clear(); render(); return; }
+  if (e.key === 'Escape') {
+    pendingType = null; sch.pendingWire = null; sch.sel.clear();
+    setPinHover(null); clearWirePreview(); render(); return;
+  }
   if (e.key === 'v' || e.key === 'V') { $('.tool-btn[data-tool=select]').click(); }
   if (e.key === 'w' || e.key === 'W') { $('.tool-btn[data-tool=wire]').click(); }
   if (e.key === 'd' || e.key === 'D') { $('.tool-btn[data-tool=delete]').click(); }

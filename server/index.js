@@ -309,17 +309,29 @@ route('POST', '/api/auth/register', async (req, res) => {
    * 名单校验。这里曾经有个真实漏洞：
    *   if (no && !inRoster && requireRoster) → 403
    * 学号为空时整段判断被短路，于是"什么学号都不填"就能注册进来。
-   * 现在改为：启用名单校验时，学号与班级都必须填写且必须命中名单。
+   * 现在按「匹配项模式」逐项要求：需要学号就必须填、需要姓名就必须填，
+   * 并且都要在名单里找到同一条记录。
    */
   let preAcct = null;
   if (requireRoster) {
-    if (!no) return sendJSON(res, 400, { error: '请填写学号（教师已启用名单校验，学号用于核对身份）' });
-    if (!cls) return sendJSON(res, 400, { error: '请填写班级（教师已启用名单校验，班级与学号需同时匹配）' });
-    const inRoster = roster.some(r => normKey(r.studentNo) === no && normKey(r.className) === cls);
-    preAcct = byNoCls.get(no, cls) || null;
-    if (!inRoster && !preAcct) {
+    const mode = rosterMatchMode();
+    const need = rosterNeed(mode);
+    if (need.studentNo && !no) {
+      return sendJSON(res, 400, { error: '请填写学号（教师已启用名单校验，学号用于核对身份）' });
+    }
+    if (need.className && !cls) {
+      return sendJSON(res, 400, { error: '请填写班级（教师已启用名单校验，需要与名单一致）' });
+    }
+    if (need.name && !String(name || '').trim()) {
+      return sendJSON(res, 400, { error: '请填写姓名（教师已启用名单校验，需要与名单一致）' });
+    }
+    if (need.studentNo) preAcct = byNoCls.get(no, cls) || null;
+    if (!rosterHit(roster, { mode, no, cls, name }) && !preAcct) {
+      const what = mode === 'cls_name' ? '班级与姓名'
+        : mode === 'all' ? '学号、班级与姓名'
+          : '班级与学号';
       return sendJSON(res, 403, {
-        error: '你的学号未在教师导入的名单中。请确认班级与学号是否与教务一致，或联系教师把你加入名单。'
+        error: `你的${what}不在教师导入的名单中。请确认与教务信息完全一致（含全角/半角），或联系教师把你加入名单。`
       });
     }
   } else if (no) {
@@ -497,6 +509,81 @@ function normKey(v) {
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .trim();
 }
+
+/* 名单匹配项模式。
+ *
+ * 为什么需要可配置：不同学校给的名单字段并不一样 —— 有的只给"学号+姓名"，
+ * 有的（比如教务直接导出的班级名单）只有"班级+姓名"，根本没有学号。
+ * 硬编码成"学号+班级"会让后一种名单里的学生一个都注册不了。
+ *
+ *   auto     —— 自动：名单里有学号就按「学号+班级」，没有就按「班级+姓名」
+ *   no_cls   —— 学号 + 班级（最常用，学号即账号）
+ *   cls_name —— 班级 + 姓名（名单无学号时用；学号可留空）
+ *   all      —— 学号 + 班级 + 姓名（最严）
+ *   never    —— 不做名单校验（等同关闭「名单匹配」）
+ */
+const ROSTER_MODES = ['auto', 'no_cls', 'cls_name', 'all', 'never'];
+
+function rosterMatchMode() {
+  const m = String(db.getSetting('roster_match', 'auto') || 'auto');
+  if (m !== 'auto') return ROSTER_MODES.includes(m) ? m : 'no_cls';
+  const roster = db.getJSON('roster', []);
+  /*
+   * 只要名单里**有人没有学号**，就不能要求"必须填学号" ——
+   * 那些人永远匹配不上。这种情况统一按「班级 + 姓名」，两类人都能通过。
+   * 全员都有学号时才用「学号 + 班级」（学号即账号，最严谨）。
+   * 早期实现只看"有没有人有学号"，于是混进一两条测试账号就会把
+   * 整份"班级+姓名"名单的校验模式带偏。
+   */
+  const anyMissing = roster.some(r => !normKey(r.studentNo));
+  return anyMissing ? 'cls_name' : 'no_cls';
+}
+
+/** 当前模式要求注册者必须填写 / 必须匹配哪些字段 */
+function rosterNeed(mode) {
+  return {
+    studentNo: mode === 'no_cls' || mode === 'all',
+    className: mode !== 'never',
+    name: mode === 'cls_name' || mode === 'all'
+  };
+}
+
+/** 按模式判断一条注册信息是否命中名单 */
+function rosterHit(roster, { mode, no, cls, name }) {
+  const need = rosterNeed(mode);
+  return roster.some(r => {
+    if (need.className && normKey(r.className) !== cls) return false;
+    if (need.studentNo && normKey(r.studentNo) !== no) return false;
+    if (need.name && normKey(r.name) !== normKey(name)) return false;
+    return true;
+  });
+}
+
+/** 给前端看的"注册需要填什么" */
+function registrationPolicy() {
+  const allow = settingOn('allow_self_register', true);
+  const requireRoster = settingOn('require_roster', true);
+  const mode = requireRoster ? rosterMatchMode() : 'never';
+  const need = rosterNeed(mode);
+  return {
+    allowSelfRegister: allow,
+    requireRoster,
+    rosterMatch: mode,
+    needStudentNo: !!(requireRoster && need.studentNo),
+    needClassName: !!(requireRoster && need.className),
+    needName: !!(requireRoster && need.name),
+    hint: !allow
+      ? '当前已关闭自助注册，请使用教师下发的账号密码登录。'
+      : !requireRoster
+        ? '当前允许自由注册，学号可留空（教师可在后台开启名单校验）。'
+        : mode === 'cls_name'
+          ? '请填写与教师名单一致的「班级 + 姓名」；学号可留空。'
+          : mode === 'all'
+            ? '请填写与教师名单一致的「学号 + 班级 + 姓名」。'
+            : '请填写与教师名单一致的「学号 + 班级」。'
+  };
+}
+
 
 function publicUser(u) {
   return { id: u.id, username: u.username, role: u.role, name: u.name, className: u.class_name, studentNo: u.student_no, mustChangePwd: !!u.must_change_pwd };
@@ -728,31 +815,31 @@ route('POST', '/api/teacher/students/import', async (req, res) => {
   const text = b.text || '';
   if (!text.trim()) return sendJSON(res, 400, { error: '导入内容为空' });
   const { rows } = parseStudentTable(text);
-  if (!rows.length) return sendJSON(res, 400, { error: '未能解析出任何学生记录。请确认每行至少包含"学号"。支持的列：学号,姓名,班级,初始密码' });
-  const defaultPwd = b.defaultPassword || '123456';
-  const resetExisting = !!b.resetExisting;
-  const result = { created: 0, updated: 0, skipped: 0, errors: [], preview: rows.slice(0, 200) };
-  const findStu = db.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no=? AND class_name=?");
-  for (const r of rows) {
-    try {
-      if (!r.studentNo) { result.skipped++; continue; }
-      const exist = r.className ? findStu.get(r.studentNo, r.className) : db.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no=?").get(r.studentNo);
-      const pwd = r.password || defaultPwd;
-      if (exist) {
-        if (resetExisting) { db.setPassword(exist.id, pwd, 1); result.updated++; }
-        else result.skipped++;
-      } else {
-        db.createUser({ username: r.studentNo, password: pwd, role: 'student', name: r.name, className: r.className, studentNo: r.studentNo, mustChange: 1 });
-        result.created++;
-      }
-    } catch (e) { result.errors.push(`${r.studentNo}: ${e.message}`); }
+  if (!rows.length) {
+    return sendJSON(res, 400, {
+      error: '未能解析出任何学生记录。每行至少要有一列"姓名"或"学号"；支持的列名：学号、姓名、班级、初始密码。'
+    });
   }
-  // 名单快照（供自助注册校验）
-  const roster = db.getJSON('roster', []);
-  for (const r of rows) if (!roster.some(x => x.studentNo === r.studentNo && x.className === r.className)) roster.push({ studentNo: r.studentNo, className: r.className, name: r.name });
-  db.setSetting('roster', roster);
-  db.logEvent(u.id, 'import_students', { created: result.created, updated: result.updated, skipped: result.skipped });
-  sendJSON(res, 200, { ok: true, result });
+  /*
+   * 实际写入交给 db.importStudents()，命令行工具 tools/import_students.mjs
+   * 调用的是同一个方法 —— 两边逻辑必须一致，否则会出现"命令行能导、界面导不进来"。
+   */
+  const result = db.importStudents(rows, {
+    defaultPassword: b.defaultPassword || '123456',
+    resetExisting: !!b.resetExisting
+  });
+  result.preview = rows.slice(0, 200);
+  result.hasStudentNo = rows.some(r => String(r.studentNo || '').trim());
+  db.logEvent(u.id, 'import_students', {
+    created: result.created, updated: result.updated, skipped: result.skipped, rosterOnly: result.rosterOnly
+  });
+  sendJSON(res, 200, {
+    ok: true,
+    result,
+    // 让教师一眼知道"这份名单没有学号，注册校验会按班级+姓名走"
+    rosterMatch: rosterMatchMode(),
+    rosterCount: result.rosterCount
+  });
 });
 
 route('POST', '/api/teacher/students/:id/password', async (req, res, params) => {
@@ -1768,6 +1855,16 @@ route('GET', '/api/settings', async (req, res) => {
       // 返回布尔值，避免前端把 '0' 字符串当成 true（这个坑真实发生过）
       requireRoster: settingOn('require_roster', true),
       allowSelfRegister: settingOn('allow_self_register', true),
+      // 名单匹配项：auto / no_cls / cls_name / all / never
+      rosterMatch: String(db.getSetting('roster_match', 'auto') || 'auto'),
+      rosterMatchEffective: rosterMatchMode(),
+      rosterCount: db.getJSON('roster', []).length,
+      // 名单是否"全员都有学号"（决定自动模式按学号还是按班级+姓名）
+      rosterHasStudentNo: (() => {
+        const r = db.getJSON('roster', []);
+        return r.length > 0 && r.every(x => normKey(x.studentNo));
+      })(),
+      rosterMissingStudentNo: db.getJSON('roster', []).filter(x => !normKey(x.studentNo)).length,
       siteName: db.getSetting('site_name', '微控制器原理及应用 · 教学仿真实验平台'),
       announce: db.getSetting('announce', '')
     }
@@ -1795,12 +1892,22 @@ route('POST', '/api/settings/platform', async (req, res) => {
   const b = await readJSON(req);
   for (const [k, v] of Object.entries(b || {})) {
     const key = k.replace(/[A-Z]/g, m => '_' + m.toLowerCase());
+    /*
+     * 名单匹配项必须是白名单里的值：这个字段直接决定"注册时核对哪些字段"，
+     * 写进一个拼错的字符串就等于把校验悄悄放宽/关掉，所以这里硬性收敛。
+     */
+    if (key === 'roster_match') {
+      const val = String(v || 'auto');
+      db.setSetting(key, ROSTER_MODES.includes(val) ? val : 'auto');
+      continue;
+    }
     // 曾经这里一律 String(v)，布尔 true 会存成 "true"，而校验比较的是 '1'，
     // 于是教师点一次"保存设置"就静默关掉了名单校验。这里统一成 '1'/'0'。
     const val = typeof v === 'boolean' ? (v ? '1' : '0') : String(v);
     db.setSetting(key, val);
   }
-  sendJSON(res, 200, { ok: true });
+  db.logEvent(u.id, 'platform_settings', { rosterMatch: db.getSetting('roster_match', 'auto') });
+  sendJSON(res, 200, { ok: true, rosterMatchEffective: rosterMatchMode() });
 });
 
 route('POST', '/api/teacher/announce', async (req, res) => {
@@ -1818,13 +1925,20 @@ route('GET', '/api/health', async (req, res) => {
 
 route('GET', '/api/info', async (req, res) => {
   const u = currentUser(req);
+  const policy = registrationPolicy();
   sendJSON(res, 200, {
     secure: isSecureReq(req),
     tls: TLS,
     siteName: db.getSetting('site_name', '微控制器原理及应用 · 教学仿真实验平台'),
     announce: db.getSetting('announce', ''),
-    requireRoster: settingOn('require_roster', true),
-    allowSelfRegister: settingOn('allow_self_register', true),
+    requireRoster: policy.requireRoster,
+    allowSelfRegister: policy.allowSelfRegister,
+    // 注册表单要按"需要填哪些字段"来要求必填，不能一律把学号设成必填
+    rosterMatch: policy.rosterMatch,
+    needStudentNo: policy.needStudentNo,
+    needClassName: policy.needClassName,
+    needName: policy.needName,
+    registerHint: policy.hint,
     aiEnabled: llm.config.enabled,
     toolchain: { sdccPresent: compiler.supported },
     host: { platform: process.platform, node: process.version, uptime: Math.round(process.uptime()) },
