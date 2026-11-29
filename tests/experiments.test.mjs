@@ -77,7 +77,7 @@ const CASES = [
       const hit = want.filter(v => p1.includes(v));
       ok('P1 出现 8 种"单点低"图案', hit.length >= 6, `实测 ${hit.length}/8：${hit.map(hx).join(',')}`);
       ok('每个图案都只有 1 位为 0（灌电流单灯）', p1.filter(v => dipCount(~v & 0xFF) === 1).length >= 6);
-      const leds = findPart(env.sch, 'led');
+      const leds = env.sch.parts.filter(p => p.def.sim === 'led');   // 兼容紧凑符号 led_s
       const onNow = leds.filter(l => obs.devices[l.id].on).length;
       ok('任一时刻恰好 1 只 LED 点亮', onNow === 1, `实际 ${onNow} 只`);
       ok('P1 无异常高阻/乱值', p1.every(v => v === 0xFF || dipCount(~v & 0xFF) === 1));

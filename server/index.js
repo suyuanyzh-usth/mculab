@@ -162,7 +162,10 @@ function cachePolicy(rel) {
   if (rel.startsWith('/vendor/')) return 'public, max-age=604800, immutable';
   if (rel.startsWith('/hex/')) return 'public, max-age=3600';
   if (/\.(png|jpg|jpeg|ico|woff2)$/i.test(rel)) return 'public, max-age=604800';
-  return 'no-cache';                 // 每次都带 ETag 校验，命中则 304
+  // 业务代码禁止落盘缓存：配合 Service Worker 时，no-cache 仍可能复用旧副本，
+  // 导致“改了代码界面没变”。这里直接 no-store。
+  if (/\.(js|mjs|html|css|webmanifest)$/i.test(rel)) return 'no-store';
+  return 'no-cache';
 }
 
 function compress(buf, key) {

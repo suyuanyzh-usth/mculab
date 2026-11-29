@@ -535,6 +535,8 @@ function bindCanvas() {
       // 用户亲手拖过这个拐点后，就不再让它自动跟随（交还给人工）
       if (v.auto) v.auto = false;
       drag.moved = true;
+      // 拖拐点也必须保持横平竖直，否则一拖就出斜线
+      if (sch.normalizeWire) sch.normalizeWire(w);
       paintWireWithHandles(drag.wireId);
       return;
     }

@@ -268,11 +268,11 @@ D2:     DJNZ R6, D2
   // 错误 2：LED 反接
   const bad2 = PRESETS.led_min();
   const led2 = bad2.parts.find(p => p.def.sim === 'led');
-  const rn2 = bad2.parts.find(p => p.type === 'resistor_net');
+  const rn2 = bad2.parts.find(p => p.def.sim === 'resistor');
   const gnd2 = bad2.parts.find(p => p.type === 'gnd');
   // 把 LED 的 A/K 网络互换（反接）：限流电阻接阴极，阳极接地
   bad2.wires = bad2.wires.filter(w => !w.vertices.some(v => v.comp === led2.id));
-  link(bad2, rn2, 'R1', led2, 'K');
+  link(bad2, rn2, '2', led2, 'K');
   link(bad2, gnd2, 'GND', led2, 'A');
   bad2.refresh();
   ok('F3 检出 LED 极性反接', bad2.diagnostics.some(i => i.code === 'LED_REVERSE' || i.code === 'LED_SHORT' || i.code === 'LED_SAMENET'),

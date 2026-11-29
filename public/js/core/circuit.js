@@ -107,6 +107,19 @@ export const DEVICE_DEFS = {
     props: { color: 'red', vf: 1.8 },
     sim: 'led'
   },
+  /* 紧凑型：高度 1 格，用于 P1 这类 1 格间距的引脚直排（流水灯） */
+  led_s: {
+    label: 'LED（小）', category: 'diode', w: 3, h: 1,
+    pins: [p('A', 1, 0, 0, 'left'), p('K', 2, 3, 0, 'right')],
+    props: { color: 'red', vf: 1.8 },
+    sim: 'led'
+  },
+  resistor_s: {
+    label: '电阻（小）', category: 'passive', w: 4, h: 1,
+    pins: [p('1', 1, 0, 0, 'left'), p('2', 2, 4, 0, 'right')],
+    props: {},
+    sim: 'resistor'
+  },
   diode: {
     label: '二极管', category: 'diode', w: 3, h: 3,
     pins: [p('A', 1, 0, 1, 'left'), p('K', 2, 3, 1, 'right')],

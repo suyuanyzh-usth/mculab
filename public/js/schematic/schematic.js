@@ -166,7 +166,63 @@ export class Schematic {
   rotateParts(ids) {
     const set = new Set(ids);
     for (const p of this.parts) if (set.has(p.id)) p.rot = (p.rot + 90) % 360;
+    /*
+     * 转完之后必须重新走线：引脚位置变了，旧导线的进出方向会变成"横着插进竖着的引脚"，
+     * 既难看又会压在元件上。这里把挂在旋转元件上的导线整体重排。
+     */
+    this.rebindWireEndpoints(set);
+    this.rerouteWires(set);
     this.refresh(); this.changed();
+  }
+
+  /** 引脚在画布上的外法线方向（含旋转） */
+  pinOut(part, pinIdx) {
+    const pd = part.def.pins[pinIdx];
+    let v = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } }[pd.side] || { x: 1, y: 0 };
+    for (let r = 0; r < part.rot / 90; r++) v = { x: -v.y, y: v.x };
+    return v;
+  }
+
+  /** 把挂在指定元件上的导线按"从引脚外侧进出"重新布线 */
+  rerouteWires(ids) {
+    const set = new Set(ids);
+    for (const w of this.wires) {
+      const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
+      if (!a || !b) continue;
+      const aMoved = a.comp && set.has(a.comp);
+      const bMoved = b.comp && set.has(b.comp);
+      if (!aMoved && !bMoved) continue;
+      if (!a.comp || !b.comp) { this.normalizeWire(w); continue; }
+
+      const pa = this.parts.find(p => p.id === a.comp);
+      const pb = this.parts.find(p => p.id === b.comp);
+      if (!pa || !pb) continue;
+      const outA = this.pinOut(pa, a.pin), outB = this.pinOut(pb, b.pin);
+      // 各自退到一个"外侧锚点"，再从锚点到锚点走正交路径
+      const apA = { x: a.x + outA.x * 3, y: a.y + outA.y * 3 };
+      const apB = { x: b.x + outB.x * 3, y: b.y + outB.y * 3 };
+      const r = this.routePath(apA, apB);
+      const mids = r.path.slice(1, -1).map(q => ({ x: q.x, y: q.y }));
+      const verts = [a, ...mids, b];
+      w.vertices = verts;
+      w.crossings = r.crossings;
+      this.normalizeWire(w);
+    }
+  }
+
+  /** 强制整条线只剩横竖两向（Proteus 式） */
+  normalizeWire(w) {
+    const vs = w.vertices;
+    for (let i = 1; i < vs.length - 1; i++) {
+      const prev = vs[i - 1], cur = vs[i];
+      if (cur.comp) continue;
+      if (prev.x !== cur.x && prev.y !== cur.y) cur.y = prev.y;
+    }
+    for (let i = vs.length - 2; i >= 1; i--) {
+      const next = vs[i + 1], cur = vs[i];
+      if (cur.comp) continue;
+      if (cur.x !== next.x && cur.y !== next.y) cur.x = next.x;
+    }
   }
   /** 元件移动后把导线端点重新吸附到引脚（保证"引脚严格准确"） */
   /**
@@ -391,6 +447,11 @@ export class Schematic {
       const w = new Wire(q.vertices, q.color); w.id = q.id;
       this.wires.push(w);
     }
+    /*
+     * 老图纸里可能存着斜线段（旧版本拖拽时留下的）。
+     * 载入后统一过一次正交归一化，不必让学生重新画。
+     */
+    for (const w of this.wires) this.normalizeWire(w);
     this.refresh(); this.changed();
   }
 
@@ -482,7 +543,7 @@ export const Diagnostics = {
       // 限流电阻
       const hasSeriesR = [aNet, kNet].some(n => n !== undefined && sch.netMembers(n).some(m => {
         const q = sch.parts.find(p => p.id === m.comp);
-        return q && (q.type === 'resistor' || q.type === 'resistor_net');
+        return q && (q.type === 'resistor' || q.type === 'resistor_net' || q.type === 'resistor_s');
       }));
       if (!hasSeriesR) add('warn', 'LED_NO_R', `发光二极管 ${led.label} 没有串联限流电阻。实际电路中会因过流烧毁 LED 或损伤 I/O 口。`, [led.id]);
     }
@@ -615,7 +676,7 @@ function pinDots(part, highlight = null) {
     const g = part.pinGrid(i);
     const x = g2p(g.x), y = g2p(g.y);
     const hl = highlight && highlight.comp === part.id && highlight.pin === i;
-    s += `<circle class="pin-hit" data-part="${part.id}" data-pin="${i}" cx="${x}" cy="${y}" r="${hl ? 5 : 3.2}"
+    s += `<circle class="pin-hit" data-part="${part.id}" data-pin="${i}" cx="${x}" cy="${y}" r="${hl ? 3.6 : 2.2}"
            fill="${hl ? C.accent : '#ffffff'}" stroke="${hl ? C.accent : C.pin}" stroke-width="1.2"/>`;
   }
   return s;
@@ -654,7 +715,7 @@ export function renderPart(part, sim) {
           + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
           + `<text x="${px + (left ? -2 : 2)}" y="${py + 2.2}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="5.5" fill="#7b8494" font-family="ui-monospace,monospace">${pd.num}</text>`;
+               font-size="7" fill="#9aa4b2" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
       body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
@@ -664,6 +725,28 @@ export function renderPart(part, sim) {
         <text x="${X + W / 2}" y="${Y + H / 2 + 8}" text-anchor="middle" font-size="8" fill="#9aa4b2">${(def.props.fosc / 1e6).toFixed(4)} MHz</text>
         <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="7.5" fill="#7b8494">${sim?.cpu ? 'RUNNING' : 'STOPPED'}</text>
         ${pins}</g>`;
+      break;
+    }
+    case 'led_s': {
+      // 1 格高的小 LED：三角 + 竖杠，整体落在 12px 内，可 1 格间距直排
+      const on = st?.on;
+      const col = on ? (part.props?.color === 'green' ? '#00c853' : part.props?.color === 'blue' ? '#2979ff' : C.ledOn) : '#d7dbe2';
+      const py = Y + g2p(part.def.pins[0].dy);
+      body = `<g ${rot}>
+        <polygon points="${X + 6},${py - 5} ${X + 6},${py + 5} ${X + 16},${py}" fill="${col}" stroke="#3a4250" stroke-width="1"/>
+        <line x1="${X + 16}" y1="${py - 5}" x2="${X + 16}" y2="${py + 5}" stroke="#3a4250" stroke-width="1.6"/>
+        <line x1="${X + 16}" y1="${py}" x2="${X + 24}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
+        <line x1="${X}" y1="${py}" x2="${X + 6}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
+      </g>`;
+      break;
+    }
+    case 'resistor_s': {
+      const py = Y + g2p(part.def.pins[0].dy);
+      body = `<g ${rot}>
+        <line x1="${X}" y1="${py}" x2="${X + 6}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
+        <rect x="${X + 6}" y="${py - 4}" width="${W - 12}" height="8" fill="#f3e9d8" stroke="#8a7a5c"/>
+        <line x1="${X + W - 6}" y1="${py}" x2="${X + W}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
+      </g>`;
       break;
     }
     case 'led': case 'diode': {
@@ -744,13 +827,13 @@ export function renderPart(part, sim) {
       break;
     }
     case 'vcc': {
-      body = `<g><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
+      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
         <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/>
         <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">VCC</text></g>`;
       break;
     }
     case 'gnd': {
-      body = `<g><line x1="${X + 18}" y1="${Y}" x2="${X + 18}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
+      body = `<g ${rot}><line x1="${X + 18}" y1="${Y}" x2="${X + 18}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
         <line x1="${X + 6}" y1="${Y + 34}" x2="${X + 30}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
         <line x1="${X + 11}" y1="${Y + 40}" x2="${X + 25}" y2="${Y + 40}" stroke="#34495e" stroke-width="2"/>
         <line x1="${X + 15}" y1="${Y + 46}" x2="${X + 21}" y2="${Y + 46}" stroke="#34495e" stroke-width="2"/></g>`;
@@ -1021,24 +1104,49 @@ function wire(sch, a, ap, b, bp) {
 }
 
 export const PRESETS = {
-  /** 最小系统 + P1 口 8 路 LED（灌电流接法） */
+  /**
+   * 流水灯（教科书版接线）
+   * 主链路：VCC → 限流电阻 → LED 阳极 → 阴极 → P1.0..P1.7，低电平点亮。
+   * 因为改用 1 格高的紧凑符号，8 路可以严格按引脚间距直排，整排只需 8 条水平线，
+   * 不再需要竖直扇出通道，也就不会出现线压线。
+   */
   led_min: () => {
     const s = new Schematic(); s.onStatus = () => { };
-    const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2);
-    const gnd = place(s, 'gnd', 6, 12);
-    const rn = place(s, 'resistor_net', 44, 6, { text: '1k×8' });
-    const led = [];
-    for (let i = 0; i < 8; i++) led.push(place(s, 'led', 60 + (i % 4) * 6, 7 + Math.floor(i / 4) * 5, { color: i < 4 ? 'red' : 'green' }));
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    // 推荐的"灌电流"接法：VCC → 限流电阻 → LED 阳极 → 阴极 → P1.x
-    // P1.x 输出低电平时 LED 点亮（与教科书流水灯程序一致）
-    wire(s, rn, 'COM', vcc, 'VCC');
+    const u = place(s, 'mcu', 40, 4);
+
+    // 8 路直排
+    const rs = [], leds = [];
     for (let i = 0; i < 8; i++) {
-      wire(s, rn, 'R' + (i + 1), led[i], 'A');      // 限流电阻接 LED 阳极
-      wire(s, led[i], 'K', u, 'P1.' + i);           // 阴极由 P1 口灌电流
+      const y = 4 + i;
+      rs.push(place(s, 'resistor_s', 12, y, { text: '1k' }));
+      leds.push(place(s, 'led_s', 20, y, { color: i < 4 ? 'red' : 'green' }));
     }
-    const cr = place(s, 'crystal', 2, 20); wire(s, u, 'XTAL1', cr, '1'); wire(s, u, 'XTAL2', cr, '2');
+    const vccRail = place(s, 'vcc', 10, 0);
+    wire(s, vccRail, 'VCC', rs[0], '1');
+    for (let i = 0; i < 7; i++) wire(s, rs[i], '1', rs[i + 1], '1');   // 左端串成母线
+    for (let i = 0; i < 8; i++) wire(s, rs[i], '2', leds[i], 'A');      // 电阻 → LED
+    for (let i = 0; i < 8; i++) wire(s, leds[i], 'K', u, 'P1.' + i);    // LED → P1 直连
+
+    // 单片机供电、接地、EA
+    const vccMcu = place(s, 'vcc', 51, -1);
+    const vccEa = place(s, 'vcc', 51, 8);
+    const gndMcu = place(s, 'gnd', 36, 19);
+    wire(s, u, 'VCC', vccMcu, 'VCC');
+    wire(s, u, 'EA', vccEa, 'VCC');
+    wire(s, u, 'GND', gndMcu, 'GND');
+
+    // 晶振电路：X1 竖放，两只 30pF 负载电容分列上下
+    const x1 = place(s, 'crystal', 34, 17, { text: '11.0592M' }); x1.rot = 90;
+    const c1 = place(s, 'capacitor', 34, 13, { text: '30p' }); c1.rot = 90;
+    const c2 = place(s, 'capacitor', 34, 22, { text: '30p' }); c2.rot = 90;
+    const gndX = place(s, 'gnd', 29, 24);
+    wire(s, x1, '1', u, 'XTAL2');
+    wire(s, x1, '2', u, 'XTAL1');
+    wire(s, c1, '1', x1, '2');       // C1 上端接 XTAL1 侧
+    wire(s, c2, '1', x1, '1');       // C2 上端接 XTAL2 侧
+    wire(s, c1, '2', gndX, 'GND');
+    wire(s, c2, '2', gndX, 'GND');
+
     s.refresh(); return s;
   },
   /** 蜂鸣器（三极管驱动） */
