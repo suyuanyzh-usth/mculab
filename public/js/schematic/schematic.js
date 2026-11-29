@@ -46,9 +46,13 @@ export class Part {
   pinGrid(i) {
     const p = this.def.pins[i];
     let dx = p.dx, dy = p.dy;
-    const W = this.def.w, H = this.def.h;
-    if (this.mirror) dx = W - dx;
-    for (let r = 0; r < (this.rot / 90); r++) { const t = dx; dx = H - dy; dy = t; }
+    // 旋转 90° 时包围盒宽高互换，必须同步交换，否则 180°/270° 的引脚会算到框外
+    let w = this.def.w, h = this.def.h;
+    if (this.mirror) dx = w - dx;
+    for (let r = 0; r < (this.rot / 90); r++) {
+      const t = dx; dx = h - dy; dy = t;
+      const tw = w; w = h; h = tw;
+    }
     return { x: this.x + dx, y: this.y + dy, side: p.side, name: p.name, num: p.num };
   }
   pinPx(i) { const g = this.pinGrid(i); return { x: g2p(g.x), y: g2p(g.y), name: g.name, num: g.num }; }
@@ -161,7 +165,7 @@ export class Schematic {
   }
   rotateParts(ids) {
     const set = new Set(ids);
-    for (const p of this.parts) if (set.has(p.id) && !p.def.isMcu) p.rot = (p.rot + 90) % 360;
+    for (const p of this.parts) if (set.has(p.id)) p.rot = (p.rot + 90) % 360;
     this.refresh(); this.changed();
   }
   /** 元件移动后把导线端点重新吸附到引脚（保证"引脚严格准确"） */
@@ -201,12 +205,29 @@ export class Schematic {
         }
       }
 
-      // 其余相邻段：只修正"有自由端"的，两端都绑死的段落不动
-      for (let i = 0; i + 1 < w.vertices.length; i++) {
-        const a = w.vertices[i], b = w.vertices[i + 1];
+      /*
+       * 正交归一化：Proteus 式布线里，导线只能沿 x/y 平行移动与伸缩，不出现斜段。
+       * 做法是正向把"上一段"压成水平、反向把"最后一段"压成竖直，
+       * 中间的自由拐点随之移动；两端咬在引脚上的点永远不动。
+       */
+      const vs = w.vertices;
+      for (let i = 1; i < vs.length - 1; i++) {
+        const prev = vs[i - 1], cur = vs[i];
+        if (cur.comp) continue;
+        if (prev.x !== cur.x && prev.y !== cur.y) cur.y = prev.y;
+      }
+      for (let i = vs.length - 2; i >= 1; i--) {
+        const next = vs[i + 1], cur = vs[i];
+        if (cur.comp) continue;
+        if (cur.x !== next.x && cur.y !== next.y) cur.x = next.x;
+      }
+      // 最后兜底：仍有斜段（两端都绑死且不在同一行列）就补一个拐点
+      for (let i = 0; i + 1 < vs.length; i++) {
+        const a = vs[i], b = vs[i + 1];
         if (a.x === b.x || a.y === b.y) continue;
-        if (!b.comp) b.y = a.y;
-        else if (!a.comp) a.y = b.y;
+        if (i + 2 < vs.length) continue;
+        vs.splice(i + 1, 0, { x: b.x, y: a.y, auto: true });
+        break;
       }
     }
   }
@@ -390,13 +411,22 @@ export const Diagnostics = {
     const idxOf = (nm) => mcu.def.pins.findIndex(p => p.name === nm);
     const netOfPin = (nm) => { const i = idxOf(nm); return i < 0 ? undefined : sch.netlist.netOf(sch.netlist.pinNet, mcu.id, i); };
     const labelOf = (nm) => sch.netLabel(netOfPin(nm));
-    const isPower = (nm) => netOfPin(nm) === sch.vccNet;
-    const isGround = (nm) => netOfPin(nm) === sch.gndNet;
+    /*
+     * 判"是否接了电源"要看网络本身的属性，不能拿全网唯一一个 vccNet 去比。
+     * 教科书画法里 VCC 符号会出现多处（单片机、EA、复位上拉各一个），
+     * 按旧写法只有其中一处能被认作"电源"，其余一律误报未连接。
+     */
+    const netHas = (nm, flag) => {
+      const i = netOfPin(nm);
+      const net = i === undefined || i < 0 ? null : sch.netlist.nets[i];
+      return !!(net && net[flag]);
+    };
+    const isPower = (nm) => netHas(nm, 'hasVcc');
+    const isGround = (nm) => netHas(nm, 'hasGnd');
 
     // 1. 电源
-    const vccNet = netOfPin('VCC'), gndNet = netOfPin('GND');
-    if (vccNet === undefined || vccNet !== sch.vccNet) add('error', 'NO_VCC', '单片机 VCC（第 40 脚）未连接到电源。请放置 VCC 符号并连线。', [mcu.id]);
-    if (gndNet === undefined || gndNet !== sch.gndNet) add('error', 'NO_GND', '单片机 GND（第 20 脚）未接地。所有电路必须共地，否则电平无参考。', [mcu.id]);
+    if (!netHas('VCC', 'hasVcc')) add('error', 'NO_VCC', '单片机 VCC（第 40 脚）未连接到电源。请放置 VCC 符号并连线。', [mcu.id]);
+    if (!netHas('GND', 'hasGnd')) add('error', 'NO_GND', '单片机 GND（第 20 脚）未接地。所有电路必须共地，否则电平无参考。', [mcu.id]);
     // VCC 与 GND 短路
     for (const n of sch.netlist.nets) if (n.hasVcc && n.hasGnd) add('fatal', 'SHORT_VCC_GND', '电源与地短路！请检查是否有器件引脚同时接到了 VCC 和 GND。');
 
@@ -565,6 +595,19 @@ const C = {
   accent: '#1a73e8', ledOn: '#ff3b30', segOn: '#ff3b30'
 };
 
+/**
+ * 把"局部（未旋转）坐标"映射到"旋转后的画布坐标"的 SVG 变换。
+ * 必须与 pinGrid 的数学严格一致，否则符号会与引脚错位（晶振旋转后就是这个问题）。
+ * 约定：局部点 (u,v) 相对元件左上角，旋转 90° 映射为 (h-v, u)。
+ */
+function partTransform(rot, X, Y, LW, LH) {
+  if (!rot) return '';
+  if (rot === 90) return `translate(${X + LH} ${Y}) rotate(90) translate(${-X} ${-Y})`;
+  if (rot === 180) return `translate(${X + LW} ${Y + LH}) scale(-1 -1) translate(${-X} ${-Y})`;
+  if (rot === 270) return `translate(${X} ${Y + LW}) rotate(-90) translate(${-X} ${-Y})`;
+  return '';
+}
+
 function pinDots(part, highlight = null) {
   let s = '';
   const def = part.def;
@@ -582,33 +625,45 @@ export function renderPart(part, sim) {
   const def = part.def;
   const st = sim?.devices?.get(part.id);
   const X = g2p(part.x), Y = g2p(part.y);
-  const W = g2p(part.w), H = g2p(part.h);
+  /*
+   * 一律按"未旋转的局部尺寸"绘制，再交给 partTransform 旋转。
+   * 旧代码用旋转后的宽高当画布尺寸，符号与引脚各算一套，转一下就散架。
+   */
+  const LW = g2p(def.w), LH = g2p(def.h);
+  const W = LW, H = LH;
   let body = '';
-  const rot = `transform="rotate(${part.rot} ${X + W / 2} ${Y + H / 2})"`;
+  const rot = `transform="${partTransform(part.rot, X, Y, LW, LH)}"`;
 
   switch (part.type) {
     case 'mcu': case 'mcu51': {
-      body = `
+      /*
+       * 引脚标注分两处：名字在体内紧贴边缘，编号在连接点外侧。
+       * 旧代码把编号写在 py-6（体内上一行），行距只有 12px，
+       * 于是编号压在上一行的引脚名上，看起来就是"字叠字"。
+       */
+      let pins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const isPort = /^P\d\.\d$/.test(pd.name);
+        const col = isPort ? '#cfe3ff' : '#ffd9a8';
+        let txt = pd.name;
+        if (pd.alt) txt += ' /' + pd.alt;
+        pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 8 : -8)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
+          + `<text x="${px + (left ? -2 : 2)}" y="${py + 2.2}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="5.5" fill="#7b8494" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
+      body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
         <rect x="${X + 10}" y="${Y - 12}" width="${W - 20}" height="14" rx="7" fill="#3d4652" stroke="#11151a"/>
         <circle cx="${X + W - 16}" cy="${Y - 5}" r="3.2" fill="#8a94a6"/>
         <text x="${X + W / 2}" y="${Y + H / 2 - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#e6e9ef">${def.props.model}</text>
         <text x="${X + W / 2}" y="${Y + H / 2 + 8}" text-anchor="middle" font-size="8" fill="#9aa4b2">${(def.props.fosc / 1e6).toFixed(4)} MHz</text>
-        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="7.5" fill="#7b8494">${sim?.cpu ? 'RUNNING' : 'STOPPED'}</text>`;
-      // 引脚名 + 物理引脚号
-      for (let i = 0; i < def.pins.length; i++) {
-        const g = part.pinGrid(i), px = g2p(g.x), py = g2p(g.y);
-        const left = g.side === 'left';
-        const isPort = /^P\d\.\d$/.test(def.pins[i].name);
-        let col = isPort ? '#cfe3ff' : '#ffd9a8';
-        let txt = def.pins[i].name;
-        if (def.pins[i].alt) txt += ' /' + def.pins[i].alt;
-        body += `<text x="${px + (left ? 6 : -6)}" y="${py + 3}" text-anchor="${left ? 'start' : 'end'}"
-                   font-size="7.5" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`;
-        body += `<text x="${px + (left ? 5 : -5)}" y="${py - 6}" text-anchor="${left ? 'start' : 'end'}"
-                   font-size="6" fill="#6b7484" font-family="ui-monospace,monospace">${def.pins[i].num}</text>`;
-        body += `<line x1="${px}" y1="${py}" x2="${px + (left ? 8 : -8)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`;
-      }
+        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="7.5" fill="#7b8494">${sim?.cpu ? 'RUNNING' : 'STOPPED'}</text>
+        ${pins}</g>`;
       break;
     }
     case 'led': case 'diode': {
@@ -619,7 +674,7 @@ export function renderPart(part, sim) {
        * 但旧代码把符号画在 Y+18，与引脚行（Y+12）差 6px，
        * 造成"引脚不在元件身上"。这里统一以 pinGrid 的真实坐标为准。
        */
-      const pinY = g2p(part.pinGrid(0).y);
+      const pinY = Y + g2p(def.pins[0].dy);
       body = `
         <g ${rot}>
           <line x1="${X}" y1="${pinY}" x2="${X + 14}" y2="${pinY}" stroke="#5a6474" stroke-width="1.6"/>
@@ -703,7 +758,20 @@ export function renderPart(part, sim) {
     }
     case 'resistor': case 'resistor_net': case 'inductor': case 'crystal':
     case 'capacitor': case 'capacitor_pol': {
-      body = renderPassive(part, X, Y, W, H);
+      /*
+       * 符号跟着旋转，但标注文字保持水平（与 Proteus 一致）。
+       * 以前这两件事都塞在 renderPassive 里、且没有套旋转变换，
+       * 于是"转了之后符号不动、引脚却动了"。
+       */
+      // 标注锚定在"两个引脚连成的轴"上：横放时在下方，竖放时在右侧
+      const a = part.pinGrid(0), b = part.pinGrid(1);
+      const ax = g2p(a.x), ay = g2p(a.y), bx2 = g2p(b.x), by2 = g2p(b.y);
+      const horiz = Math.abs(ay - by2) < 1;
+      const lx = horiz ? (ax + bx2) / 2 : ax + 18;
+      const ly = horiz ? ay + 22 : (ay + by2) / 2 + 3;
+      const anchor = horiz ? 'middle' : 'start';
+      body = `<g ${rot}>${renderPassive(part, X, Y, W, H)}</g>`
+        + `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text>`;
       break;
     }
     case 'lcd1602': {
@@ -796,7 +864,9 @@ export function renderPart(part, sim) {
               <text x="${X + W / 2}" y="${Y + H / 2}" text-anchor="middle" font-size="9" fill="#26303c">${def.label}</text>`;
     }
   }
-  return `<g class="part" data-part="${part.id}">${body}${pinDots(part)}</g>`;
+  // 命中区也要跟着旋转，否则转过之后点击位置对不上
+  const hit = `<g ${rot}><rect class="part-hit" x="${X}" y="${Y}" width="${LW}" height="${LH}" fill="transparent"/></g>`;
+  return `<g class="part" data-part="${part.id}">${body}${hit}${pinDots(part)}</g>`;
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -837,24 +907,24 @@ function renderPassive(part, X, Y, W, H) {
    * 两者相差 12px —— 于是"电阻的引脚浮在符号上方"。
    * 电气连接以 pinGrid 为准，符号必须画在引脚所在的那条线上。
    */
-  const cy = g2p(part.pinGrid(0).y);
+  const cy = Y + g2p(part.def.pins[0].dy);
   if (part.type === 'resistor') {
     return `<g><line x1="${X}" y1="${cy}" x2="${X + 8}" y2="${cy}" stroke="#5a6474" stroke-width="1.6"/>
       <rect x="${X + 8}" y="${cy - 7}" width="${W - 16}" height="14" fill="#f3e9d8" stroke="#8a7a5c"/>
       ${[0, 1, 2].map(i => `<rect x="${X + 12 + i * 8}" y="${cy - 7}" width="3.5" height="14" fill="#7a5c3a" opacity="0.5"/>`).join('')}
       <line x1="${X + W - 8}" y1="${cy}" x2="${X + W}" y2="${cy}" stroke="#5a6474" stroke-width="1.6"/>
-      <text x="${cx}" y="${cy + 22}" text-anchor="middle" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text></g>`;
+      </g>`;
   }
   if (part.type === 'resistor_net') {
     let s = `<rect x="${X + 4}" y="${Y + 2}" width="${W - 8}" height="${H - 4}" rx="3" fill="#f3e9d8" stroke="#8a7a5c"/>`;
     for (let i = 1; i <= 8; i++) s += `<line x1="${X + 4}" y1="${Y + i}" x2="${X + W - 4}" y2="${Y + i}" stroke="#7a5c3a" stroke-width="0.6" opacity="0.4"/>`;
-    s += `<text x="${cx}" y="${Y + H + 12}" text-anchor="middle" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text>`;
+    s += ``;
     return s;
   }
   if (part.type === 'inductor') {
     let s = `<line x1="${X}" y1="${cy}" x2="${X + W}" y2="${cy}" stroke="#5a6474" stroke-width="1.4"/>`;
     for (let i = 0; i < 4; i++) s += `<path d="M${X + 6 + i * 9},${cy} a4.5,4.5 0 0 1 9,0" fill="none" stroke="#8a5a2b" stroke-width="1.8"/>`;
-    s += `<text x="${cx}" y="${cy + 22}" text-anchor="middle" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text>`;
+    s += ``;
     return s;
   }
   if (part.type === 'crystal') {
@@ -863,7 +933,7 @@ function renderPassive(part, X, Y, W, H) {
       <rect x="${X + 14}" y="${cy - 8}" width="${W - 28}" height="16" fill="#e8eef5" stroke="#3a4250"/>
       <line x1="${X + W - 10}" y1="${cy - 12}" x2="${X + W - 10}" y2="${cy + 12}" stroke="#3a4250" stroke-width="2.4"/>
       <line x1="${X + W - 8}" y1="${cy}" x2="${X + W}" y2="${cy}" stroke="#5a6474" stroke-width="1.6"/>
-      <text x="${cx}" y="${cy + 24}" text-anchor="middle" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text></g>`;
+      </g>`;
   }
   // 电容
   const pol = part.type === 'capacitor_pol';
@@ -872,7 +942,7 @@ function renderPassive(part, X, Y, W, H) {
     ${pol ? `<path d="M${X + W / 2 + 6},${cy - 12} a12,12 0 0 0 0,24" fill="none" stroke="#3a4250" stroke-width="2.6"/>`
       : `<line x1="${X + W / 2 + 3}" y1="${cy - 12}" x2="${X + W / 2 + 3}" y2="${cy + 12}" stroke="#3a4250" stroke-width="2.6"/>`}
     <line x1="${X + W / 2 + 6}" y1="${cy}" x2="${X + W}" y2="${cy}" stroke="#5a6474" stroke-width="1.6"/>
-    <text x="${cx}" y="${cy + 24}" text-anchor="middle" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text></g>`;
+    </g>`;
 }
 
 /** 渲染整张原理图 */
