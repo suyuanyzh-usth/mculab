@@ -7,11 +7,29 @@ import { $, el, api, state, toast, md, bus, esc, setView } from './core.js';
 let loaded = false;
 
 export function init() {
-  $('#problemSearch').addEventListener('input', renderList);
+  const search = $('#problemSearch');
+  /*
+   * 搜索框被浏览器/密码管理器当成"账号输入框"自动填入用户名的问题。
+   * 只靠 autocomplete="off" 挡不住（Chrome 对登录后的首个文本框尤其执着），
+   * 所以输入框默认 readonly —— 只读字段不会被自动填充；用户一旦聚焦就解锁。
+   * 每次进入本视图还会清空一次，避免上一轮的残留。
+   */
+  if (search) {
+    search.addEventListener('focus', () => { search.readOnly = false; });
+    search.addEventListener('blur', () => {
+      if (!search.value.trim()) search.readOnly = true;
+    });
+    search.addEventListener('input', renderList);
+  }
   $('#problemDetail').addEventListener('click', onDetailClick);
 }
 
 export async function show() {
+  const search = $('#problemSearch');
+  if (search) {
+    if (search.value) { search.value = ''; }
+    search.readOnly = true;
+  }
   if (!loaded) await reload();
   else renderList();
   await loadAssignments();

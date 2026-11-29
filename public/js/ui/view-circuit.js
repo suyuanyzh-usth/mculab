@@ -44,6 +44,17 @@ export function init() {
   }));
 
   $('#btnRotate').addEventListener('click', () => { if (sch.sel.size) { sch.rotateParts([...sch.sel]); } });
+  /*
+   * 整理导线：把重叠、多余拐点、贴框线"擦着引脚走"的线统一重排一遍。
+   * 自动布线本身已经尽量避开这些问题，但学生手工摆元件之后难免画乱，
+   * 给一个显式按钮比"悄悄替他改图"更符合教学预期。
+   */
+  $('#btnTidyWires').addEventListener('click', () => {
+    if (!sch.wires.length) return toast('还没有导线可以整理', 'warn');
+    const n = sch.resolveOverlaps(16);
+    sch.refresh(); render(); pushHistory();
+    toast(n ? `已整理 ${n} 条导线（消解重叠、收掉多余拐点）` : '导线已经是规整状态，无需调整', n ? 'ok' : 'warn');
+  });
   $('#btnUndo').addEventListener('click', undo);
   $('#btnRedo').addEventListener('click', redo);
   $('#btnClearAll').addEventListener('click', async () => {
@@ -67,11 +78,17 @@ export function init() {
   bindPropsUI();
   renderPalette();
   fillPresets();
+  /*
+   * 起始状态是**空画布**，不再预载实验一的电路。
+   * 原因：教师/学生从导航栏直接进「原理图」时，看到的应该是"一张白纸"，
+   * 而不是别人的实验一。只有从「实验题目」或「代码 IDE」带着具体实验进来，
+   * 才允许载入该实验对应的预设电路（见下面的 circuit-load-preset）。
+   */
+  showEmptyCanvas();
 
-  // 默认给一个最小系统，避免空白
-  loadPreset('led_min', true);
-
-  bus.on('circuit-load-preset', ({ preset }) => {
+  bus.on('circuit-load-preset', ({ preset, problemId }) => {
+    state.circuitProblem = problemId || null;
+    focusPreset(problemId, preset);
     if (preset && PRESETS[preset]) loadPreset(preset, true);
   });
   bus.on('relayout', fitView);
@@ -101,7 +118,10 @@ export function init() {
   window.addEventListener('keydown', onKey);
 }
 
-export function show() { render(); fitView(); }
+export function show() {
+  render();
+  if (sch.parts.length) fitView();
+}
 
 /* ================================================================ 元件库 */
 function renderPalette() {
@@ -149,8 +169,55 @@ function fillPresets() {
     minimal: '最小系统'
   };
   for (const k of Object.keys(PRESETS)) {
-    sel.append(el('option', { value: k, text: labels[k] || k }));
+    sel.append(el('option', { value: k, text: labels[k] || k, dataset: { all: '1' } }));
   }
+}
+
+/**
+ * 把"载入预设"下拉框限定到某个实验。
+ *
+ * 需求：没从实验题目/IDE 进来时，画布是空的、下拉框不可用；
+ * 从某个实验进来时，只能选"这个实验对应的原理图"。
+ * 做法是给每个 option 记住原始归属，然后按当前实验隐藏不相关的项。
+ */
+function focusPreset(problemId, presetName) {
+  const sel = $('#presetSelect');
+  if (!sel) return;
+  const p = state.problems.find(x => x.id === problemId);
+  const mine = new Set([presetName, p && p.preset].filter(Boolean));
+  for (const opt of sel.options) {
+    if (!opt.value) continue;
+    const keep = mine.has(opt.value);
+    opt.hidden = !keep;
+    opt.disabled = !keep;
+  }
+  const on = mine.size > 0;
+  sel.disabled = !on;
+  sel.title = on
+    ? `只显示「${p ? p.title : problemId}」对应的原理图`
+    : '请先在「实验题目」中选择实验，或从 IDE 点「对应原理图」进入';
+  if (on) {
+    const first = [...mine][0];
+    sel.value = '';
+    sel.dataset.hint = first;
+  }
+}
+
+/** 空画布状态：清掉内容、显示提示层、禁用预设下拉 */
+function showEmptyCanvas() {
+  sch.parts = []; sch.wires = []; sch.sel.clear(); sch.pendingWire = null;
+  state.circuitProblem = null;
+  sch.refresh();
+  render();
+  const wrap = $('#canvasWrap');
+  if (wrap) wrap.classList.add('is-empty');
+  const sel = $('#presetSelect');
+  if (sel) {
+    sel.disabled = true;
+    sel.value = '';
+    for (const opt of sel.options) { opt.hidden = false; opt.disabled = false; }
+  }
+  hint('这是空白画布：从左侧元件库拖入元件开始画；或用滚轮键按住拖动来平移视图。');
 }
 
 /* ================================================================ 渲染 */
@@ -165,6 +232,9 @@ function render() {
   const { svg: inner } = renderSchematic(sch, state.sim || null);
   root.innerHTML = inner;
   applyVB();
+  // 空画布提示层：有元件就收起来，没有就盖在画布上给操作指引
+  const wrap = $('#canvasWrap');
+  if (wrap) wrap.classList.toggle('is-empty', sch.parts.length === 0);
   renderDiag();
   renderNets();
   renderCounts();
@@ -238,6 +308,10 @@ function fitView() {
 function renderCounts() {
   const issues = sch.diagnostics || [];
   const s = Diagnostics.summary(issues);
+  if (!sch.parts.length) {
+    $('#schStatus').innerHTML = '<span>元件 0</span><span>导线 0</span><span class="muted">空白画布</span>';
+    return;
+  }
   $('#schStatus').innerHTML =
     `<span>元件 ${sch.parts.length}</span><span>导线 ${sch.wires.length}</span>` +
     `<span>网络 ${sch.netlist.nets.filter(n => n.members.length).length}</span>` +
@@ -262,6 +336,14 @@ function renderDiag(announce = false) {
   state.evidence.diag = { count: issues.length, errors: issues.filter(i => i.level === 'fatal' || i.level === 'error').length, at: Date.now() };
   const box = $('#diagList');
   box.innerHTML = '';
+  /*
+   * 空画布不报"没有单片机"这类错误：这是还没开始画，不是画错了。
+   * 一进来就红一片会让学生以为平台坏了。
+   */
+  if (!sch.parts.length) {
+    box.innerHTML = '<div class="diag-item info"><b>等待绘制</b>画布上还没有元件，放入元件后这里会实时检查接线。</div>';
+    return;
+  }
   if (!issues.length) {
     box.innerHTML = '<div class="diag-item ok"><b>接线检查通过</b>未发现常见接线错误。</div>';
     if (announce) toast('接线检查通过，未发现错误', 'ok');
@@ -357,6 +439,51 @@ function toGrid(evt) {
   return { gx: Math.round(p.x / GRID), gy: Math.round(p.y / GRID), px: p.x, py: p.y };
 }
 
+/* ---- 框选：把拖出的栅格矩形画成一条虚线框，并算出命中的元件 ---- */
+function marqueeRect() {
+  if (!drag || drag.mode !== 'marquee') return null;
+  const x1 = Math.min(drag.start.gx, drag.cur.gx), x2 = Math.max(drag.start.gx, drag.cur.gx);
+  const y1 = Math.min(drag.start.gy, drag.cur.gy), y2 = Math.max(drag.start.gy, drag.cur.gy);
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+function drawMarquee() {
+  const r = marqueeRect();
+  if (!r) return;
+  if (!drag.rect) {
+    /*
+     * 选框挂在 <svg> 上而不是 #schRoot 里：整图重绘（render）只替换 schRoot
+     * 的内容，挂在 svg 上就不会在拖动过程中被抹掉。
+     */
+    const node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    node.setAttribute('class', 'marquee');
+    node.setAttribute('fill', 'rgba(26,115,232,.10)');
+    node.setAttribute('stroke', '#1a73e8');
+    node.setAttribute('stroke-width', '1');
+    node.setAttribute('stroke-dasharray', '4 3');
+    node.setAttribute('pointer-events', 'none');
+    svg.append(node);
+    drag.rect = node;
+  }
+  drag.rect.setAttribute('x', r.x * GRID);
+  drag.rect.setAttribute('y', r.y * GRID);
+  drag.rect.setAttribute('width', Math.max(0, r.w * GRID));
+  drag.rect.setAttribute('height', Math.max(0, r.h * GRID));
+}
+function clearMarquee() {
+  if (drag && drag.rect) { drag.rect.remove(); drag.rect = null; }
+}
+/** 与选择矩形相交的元件 id（包围盒相交即算命中，和视觉上"框住了"一致） */
+function marqueeHits() {
+  const r = marqueeRect();
+  if (!r || !r.w && !r.h) return [];
+  const out = [];
+  for (const p of sch.parts) {
+    const b = p.bbox();
+    if (b.x < r.x + r.w && r.x < b.x + b.w && b.y < r.y + r.h && r.y < b.y + b.h) out.push(p.id);
+  }
+  return out;
+}
+
 function bindCanvas() {
   svg.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -366,7 +493,7 @@ function bindCanvas() {
   });
 
   svg.addEventListener('pointerdown', (e) => {
-    if (e.button === 1 || e.button === 2) return;
+    if (e.button === 2) return;          // 右键交给 contextmenu
     const t = e.target;
     /*
      * 关键修复：SVG 里真正被点中的是最内层的 <rect>/<line>/<text>，
@@ -375,6 +502,15 @@ function bindCanvas() {
      * 必须用 closest() 向上找。
      */
     const up = (sel) => (t && t.closest ? t.closest(sel) : null);
+
+    /* ---- 中键（滚轮按住）：平移画布。任何工具下都可用 ---- */
+    if (e.button === 1) {
+      e.preventDefault();
+      drag = { mode: 'pan', px: e.clientX, py: e.clientY, vb: { ...vb }, moved: false };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
     const pinEl = up('[data-pin]');
     const partEl = pinEl || up('[data-part]');
     const wireEl = up('[data-wire]');
@@ -498,10 +634,20 @@ function bindCanvas() {
       }
       return;
     }
-    /* 空白：平移 */
-    drag = { mode: 'pan', px: e.clientX, py: e.clientY, vb: { ...vb }, moved: false };
-    svg.setPointerCapture(e.pointerId);
-    if (sch.tool === 'select') { sch.sel.clear(); render(); }
+    /* 空白：框选（左键拖出矩形）或取消选择；平移画布改用按住滚轮 */
+    if (sch.tool === 'select') {
+      drag = {
+        mode: 'marquee', start: { gx, gy }, cur: { gx, gy },
+        base: new Set(e.shiftKey ? sch.sel : []), moved: false, rect: null
+      };
+      svg.setPointerCapture(e.pointerId);
+      hint('拖出方框可框选元件；按住鼠标滚轮拖动可平移画布。');
+      return;
+    }
+    // 连线/删除模式下点空白：只是取消当前操作，不移动视图
+    sch.pendingWire = null;
+    sch.sel.clear();
+    render();
   });
 
   svg.addEventListener('pointermove', (e) => {
@@ -512,6 +658,24 @@ function bindCanvas() {
       vb.x = drag.vb.x - dx * k; vb.y = drag.vb.y - dy * k;
       applyVB();
       drag.moved = true;
+      return;
+    }
+    if (drag.mode === 'marquee') {
+      const p = toGrid(e);
+      drag.cur = { gx: p.gx, gy: p.gy };
+      if (p.gx !== drag.start.gx || p.gy !== drag.start.gy) drag.moved = true;
+      drawMarquee();
+      /*
+       * 命中的判定用"元件包围盒与选择矩形相交"，与画图时看到的一致。
+       * 只在命中集合发生变化时才重绘整图 —— 每移动一像素都重绘会把拖拽拖卡。
+       */
+      const hits = marqueeHits();
+      const next = new Set([...drag.base, ...hits]);
+      if (next.size !== sch.sel.size || [...next].some(id => !sch.sel.has(id))) {
+        sch.sel = next;
+        render();
+        drawMarquee();      // render 会重建 root，选框要重新挂上去（它挂在 svg 上，仍可见）
+      }
       return;
     }
     if (drag.mode === 'move') {
@@ -529,6 +693,23 @@ function bindCanvas() {
         if (clash) { p.x = o.x; p.y = o.y; setStatus('移动受阻：元件不可重叠', 'warn'); }
       }
       sch.rebindWireEndpoints(drag.ids);
+      /*
+       * 关键：拖动过程中对"相连的导线"实时重布线。
+       *
+       * 只做 rebindWireEndpoints 的话，端点跟着引脚走了、中间拐点还留在原地，
+       * 导线就会临时变成"从引脚斜着扯出去再折回来"的样子 —— 学生截图反馈的
+       * "拖单片机时那一排线像连错了"就是这个瞬间。重布一遍让每根线始终是最优
+       * 正交路径，拖动过程中就不会出现这种错觉。
+       * 只在跨格时重布（同格内多次 pointermove 没有意义），且限制条数，
+       * 保证 60fps 手感；条数过多时退回增量绘制，松手后再统一整理。
+       */
+      const cellMoved = !drag.lastCell || drag.lastCell.gx !== gx || drag.lastCell.gy !== gy;
+      if (cellMoved) {
+        drag.lastCell = { gx, gy };
+        if (drag.wireIds.length && drag.wireIds.length <= 16) {
+          try { sch.rerouteWires(drag.ids); } catch { /* 布线失败不影响拖动 */ }
+        }
+      }
       drag.moved = true;
       // 关键：拖动过程中只做增量绘制（改 transform / points），不重建整图
       paintDrag(drag.ids, drag.wireIds);
@@ -571,8 +752,26 @@ function bindCanvas() {
   });
 
   svg.addEventListener('pointerup', (e) => {
+    if (drag && drag.mode === 'marquee') {
+      clearMarquee();
+      // 没拖出面积、也没按 Shift → 视作"点空白"，清空选择
+      if (!drag.moved && !e.shiftKey) { sch.sel.clear(); render(); }
+      else {
+        const n = sch.sel.size;
+        setStatus(n ? `已选中 ${n} 个元件` : '未框选到元件', n ? 'ok' : '');
+      }
+      drag = null;
+      try { svg.releasePointerCapture(e.pointerId); } catch { }
+      return;
+    }
     // 任何拖动（元件/导线/拐点）结束后都记一条撤销记录
-    if (drag && drag.moved) pushHistory();
+    if (drag && drag.moved) {
+      // 松手时把相连导线再整体整理一次（含消解互重叠），保证落位后最干净
+      if (drag.mode === 'move' && drag.ids) {
+        try { sch.rerouteWires(drag.ids); sch.resolveOverlaps(6); } catch { /* 整理失败不阻断 */ }
+      }
+      pushHistory();
+    }
     // 拖动期间是增量绘制，这里做一次完整重绘：清掉临时 transform、刷新净表/诊断/统计
     if (drag && drag.moved) { sch.refresh(); render(); }
 
@@ -657,6 +856,9 @@ function loadPreset(name, silent = false) {
   sch.refresh();
   render(); fitView(); pushHistory();
   bindCircuit(sch);
+  const sel = $('#presetSelect');
+  if (sel) sel.disabled = false;
+  hint('点击元件可选中（蓝色虚线框），拖动可移动；按住鼠标滚轮拖拽可平移画布；在空白处拖出方框可框选多个元件。');
   if (!silent) toast('已载入预设电路：' + ($('#presetSelect option[value="' + name + '"]')?.textContent || name), 'ok');
 }
 

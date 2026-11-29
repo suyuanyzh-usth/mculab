@@ -298,19 +298,51 @@ export const DEVICE_DEFS = {
     props: { addr: 0xA0, size: 256 },
     sim: 'i2cdev'
   },
+  /*
+   * 74HC595 —— 8 位串入并出移位寄存器（DIP-16）。
+   *
+   * 符号形状采用"逻辑符号"：左边全是"要从单片机来"的控制脚，右边全是"往负载去"的输出脚，
+   * 这样 MCU → 595 → LED 的连线全是短直线，不会绕着芯片绕一圈。
+   * 但每个引脚都标注**DIP-16 的物理脚号**（见下方 num），与数据手册一一对应，
+   * 学生照着面包板接线时看编号即可。
+   *
+   * 物理脚位（对照数据手册）：
+   *   1 QB  2 QC  3 QD  4 QE  5 QF  6 QG  7 QH  8 GND
+   *   9 QH' 10 /SRCLR 11 SRCLK 12 RCLK 13 /OE 14 SER 15 QA 16 VCC
+   * 本平台的位序：st.out 的 bit0 = 最后移入的一位 = QA(Q0)，bit7 = QH(Q7)。
+   */
   hc595: {
-    label: '74HC595 移位寄存器 (SPI)', category: 'module', w: 10, h: 12,
+    label: '74HC595 移位寄存器 (SPI)', category: 'module', w: 11, h: 11,
+    /*
+     * 按 DIP-16 实物封装排引脚（左 1..8 自上而下、右 16..9 自上而下），
+     * 与数据手册/教学挂图一致：学生对着芯片实物就能找到脚。
+     * 高度留出 3 行（y=8..10）放型号与当前输出值，避免文字压到中间几行的引脚名上。
+     * alt 里放"中文功能名"，只取 2~3 个字，长了会挤到对面一路的名字上。
+     */
     pins: [
-      p('Q1', 15, 0, 0, 'left', 'o'), p('Q2', 1, 0, 1, 'left', 'o'), p('Q3', 2, 0, 2, 'left', 'o'), p('Q4', 3, 0, 3, 'left', 'o'),
-      p('Q5', 4, 0, 4, 'left', 'o'), p('Q6', 5, 0, 5, 'left', 'o'), p('Q7', 6, 0, 6, 'left', 'o'), p('Q0', 7, 0, 7, 'left', 'o'),
-      p('GND', 8, 0, 8, 'left', 'gnd'),
-      p('VCC', 16, 10, 0, 'right', 'pwr'), p('Q7S', 9, 10, 1, 'right', 'o'), p('MR', 10, 10, 2, 'right', 'i'),
-      p('SHCP', 11, 10, 3, 'right', 'i', 'SRCLK'), p('STCP', 12, 10, 4, 'right', 'i', 'RCLK'),
-      p('OE', 13, 10, 5, 'right', 'i'), p('DS', 14, 10, 6, 'right', 'i', 'SER')
+      // 左列：输出 QB..QH + GND
+      p('Q1', 1, 0, 0, 'left', 'o', 'QB'),
+      p('Q2', 2, 0, 1, 'left', 'o', 'QC'),
+      p('Q3', 3, 0, 2, 'left', 'o', 'QD'),
+      p('Q4', 4, 0, 3, 'left', 'o', 'QE'),
+      p('Q5', 5, 0, 4, 'left', 'o', 'QF'),
+      p('Q6', 6, 0, 5, 'left', 'o', 'QG'),
+      p('Q7', 7, 0, 6, 'left', 'o', 'QH'),
+      p('GND', 8, 0, 7, 'left', 'gnd', '地'),
+      // 右列：VCC、QA、串行输入与时钟
+      p('VCC', 16, 11, 0, 'right', 'pwr', '电源'),
+      p('Q0', 15, 11, 1, 'right', 'o', 'QA'),
+      p('DS', 14, 11, 2, 'right', 'i', 'SER'),
+      p('OE', 13, 11, 3, 'right', 'i', '使能'),
+      p('STCP', 12, 11, 4, 'right', 'i', '锁存'),
+      p('SHCP', 11, 11, 5, 'right', 'i', '移位'),
+      p('MR', 10, 11, 6, 'right', 'i', '复位'),
+      p('Q7S', 9, 11, 7, 'right', 'o', '级联')
     ],
-    props: {},
+    props: { model: '74HC595' },
     sim: 'hc595'
   },
+
   ds1302: {
     label: 'DS1302 实时时钟', category: 'module', w: 8, h: 8,
     pins: [p('VCC2', 1, 0, 0, 'left', 'pwr'), p('X1', 2, 0, 1, 'left'), p('X2', 3, 0, 2, 'left'), p('GND', 4, 0, 3, 'left', 'gnd'),

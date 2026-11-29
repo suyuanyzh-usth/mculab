@@ -315,6 +315,36 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
 .md th { background: var(--panel-2); font-weight: 620; }
 
 /* ---------------------------------------------------------------- IDE */
+.ide-main { flex: 1; min-height: 0; display: flex; }
+.ide-tree {
+  width: 216px; flex: none; border-right: 1px solid var(--border);
+  background: var(--panel-2); display: flex; flex-direction: column; min-height: 0;
+}
+.tree-head {
+  padding: 6px 9px; font-size: 11px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--border);
+}
+.tree-body { overflow: auto; padding: 4px 2px 8px; font-size: 12px; }
+.tree-node {
+  display: flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px;
+  cursor: pointer; white-space: nowrap; color: var(--text-2);
+}
+.tree-node:hover { background: #e9eff7; }
+.tree-node.active { background: #dce9fb; color: var(--primary-dark); font-weight: 600; }
+.tree-node .ico { width: 14px; text-align: center; font-size: 11px; color: #7c8794; flex: none; }
+.tree-node.lvl1 { padding-left: 8px; }
+.tree-node.lvl2 { padding-left: 22px; }
+.tree-node.lvl3 { padding-left: 38px; }
+.tree-node .sub { color: var(--muted); font-size: 10.5px; margin-left: auto; padding-left: 8px; }
+.tree-empty { padding: 10px 9px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+.ide-empty {
+  position: absolute; inset: 0; display: none; place-content: center; text-align: center;
+  color: var(--muted); font-size: 12.5px; line-height: 1.9; pointer-events: none;
+  background: #fff;
+}
+.ide-empty b { display: block; color: var(--text-2); font-size: 13.5px; margin-bottom: 6px; }
+.ide-wrap.empty .ide-empty { display: grid; }
+
 .ide-wrap { flex: 1; min-height: 0; position: relative; overflow: hidden; }
 .CodeMirror {
   height: 100% !important; font-family: var(--mono); font-size: 12.8px; line-height: 1.6;
@@ -382,6 +412,14 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
   background: rgba(255, 255, 255, .86); padding: 3px 8px; border-radius: 4px;
   border: 1px solid #edf0f4; width: fit-content;
 }
+.canvas-empty {
+  position: absolute; inset: 0; display: none; place-content: center; text-align: center;
+  color: var(--muted); font-size: 12.5px; line-height: 1.9; pointer-events: none;
+}
+.canvas-empty b { display: block; color: var(--text-2); font-size: 14px; margin-bottom: 6px; }
+.canvas-wrap.is-empty .canvas-empty { display: grid; }
+/* 框选矩形 */
+.marquee { fill: rgba(26, 115, 232, .10); stroke: #1a73e8; stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
 #schCanvas { cursor: default; }
 #schCanvas.tool-wire { cursor: crosshair; }
 #schCanvas.tool-delete { cursor: not-allowed; }

@@ -778,9 +778,58 @@ route('POST', '/api/teacher/students/:id/toggle', async (req, res, params) => {
 route('POST', '/api/teacher/students/delete', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
-  const ids = (b.ids || []).map(Number).filter(Boolean);
-  for (const id of ids) db.sql.prepare("DELETE FROM users WHERE id=? AND role='student'").run(id);
-  sendJSON(res, 200, { ok: true, deleted: ids.length });
+  const ids = [...new Set((b.ids || []).map(Number).filter(n => Number.isInteger(n) && n > 0))];
+  if (!ids.length) return sendJSON(res, 400, { error: '没有指定要删除的学生' });
+  if (ids.length > 500) return sendJSON(res, 400, { error: '一次最多删除 500 人' });
+
+  const deleted = [], skipped = [];
+  for (const id of ids) {
+    /*
+     * 逐个校验身份再删，不能只靠 WHERE 里的 role 判断：
+     *  - 管理员（教师）账号绝不允许从这里删掉（否则一次误操作就没了后台）；
+     *  - 不存在的 id 要报出来，避免前端静默以为删成功；
+     *  - 学生本体删除后，残留的过程数据必须一起清掉，否则"删除"只删了
+     *    名字，成绩册/任务记录里还能查到这个人（用户反馈的第二个现象）。
+     */
+    const row = db.sql.prepare('SELECT id, username, name, role FROM users WHERE id=?').get(id);
+    if (!row) { skipped.push({ id, reason: 'notFound' }); continue; }
+    if (row.role !== 'student') { skipped.push({ id, reason: 'notStudent', name: row.name || row.username }); continue; }
+
+    /*
+     * 用显式事务（node:sqlite 的 DatabaseSync 没有 better-sqlite3 那种 transaction() 包装）。
+     * 中途失败就回滚，避免出现"过程数据删了、用户还在"的半截状态。
+     */
+    try {
+      db.sql.exec('BEGIN');
+      // 这几张表没有外键约束，必须显式清理
+      db.sql.prepare('DELETE FROM assignment_events WHERE user_id=?').run(id);
+      db.sql.prepare('DELETE FROM grade_scores WHERE user_id=?').run(id);
+      db.sql.prepare('DELETE FROM open_submissions WHERE user_id=?').run(id);
+      // attempts / questions / sketches / reports 有 ON DELETE CASCADE，随 users 一起走
+      db.sql.prepare("DELETE FROM users WHERE id=? AND role='student'").run(id);
+      db.sql.exec('COMMIT');
+      deleted.push({ id, name: row.name || row.username });
+    } catch (e) {
+      try { db.sql.exec('ROLLBACK'); } catch { /* 回滚失败就交给运维 */ }
+      skipped.push({ id, reason: 'error', message: e.message });
+    }
+  }
+
+  /*
+   * 名单快照（settings.roster）也要同步剔除，否则该生下次登录时
+   * 还会被"名单内可直接注册"的规则重新创建出来，看起来像删不掉。
+   */
+  try {
+    if (deleted.length) {
+      const names = new Set(deleted.map(d => d.name));
+      const roster = db.getJSON('roster', []);
+      const kept = roster.filter(r => !names.has(r.name));
+      if (kept.length !== roster.length) db.setSetting('roster', kept);
+    }
+  } catch (e) { console.warn('[delete-student] 名单快照同步失败：' + e.message); }
+
+  db.logEvent(u.id, 'students_delete', { deleted: deleted.map(d => d.id), skipped });
+  sendJSON(res, 200, { ok: true, deleted: deleted.length, skipped, names: deleted.map(d => d.name) });
 });
 
 route('GET', '/api/teacher/stats', async (req, res) => {

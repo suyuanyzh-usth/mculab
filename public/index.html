@@ -109,7 +109,7 @@
         <div class="panel-head">
           <h2>实验题目</h2>
           <div class="row">
-            <input id="problemSearch" class="input" name="problem-q" autocomplete="off" data-lpignore="true" spellcheck="false" placeholder="搜索题目 / 章节…">
+            <input id="problemSearch" class="input" name="problem-q" autocomplete="off" data-lpignore="true" data-form-type="other" spellcheck="false" readonly placeholder="搜索题目 / 章节…">
           </div>
         </div>
         <div id="problemList" class="problem-list"></div>
@@ -125,8 +125,12 @@
     <section class="view hidden" id="view-ide">
       <div class="panel flex1">
         <div class="panel-head">
-          <h2>代码编辑器 <span class="muted small" id="ideFileName">main.c</span></h2>
-          <div class="row">
+          <h2>代码编辑器 <span class="muted small" id="ideFileName">未选择文件</span></h2>
+          <div class="row wrap">
+            <select id="ideProblemSelect" class="input sm" title="选择实验项目并载入其起始代码">
+              <option value="">选择实验项目…</option>
+            </select>
+            <button class="btn sm" id="btnIdeToCircuit" title="跳转到该实验对应的原理图">对应原理图</button>
             <button class="btn sm" id="btnNewFromStarter">载入起始代码</button>
             <button class="btn sm" id="btnLoadHexFile">加载 .hex</button>
             <input type="file" id="hexFileInput" accept=".hex,.ihx" class="hidden">
@@ -134,8 +138,18 @@
             <button class="btn sm" id="btnDownloadHex">下载 .hex</button>
           </div>
         </div>
-        <div class="ide-wrap">
-          <textarea id="codeEditor" spellcheck="false"></textarea>
+        <div class="ide-main">
+          <aside class="ide-tree" id="ideTree">
+            <div class="tree-head">项目 <span class="muted small" id="ideTreeHint"></span></div>
+            <div class="tree-body" id="ideTreeBody"></div>
+          </aside>
+          <div class="ide-wrap">
+            <textarea id="codeEditor" spellcheck="false"></textarea>
+            <div class="ide-empty" id="ideEmpty">
+              <b>还没有选择实验项目</b>
+              <p>从上方「选择实验项目…」载入某个实验的起始代码，<br>或回到「实验题目」点「载入起始代码并打开 IDE」。</p>
+            </div>
+          </div>
         </div>
         <div class="console" id="compileConsole"><div class="muted">编译输出将显示在这里。</div></div>
       </div>
@@ -162,11 +176,12 @@
             <button class="tool-btn" data-tool="wire" title="连线 (W)">连线</button>
             <button class="tool-btn" data-tool="delete" title="删除 (D)">删除</button>
             <button class="btn sm" id="btnRotate" title="旋转 R">旋转</button>
+            <button class="btn sm" id="btnTidyWires" title="重新整理导线：消解重叠、收掉多余拐点">整理导线</button>
             <button class="btn sm" id="btnProps" title="编辑元件参数（也可双击元件）">属性</button>
             <button class="btn sm" id="btnUndo">撤销</button>
             <button class="btn sm" id="btnRedo">重做</button>
             <span class="sep"></span>
-            <select id="presetSelect" class="input sm">
+            <select id="presetSelect" class="input sm" disabled title="请先在「实验题目」中选择实验，或从 IDE 点「对应原理图」进入">
               <option value="">载入预设电路…</option>
             </select>
             <button class="btn sm" id="btnSaveSketch">保存作品</button>
@@ -175,8 +190,12 @@
             <button class="btn sm" id="btnClearAll">清空</button>
           </div>
         </div>
-        <div class="canvas-wrap">
+        <div class="canvas-wrap" id="canvasWrap">
           <svg id="schCanvas" xmlns="http://www.w3.org/2000/svg"><g id="schRoot"></g></svg>
+          <div class="canvas-empty" id="canvasEmpty">
+            <b>画布是空的</b>
+            <p>从左侧元件库拖入元件开始画，<br>或先在「实验题目」里选中实验、点「载入对应预设电路」。</p>
+          </div>
           <div class="canvas-hint" id="canvasHint">点击左侧元件库放置元件；选择"连线"后依次点击两个引脚即可自动布线。</div>
         </div>
         <div class="statusbar" id="schStatus"></div>

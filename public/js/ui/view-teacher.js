@@ -206,6 +206,7 @@ function renderTable() {
           <button class="btn sm" data-act="detail" data-id="${s.id}">详情</button>
           <button class="btn sm" data-act="pwd" data-id="${s.id}">改密</button>
           <button class="btn sm" data-act="toggle" data-id="${s.id}">${s.active ? '停用' : '启用'}</button>
+          <button class="btn danger sm" data-act="del" data-id="${s.id}" title="从名单中彻底删除该学生及其全部记录">删除</button>
         </td>
       </tr>`;
     }).join('')}</tbody>`;
@@ -264,6 +265,36 @@ async function onTableClick(e) {
       await loadStudents();
       toast(stu.active ? '已停用' : '已启用', 'ok');
     } catch (err) { toast(err.message, 'err'); }
+  }
+  if (btn.dataset.act === 'del') {
+    /*
+     * 删除是不可撤销的：按钮在表格里紧挨着"停用"，很容易点错，
+     * 所以确认框里把姓名、学号、班级全都写出来，并要求用户看清对象。
+     */
+    const who = `${stu.name || stu.username}（${stu.student_no || stu.username}${stu.class_name ? ' · ' + stu.class_name : ''}）`;
+    const ok = await confirmBox(
+      '删除学生',
+      `确定要删除 ${who} 吗？\n\n该学生的提交记录、实验过程、成绩与本平台账号都会一并删除，无法恢复。\n如果只是想暂时禁止登录，请改用「停用」。`,
+      '彻底删除'
+    );
+    if (!ok) return;
+    btn.classList.add('busy');
+    try {
+      const r = await api('/api/teacher/students/delete', { method: 'POST', body: { ids: [id] } });
+      if (!r.deleted) {
+        const why = (r.skipped && r.skipped[0]) || {};
+        toast(why.reason === 'notStudent' ? '该账号不是学生，不能从这里删除' : '删除失败：目标不存在', 'err');
+        return;
+      }
+      // 其他选项卡（成绩册、任务、统计）都据此重新拉数据，保证处处都找不到该生
+      await loadStudents();
+      try { await loadStats(); } catch { /* 统计刷新失败不影响主流程 */ }
+      toast(`已删除 ${stu.name || stu.username}`, 'ok');
+    } catch (err) {
+      toast('删除失败：' + err.message, 'err');
+    } finally {
+      btn.classList.remove('busy');
+    }
   }
 }
 

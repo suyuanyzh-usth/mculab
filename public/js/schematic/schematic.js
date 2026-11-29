@@ -110,6 +110,89 @@ export function segsCross(s1, s2) {
   return vx > hx1 && vx < hx2 && hy > vy1 && hy < vy2;
 }
 
+/**
+ * 两条线段共线重叠的长度（格）。不共线返回 0，仅端点相触也返回 0。
+ *
+ * 注意 segsCross 已经把"共线重叠"算作相交，但它不区分"重叠了 5 格"和
+ * "刚好碰一下"；判断"两根线是不是糊成一根"需要的是长度，所以单独算。
+ */
+export function overlapLen(s1, s2) {
+  const h1 = s1.y1 === s1.y2, h2 = s2.y1 === s2.y2;
+  if (h1 !== h2) return 0;
+  if (h1) {
+    if (s1.y1 !== s2.y1) return 0;
+    const a1 = Math.min(s1.x1, s1.x2), a2 = Math.max(s1.x1, s1.x2);
+    const b1 = Math.min(s2.x1, s2.x2), b2 = Math.max(s2.x1, s2.x2);
+    return Math.min(a2, b2) - Math.max(a1, b1);
+  }
+  if (s1.x1 !== s2.x1) return 0;
+  const a1 = Math.min(s1.y1, s1.y2), a2 = Math.max(s1.y1, s1.y2);
+  const b1 = Math.min(s2.y1, s2.y2), b2 = Math.max(s2.y1, s2.y2);
+  return Math.min(a2, b2) - Math.max(a1, b1);
+}
+
+/**
+ * 两条线段是否"压在一起"（共线且有正长度的重叠）。
+ *
+ * 与 segsCross 的区别：segsCross 把共线重叠也算"交叉"，但它在反向
+ * （一横一竖）时只判严格内部相交；这里专门用来识别"两根线走在同一段轨道上"，
+ * 也就是用户看到的"两根线糊成一根、分不清谁是谁"。仅端点相触不算。
+ */
+export function segsOverlap(s1, s2) { return overlapLen(s1, s2) > 1e-9; }
+
+/* ---------------------------------------------------------------- 几何扣分项
+ * 这三个函数回答的是"这一段线画在这里有多难看"，被布线器和"整理导线"共用：
+ *   · 穿元件内腔 —— 把芯片从中间划开，最难看
+ *   · 沿元件外框 —— 引脚就长在框线上，贴框走等于从一排引脚上擦过去，
+ *                   看着像"一根线连了八个脚"，这是学生最容易误判的形态
+ *   · 压过引脚   —— 从别的引脚格点上穿过，同样会造成"连上了"的错觉
+ * 返回的都是"命中次数"，具体权重由调用方决定。
+ */
+function hitsBodySeg(s, boxes) {
+  let n = 0;
+  for (const bb of boxes) {
+    if (s.x1 === s.x2) {
+      const xIn = s.x1 > bb.x && s.x1 < bb.x + bb.w;
+      const yOv = Math.max(Math.min(s.y1, s.y2), bb.y) < Math.min(Math.max(s.y1, s.y2), bb.y + bb.h);
+      if (xIn && yOv) n++;
+    } else {
+      const yIn = s.y1 > bb.y && s.y1 < bb.y + bb.h;
+      const xOv = Math.max(Math.min(s.x1, s.x2), bb.x) < Math.min(Math.max(s.x1, s.x2), bb.x + bb.w);
+      if (yIn && xOv) n++;
+    }
+  }
+  return n;
+}
+
+function hitsEdgeSeg(s, boxes) {
+  let n = 0;
+  for (const bb of boxes) {
+    if (s.x1 === s.x2) {
+      if (s.x1 !== bb.x && s.x1 !== bb.x + bb.w) continue;
+      const a1 = Math.min(s.y1, s.y2), a2 = Math.max(s.y1, s.y2);
+      if (a2 > bb.y && a1 < bb.y + bb.h) n++;
+    } else {
+      if (s.y1 !== bb.y && s.y1 !== bb.y + bb.h) continue;
+      const a1 = Math.min(s.x1, s.x2), a2 = Math.max(s.x1, s.x2);
+      if (a2 > bb.x && a1 < bb.x + bb.w) n++;
+    }
+  }
+  return n;
+}
+
+function hitsPinSeg(s, pinPts, a, b) {
+  let n = 0;
+  const x1 = Math.min(s.x1, s.x2), x2 = Math.max(s.x1, s.x2);
+  const y1 = Math.min(s.y1, s.y2), y2 = Math.max(s.y1, s.y2);
+  for (const q of pinPts) {
+    // 端点本身不算（那是导线的起点/终点）
+    if ((q.x === a.x && q.y === a.y) || (q.x === b.x && q.y === b.y)) continue;
+    if (q.x < x1 || q.x > x2 || q.y < y1 || q.y > y2) continue;
+    if (s.x1 === s.x2 ? q.x === s.x1 : q.y === s.y1) n++;
+  }
+  return n;
+}
+
 /* ================================================================ 编辑器 */
 export class Schematic {
   constructor(opts = {}) {
@@ -183,31 +266,240 @@ export class Schematic {
     return v;
   }
 
+  /** 全部元件的引脚格点（布线/整理时反复要用，按需缓存） */
+  pinPoints() {
+    if (this._pinPts && this._pinPtsN === this.parts.length) return this._pinPts;
+    const out = [];
+    for (const p of this.parts) for (let i = 0; i < p.def.pins.length; i++) out.push(p.pinGrid(i));
+    this._pinPts = out; this._pinPtsN = this.parts.length;
+    return out;
+  }
+
+  /**
+   * 从引脚 A 布到引脚 B，返回一条新顶点序列（a、b 本身保留，引脚绑定不丢）。
+   *
+   * 关键点：锚点 apA/apB 必须**成为折线上的点**，不能只当作布线端点。
+   * 旧写法 `[a, ...mids, b]` 把锚点丢了，于是从锚点到第一个拐点的那一段
+   * 会被并进"引脚 → 第一个拐点"里 —— 表现就是导线沿着芯片的引脚列垂直跑，
+   * 从一排引脚上擦过去，看上去像是跟每一个引脚都连上了。
+   * 保留锚点后，导线一定先沿引脚法线伸出 2 格再拐弯，与 Proteus 的行为一致。
+   */
+  routeBetween(a, b, outA, outB, k = 2, exclude = []) {
+    const apA = { x: a.x + outA.x * k, y: a.y + outA.y * k };
+    const apB = { x: b.x + outB.x * k, y: b.y + outB.y * k };
+    const r = this.routePath(apA, apB, exclude, { na: outA, nb: outB })
+      || { path: [apA, apB], crossings: 0, overlaps: 0, body: 0, detour: 0 };
+    const pts = r.path.map(q => ({ x: q.x, y: q.y }));
+    return { vertices: [a, ...pts, b], crossings: r.crossings, overlaps: r.overlaps, body: r.body, detour: r.detour };
+  }
+
   /** 把挂在指定元件上的导线按"从引脚外侧进出"重新布线 */
-  rerouteWires(ids) {
-    const set = new Set(ids);
-    for (const w of this.wires) {
+  rerouteWires(ids, opts = {}) {
+    const set = ids instanceof Set ? ids : new Set(ids || []);
+    const all = !!opts.all;
+    /*
+     * 先布"短的"，再布"长的"：短线的自由度小，先占好通道；
+     * 长线绕一下的代价低，留到最后找空位。这能明显减少互相压线。
+     */
+    const todo = this.wires.filter(w => {
+      const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
+      if (!a || !b) return false;
+      if (all) return true;
+      return (a.comp && set.has(a.comp)) || (b.comp && set.has(b.comp));
+    }).sort((x, y) => x.length() - y.length());
+
+    for (const w of todo) {
       const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
       if (!a || !b) continue;
-      const aMoved = a.comp && set.has(a.comp);
-      const bMoved = b.comp && set.has(b.comp);
-      if (!aMoved && !bMoved) continue;
+      // 一端没绑引脚（汇合点）的线不重排，它跟着别人走
       if (!a.comp || !b.comp) { this.normalizeWire(w); continue; }
 
       const pa = this.parts.find(p => p.id === a.comp);
       const pb = this.parts.find(p => p.id === b.comp);
       if (!pa || !pb) continue;
       const outA = this.pinOut(pa, a.pin), outB = this.pinOut(pb, b.pin);
-      // 各自退到一个"外侧锚点"，再从锚点到锚点走正交路径
-      const apA = { x: a.x + outA.x * 3, y: a.y + outA.y * 3 };
-      const apB = { x: b.x + outB.x * 3, y: b.y + outB.y * 3 };
-      const r = this.routePath(apA, apB);
-      const mids = r.path.slice(1, -1).map(q => ({ x: q.x, y: q.y }));
-      const verts = [a, ...mids, b];
-      w.vertices = verts;
-      w.crossings = r.crossings;
-      this.normalizeWire(w);
+      // 重新布线时必须排除自己，否则"旧线自己压自己"会被算成交叉，影响选路
+      const rb = this.routeBetween(a, b, outA, outB, 2, [w.id]);
+      w.vertices = rb.vertices;
+      w.crossings = rb.crossings;
+      try { this.cleanupWire(w); } catch { /* 几何整理失败不影响电气连接 */ }
     }
+  }
+
+  /**
+   * 一条导线与一组导线之间有几段"压在同一轨道上"（共线且正长度重叠）。
+   * 只数共线重叠，十字交叉不算 —— 交叉看得见，重叠看不见，后者才是真问题。
+   *
+   * 例外：两根线接在**同一个引脚**上时整对跳过。它们必然共用引脚外那几格
+   * 引出段，这是电气上正确、视觉上也正常的（本来就是一个网络，画成一根线
+   * 才是对的）。不加这条，布线器会为了躲开 unavoidable 的重叠绕出很难看的大弯。
+   */
+  overlapCount(w, others) {
+    let n = 0;
+    const ends = (x) => [x.vertices[0], x.vertices[x.vertices.length - 1]]
+      .filter(v => v && v.comp).map(v => v.comp + ':' + v.pin);
+    const myEnds = new Set(ends(w));
+    const segs = w.segments();
+    for (const o of others) {
+      if (o === w) continue;
+      if (ends(o).some(e => myEnds.has(e))) continue;   // 同一个引脚引出，同一网络
+      for (const s of segs) {
+        for (const e of o.segments()) if (overlapLen(s, e) > 1e-9) n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * 消解"两根线走在同一段轨道上"。
+   *
+   * 场景：预设电路或学生拖过元件之后，两条导线共用了一段水平/竖直通道，
+   * 看上去糊成一根，分不清谁连到哪儿。
+   *
+   * 做法是"挑最堵的那根反复改"：
+   *   1) 找出所有跨网络重叠的导线，按冲突数从多到少排序；
+   *   2) 对冲突最多的那根，枚举 锚点外伸长度(1~4) × 两个走线方向，
+   *      每次都对**全图**重新计冲突数，取最小的一版；
+   *   3) 变小就采纳并进入下一轮，否则标记这根"改不动"，换下一根。
+   * 只认"确实变好"，绝不为了好看把一条正常的线改坏；完全改不动的
+   * 留给诊断面板提示，而不是硬拗成更乱的形状。
+   *
+   * 不处理"一端是汇合点（未绑引脚）"的支线：重排会把它从别人的线上摘下来，
+   * 拓扑就断了。
+   *
+   * @returns {number} 实际消解掉的冲突条数
+   */
+  /**
+   * 一条导线当前的"难看程度"，用于比较两个候选走线哪个更好。
+   * 权重体现优先级：穿件 > 沿外框 > 压引脚 > 与其它线重叠。
+   */
+  badness(w, others) {
+    const boxes = this.parts.map(p => p.bbox());
+    const pinPts = this.pinPoints();
+    const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
+    let body = 0, edge = 0, pin = 0;
+    for (const s of w.segments()) {
+      body += hitsBodySeg(s, boxes);
+      edge += hitsEdgeSeg(s, boxes);
+      pin += hitsPinSeg(s, pinPts, a, b);
+    }
+    const ovl = others && others.length ? this.overlapCount(w, others) : 0;
+    const cross = others && others.length ? this.crossCount(w, others) : 0;
+    /*
+     * 权重刻意拉得很开：一处穿件/沿框/压引脚的代价远大于几十处重叠。
+     * 因为"线穿过芯片"是硬错误（学生会以为电路就是这样），而"两根线并成一根"
+     * 只是不好看。整理导线只能在"不新增硬错误"的前提下改善观感。
+     */
+    return { body, edge, pin, ovl, cross, score: body * 400 + edge * 150 + pin * 80 + ovl * 15 + cross * 12 };
+  }
+
+  /** 一条导线与其它导线十字相交的次数（共线重叠不算，避免与 overlapCount 重复计） */
+  crossCount(w, others) {
+    let n = 0;
+    const segs = w.segments();
+    for (const o of others) {
+      if (o === w) continue;
+      const os = o.segments();
+      for (const s of segs) {
+        for (const e of os) {
+          if (overlapLen(s, e) > 1e-9) continue;
+          if (segsCross(s, e)) n++;
+        }
+      }
+    }
+    return n;
+  }
+
+  /**
+   * 消解"两根线走同一段轨道"以及"线从芯片身上穿过去"。
+   *
+   * 场景：预设电路或学生拖过元件之后，两条导线共用了一段水平/竖直通道，
+   * 看上去糊成一根；或者某条线为了抄近路直接从芯片内腔划过去。
+   *
+   * 做法是"挑最难看的那根反复改"：
+   *   1) 给每条线算一个 badness（穿件 / 沿外框 / 压引脚 / 与其它线重叠）；
+   *   2) 从最差的开始，枚举 锚点外伸长度(1~4) × 两个走线方向 重新布线；
+   *   3) 只有 badness 严格变小才采纳，否则原样恢复并标记"改不动"。
+   * 只认"确实变好"：宁可保留原来的问题，也不要把一条正常的线改坏。
+   *
+   * 不处理"一端是汇合点（未绑引脚）"的支线：重排会把它从别人的线上摘下来，
+   * 拓扑就断了。
+   *
+   * @returns {number} 实际改好的导线条数
+   */
+  resolveOverlaps(rounds = 6) {
+    const stuck = new Set();
+    let fixed = 0;
+    for (let round = 0; round < rounds; round++) {
+      const live = this.wires.filter(w => w.vertices.length >= 2);
+      const tasks = [];
+      for (const w of live) {
+        if (stuck.has(w.id)) continue;
+        /*
+         * 人工指定过折点的导线（预设里的"阶梯""绕行"）不参与自动整理：
+         * 它们的形状是刻意排的，交给布线器只会被改成另一副样子，
+         * 还会把本来排好的通道占掉。让自动线去躲它们，而不是反过来。
+         */
+        if (w.pinned) continue;
+        const s = this.badness(w, live.filter(o => o !== w));
+        if (s.score > 0) tasks.push({ w, s });
+      }
+      if (!tasks.length) break;
+      tasks.sort((x, y) => y.s.score - x.s.score);
+      let progressed = false;
+      for (const { w, s } of tasks) {
+        const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
+        if (!a.comp || !b.comp) { stuck.add(w.id); continue; }
+        const pa = this.parts.find(p => p.id === a.comp);
+        const pb = this.parts.find(p => p.id === b.comp);
+        if (!pa || !pb) { stuck.add(w.id); continue; }
+        const outA = this.pinOut(pa, a.pin), outB = this.pinOut(pb, b.pin);
+        const restore = w.vertices;
+        let best = null;
+        for (const k of [2, 3, 1, 4]) {
+          for (const rev of [false, true]) {
+            const rb = rev ? this.routeBetween(b, a, outB, outA, k, [w.id])
+              : this.routeBetween(a, b, outA, outB, k, [w.id]);
+            w.vertices = rb.vertices;
+            try { this.cleanupWire(w); } catch { continue; }
+            // 端点必须还是原来那两个绑着引脚的对象
+            w.vertices[0] = rev ? b : a;
+            w.vertices[w.vertices.length - 1] = rev ? a : b;
+            const ns = this.badness(w, live.filter(o => o !== w));
+            if (!best || ns.score < best.s.score) best = { s: ns, verts: w.vertices, crossings: rb.crossings };
+            if (ns.score === 0) break;
+          }
+          if (best && best.s.score === 0) break;
+        }
+        if (best && best.s.score < s.score) {
+          w.vertices = best.verts;
+          w.crossings = best.crossings;
+          fixed++; progressed = true;
+        } else {
+          w.vertices = restore;
+          stuck.add(w.id);
+        }
+      }
+      if (!progressed) break;
+    }
+    return fixed;
+  }
+
+  /**
+   * 一次性"整图整理"：正交化 → 去折返 → 再收一次冗余点。
+   *
+   * 刻意**不在这里调用 resolveOverlaps / 整图重布线**：
+   * 预设是人工按版面排过的，很多线的走向（比如绕到芯片上方再折回来）不在
+   * 布线器的候选集里（候选只有 L 形和 ±8 格以内的 Z 形）。强行重排会把
+   * "绕开芯片"的线改回"从芯片身上穿过去"。所以预设保持作者画的样子，
+   * 只做纯几何整理；需要消解重叠时由用户显式触发（见 view-circuit 的
+   * "整理导线"按钮）或拖动松手后的重排流程，并且带"不许变差"的校验。
+   */
+  settle() {
+    for (const w of this.wires) { this.orthogonalizeWire(w); this.cleanupWire(w); }
+    const fixed = this.resolveOverlaps(32);
+    for (const w of this.wires) this.cleanupWire(w);
+    return fixed;
   }
 
   /**
@@ -309,6 +601,39 @@ export class Schematic {
     }
     this.orthogonalizeWire(w);      // 兜底：还剩下斜段就补拐点
   }
+
+  /**
+   * 收掉一条导线自身的"病态折线"：零长段、原路折返（走两步又退回来）、共线重复点。
+   *
+   * 这是"一根线折来折去"的直接来源：自动布线偶尔会生成 a→b→a 这种折返，
+   * 或连着三个点在同一条直线上。它们既不改网表也不改电气连接，
+   * 只是让图变得像打了结，所以可以放心删。
+   */
+  cleanupWire(w) {
+    const vs = w.vertices;
+    if (vs.length < 2) return;
+    // 1) 去零长段
+    for (let i = vs.length - 1; i > 0; i--) {
+      if (vs[i].x === vs[i - 1].x && vs[i].y === vs[i - 1].y) vs.splice(i, 1);
+    }
+    // 2) 去原路折返：A→B→A，中间那个 B 没有任何意义
+    for (let i = 1; i + 1 < vs.length; i++) {
+      const a = vs[i - 1], b = vs[i], c = vs[i + 1];
+      if (b.comp || a.x !== c.x || a.y !== c.y) continue;
+      // 只在 B 是自动拐点、且没有别的导线/引脚共用它时才敢删
+      if (b.auto === false) continue;
+      if (this.pointBusy(w, b.x, b.y)) continue;
+      vs.splice(i, 2);
+      i = Math.max(0, i - 2);
+    }
+    // 3) 去共线中间点（横着走两段等于一段）
+    for (let i = vs.length - 2; i >= 1; i--) {
+      const a = vs[i - 1], b = vs[i], c = vs[i + 1];
+      if (b.comp) continue;
+      if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) vs.splice(i, 1);
+    }
+    this.orthogonalizeWire(w);
+  }
   /** 元件移动后把导线端点重新吸附到引脚（保证"引脚严格准确"） */
   /**
    * 元件移动/旋转后，把所有"绑在该元件引脚上"的导线端点重新吸附到新位置。
@@ -378,7 +703,7 @@ export class Schematic {
    * 生成从 (ax,ay) 到 (bx,by) 的正交候选路径。
    * 候选：2 条 L 形 + 4 组 Z 形（中段轨道在 ±k 格上搜索）
    */
-  candidatePaths(a, b, tracks = [0, 1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8]) {
+  candidatePaths(a, b, tracks = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 8, -8, 10, -10, 13, -13, 16, -16, 20, -20]) {
     const out = [];
     // L 形：先横后竖 / 先竖后横
     out.push([a, { x: b.x, y: a.y }, b]);
@@ -414,51 +739,76 @@ export class Schematic {
   }
   /**
    * 选择与既有导线交叉最少的路径。
-   * 返回 { path, crossings, candidates }
+   * @param {Array} excludeWireIds 计算"既有导线"时要排除的导线（一般是它自己）
+   * @param {Object} normals { na, nb } —— 起终点引脚的外法线。
+   *        给了就要检查"第一段不能往回穿引脚、最后一段不能从引脚背面插进来"，
+   *        否则布线器会让导线从引脚上往反方向出发，横着从芯片身上划过去。
+   * @returns {{path:Array, crossings:number, overlaps:number, body:number, score:number}}
    */
-  routePath(a, b, excludeWireIds = []) {
+  routePath(a, b, excludeWireIds = [], normals = null) {
     const exists = this.wires.filter(w => !excludeWireIds.includes(w.id)).flatMap(w => w.segments());
     const boxes = this.parts.map(p => p.bbox());
-    /*
-     * 是否从元件内部穿过。旧版布线器只数"与既有导线交叉"，完全不管元件，
-     * 于是自动布线经常直接从芯片身上压过去 —— 这是"线压元件"的根因。
-     */
-    const hitsBody = (s) => {
-      let n = 0;
-      for (const bb of boxes) {
-        if (s.x1 === s.x2) {
-          const xIn = s.x1 > bb.x && s.x1 < bb.x + bb.w;
-          const yOv = Math.max(Math.min(s.y1, s.y2), bb.y) < Math.min(Math.max(s.y1, s.y2), bb.y + bb.h);
-          if (xIn && yOv) n++;
-        } else {
-          const yIn = s.y1 > bb.y && s.y1 < bb.y + bb.h;
-          const xOv = Math.max(Math.min(s.x1, s.x2), bb.x) < Math.min(Math.max(s.x1, s.x2), bb.x + bb.w);
-          if (yIn && xOv) n++;
-        }
-      }
-      return n;
-    };
+    const pinPts = this.pinPoints();
+    // simple：预设电路专用（见 connectPin 的 legacy 说明），只罚"穿件"与"交叉"
+    const simple = !!(normals && normals.simple);
+    const na = simple ? null : (normals && normals.na), nb = simple ? null : (normals && normals.nb);
+    // 起点是否朝引脚背面走（dot < 0 就是往回穿引脚）
+    const backOut = (p, q, n) => n && ((q.x - p.x) * n.x + (q.y - p.y) * n.y) < 0;
     let best = null;
     for (const cand of this.candidatePaths(a, b)) {
       const path = this.normalizePath(cand);
+      /*
+       * 方向合法性：从锚点出发的第一段不能朝引脚背面走，进入锚点的最后一段
+       * 不能从引脚背面插进来。不满足的候选直接丢弃 —— 保留它们的话，
+       * 会出现"导线从引脚往外走一格、又原路折回穿过芯片"这种图。
+       */
+      if (path.length >= 2) {
+        if (backOut(a, path[1], na)) continue;
+        if (backOut(b, path[path.length - 2], nb)) continue;
+      }
       const segs = [];
       for (let i = 0; i + 1 < path.length; i++) segs.push({ x1: path[i].x, y1: path[i].y, x2: path[i + 1].x, y2: path[i + 1].y });
-      let cross = 0;
-      for (const s of segs) for (const e of exists) if (segsCross(s, e)) cross++;
-      let body = 0;
-      for (const s of segs) body += hitsBody(s);
+      let cross = 0, overlapN = 0;
+      for (const s of segs) {
+        for (const e of exists) {
+          if (segsOverlap(s, e)) overlapN++;
+          else if (segsCross(s, e)) cross++;
+        }
+      }
+      let body = 0, pin = 0, edge = 0;
+      for (const s of segs) {
+        body += hitsBodySeg(s, boxes);
+        edge += hitsEdgeSeg(s, boxes);
+        pin += hitsPinSeg(s, pinPts, a, b);
+      }
       // 长度作为次级代价，避免绕远
       let len = 0; for (const s of segs) len += Math.abs(s.x2 - s.x1) + Math.abs(s.y2 - s.y1);
       const active = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
       const detour = len - active;
-      // 穿元件比交叉更难看（交叉是两根线，穿件是把芯片划开），所以罚得更重
-      const score = body * 5000 + cross * 1000 + detour;
-      if (!best || score < best.score) best = { path, segs, crossings: cross, body, detour, score };
+      /*
+       * 代价排序（由重到轻）：
+       *   穿元件  >  与既有导线重叠  >  压过别的引脚  >  十字交叉  >  沿元件外框  >  绕远
+       * 重叠比交叉更糟：交叉至少还能看出是两根线，重叠之后学生根本分不清
+       * 这条线走到哪儿去了，也看不出到底连没连上。
+       * "沿外框"只作为轻微偏好：预设里很多线就是贴着芯片边框排的，
+       * 罚太重会把它们逼到"从芯片身上穿过去"的更差解。
+       */
+      const score = simple
+        ? body * 5000 + cross * 1000 + detour
+        : body * 5000 + overlapN * 3200 + pin * 3000 + cross * 1000 + edge * 800 + detour;
+      if (!best || score < best.score) best = { path, segs, crossings: cross, overlaps: overlapN, body, edge, pin, detour, score };
     }
     return best;
   }
-  /** 连接两个引脚；返回导线或 null */
-  connectPin(from, to) {
+  /**
+   * 连接两个引脚；返回导线或 null
+   *
+   * opts.legacy —— 预设电路专用：按"老规则"布线（不复用外侧锚点、不做法线方向
+   * 约束、不罚沿外框/压引脚）。原因是预设的版面是人工一排排算好的，作者依赖
+   * "贴着芯片边框走过去"这类画法；换成严格规则后候选集里找不到等价路径，
+   * 只会把图改得更糟。预设保持作者画的样子，学生自己新拉的线走严格规则。
+   */
+  connectPin(from, to, opts = {}) {
     const A = { comp: from.comp, pin: from.pin, x: from.gx, y: from.gy };
     const B = { comp: to.comp, pin: to.pin, x: to.gx, y: to.gy };
     if (from.comp === to.comp && from.pin === to.pin) { this.onStatus('不能把引脚连到自身', 'warn'); return null; }
@@ -466,9 +816,22 @@ export class Schematic {
     const dup = this.wires.find(w => (w.a.comp === A.comp && w.a.pin === A.pin && w.b.comp === B.comp && w.b.pin === B.pin)
       || (w.a.comp === B.comp && w.a.pin === B.pin && w.b.comp === A.comp && w.b.pin === A.pin));
     if (dup) { this.onStatus('这两个引脚已存在直连导线', 'warn'); return null; }
-    const r = this.routePath(A, B);
-    const verts = r.path.map((p, i) => i === 0 ? A : (i === r.path.length - 1 ? B : { x: p.x, y: p.y }));
+    let verts, r;
+    if (opts.legacy) {
+      r = this.routePath(A, B, [], { simple: true });
+      verts = r.path.map((p, i) => (i === 0 ? A : (i === r.path.length - 1 ? B : { x: p.x, y: p.y })));
+    } else {
+      const pa = this.parts.find(p => p.id === A.comp), pb = this.parts.find(p => p.id === B.comp);
+      const outA = pa ? this.pinOut(pa, A.pin) : { x: 1, y: 0 };
+      const outB = pb ? this.pinOut(pb, B.pin) : { x: -1, y: 0 };
+      const rb = this.routeBetween(A, B, outA, outB);
+      verts = rb.vertices;
+      r = { crossings: rb.crossings, body: rb.body, overlaps: rb.overlaps };
+    }
     const wire = new Wire(verts);
+    // 端点必须是 A/B 这两个绑着引脚的对象，否则网表会断
+    wire.vertices[0] = A;
+    wire.vertices[wire.vertices.length - 1] = B;
     wire.crossings = r.crossings;
     this.wires.push(wire);
     this.refresh(); this.changed();
@@ -484,8 +847,13 @@ export class Schematic {
 
   /* ---------------------------------------------------- 网表 */
   refresh() {
-    // 渲染前统一正交化：任何来源的斜线都在这里被压平，画布上不会再出现斜段
-    for (const w of this.wires) this.orthogonalizeWire(w);
+    /*
+     * 渲染前统一正交化 + 清理：
+     *  · orthogonalizeWire：把斜段压成横竖折线（任何来源的斜线都在这里被压平）
+     *  · cleanupWire：     收掉零长段、原路折返、共线重复点（"折来折去"）
+     * 两步都是纯几何整理，不改网表，所以可以无条件执行。
+     */
+    for (const w of this.wires) { this.orthogonalizeWire(w); this.cleanupWire(w); }
     this.netlist.build(this.parts, this.wires);
     this.assignNetNames();
     this.diagnostics = Diagnostics.run(this);
@@ -867,15 +1235,20 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'led_s': {
-      // 1 格高的小 LED：三角 + 竖杠，整体落在 12px 内，可 1 格间距直排
+      /*
+       * 1 格高的小 LED：三角形 + 竖杠，整体高度控制在 ±3.4px 内。
+       * 这个尺寸不是随手定的：紧凑排布时相邻两行只隔 1 格（12px），
+       * 若三角形做到 ±5px（10px 高），上下两行的斜边和竖杠就会连成一片，
+       * 看起来像一整块"三角形长条"——学生就会以为 LED 之间短路了。
+       */
       const on = st?.on;
       const col = on ? (part.props?.color === 'green' ? '#00c853' : part.props?.color === 'blue' ? '#2979ff' : C.ledOn) : '#d7dbe2';
       const py = Y + g2p(part.def.pins[0].dy);
       body = `<g ${rot}>
-        <polygon points="${X + 6},${py - 5} ${X + 6},${py + 5} ${X + 16},${py}" fill="${col}" stroke="#3a4250" stroke-width="1"/>
-        <line x1="${X + 16}" y1="${py - 5}" x2="${X + 16}" y2="${py + 5}" stroke="#3a4250" stroke-width="1.6"/>
-        <line x1="${X + 16}" y1="${py}" x2="${X + 24}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
-        <line x1="${X}" y1="${py}" x2="${X + 6}" y2="${py}" stroke="#5a6474" stroke-width="1.4"/>
+        <polygon points="${X + 7},${py - 3.2} ${X + 7},${py + 3.2} ${X + 15},${py}" fill="${col}" stroke="#3a4250" stroke-width="0.9"/>
+        <line x1="${X + 15}" y1="${py - 3.6}" x2="${X + 15}" y2="${py + 3.6}" stroke="#3a4250" stroke-width="1.4"/>
+        <line x1="${X + 15}" y1="${py}" x2="${X + 24}" y2="${py}" stroke="#5a6474" stroke-width="1.2"/>
+        <line x1="${X}" y1="${py}" x2="${X + 7}" y2="${py}" stroke="#5a6474" stroke-width="1.2"/>
       </g>`;
       break;
     }
@@ -1084,13 +1457,51 @@ export function renderPart(part, sim, sch) {
         ${dots}${names}</g>`;
       break;
     }
-    case 'at24c02': case 'oled12864': case 'hc595': case 'ds1302': {
-      const is595 = part.type === 'hc595';
+    case 'hc595': {
+      /*
+       * 74HC595 —— 按 DIP-16 实物画（和教材/数据手册上的芯片图一致）：
+       *   左列 1..8（QB..QH、GND），右列 16..9（VCC、QA、串行输入与时钟）。
+       * 三行信息：物理脚号（体外灰色小字）、引脚名（体内加粗）、功能名（体内浅色）。
+       * 学生对照面包板看脚号，理解电路看功能名。
+       */
+      let pins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const col = pd.kind === 'pwr' ? '#ffb4a8'
+          : pd.kind === 'gnd' ? '#a8c6ff'
+            : pd.kind === 'o' ? '#b7ecc4' : '#ffd9a8';
+        pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          // 体内：引脚名 + 功能名（名字短，功能名跟在后面）
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
+          + (pd.alt ? `<text x="${px + (left ? 9 + pd.name.length * 4.6 + 3 : -9 - pd.name.length * 4.6 - 3)}" y="${py + 2.4}"
+               text-anchor="${left ? 'start' : 'end'}" font-size="5.8" fill="#8f9aa8"
+               font-family="system-ui,sans-serif">${esc(pd.alt)}</text>` : '')
+          // 体外：物理脚号
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7" fill="#aab4c4" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
+      const val = st ? (st.out & 0xFF) : 0;
+      // 型号与实时输出值放在底部留白区（引脚只占 y=0..7 行）
+      const baseY = Y + g2p(8) + 6;
+      body = `<g ${rot}>
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
+        <text x="${X + W / 2}" y="${baseY + 8}" text-anchor="middle" font-size="9.5" font-weight="700"
+              fill="#e6e9ef" font-family="ui-monospace,monospace">74HC595</text>
+        <text x="${X + W / 2}" y="${baseY + 21}" text-anchor="middle" font-size="8" font-weight="700"
+              fill="#7fb0ff" font-family="ui-monospace,monospace">输出 0x${val.toString(16).toUpperCase().padStart(2, '0')}</text>
+        ${pins}</g>`;
+      break;
+    }
+    case 'at24c02': case 'oled12864': case 'ds1302': {
       body = `
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="${C.body}" stroke="${C.bodyStroke}" stroke-width="1.4"/>
         <text x="${X + W / 2}" y="${Y + H / 2 + 3}" text-anchor="middle" font-size="9" font-weight="600" fill="#26303c">${def.label.replace(/\(.*/, '')}</text>
-        ${is595 && st ? `<text x="${X + W / 2}" y="${Y + H / 2 + 16}" text-anchor="middle" font-size="9" font-family="monospace" fill="#1a73e8">0x${(st.out || 0).toString(16).toUpperCase().padStart(2, '0')}</text>` : ''}
-        ${!is595 && st?.i2c ? `<text x="${X + W / 2}" y="${Y + H / 2 + 16}" text-anchor="middle" font-size="8" fill="#5a6474">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}`;
+        ${st?.i2c ? `<text x="${X + W / 2}" y="${Y + H / 2 + 16}" text-anchor="middle" font-size="8" fill="#5a6474">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}`;
       break;
     }
     case 'npn': case 'pnp': {
@@ -1160,9 +1571,39 @@ export function renderPart(part, sim, sch) {
               <text x="${X + W / 2}" y="${Y + H / 2}" text-anchor="middle" font-size="9" fill="#26303c">${def.label}</text>`;
     }
   }
+  /*
+   * 命中区：默认就是包围盒，但电源符号的箭头与文字画在包围盒**上方**，
+   * 点"VCC"三个字时若只认包围盒，事件会漏到画布上 → 表现为"点 VCC 却在拖整张图"。
+   * 这里按符号类型把热区撑到真正的可见范围。
+   */
+  const hb = hitBox(part, X, Y, W, H);
+  // 选中态：虚线描边 + 淡蓝底 + 一层浅阴影，与未选中一眼可分
+  const selected = sch?.sel?.has(part.id);
+  /*
+   * 选中态：外扩 4px 的蓝色虚线框 + 柔光。
+   * 必须画在元件**之后**（盖在上面）：单片机、数码管这类深色填充的符号，
+   * 画在底下的高亮只露出 3px 边，几乎看不出来 —— 学生就会觉得"点了没反应"。
+   * 填充用极淡的蓝色（.06）而不是透明，这样即使元件本身是深色，
+   * 也能一眼看出"这块被选中了"。
+   */
+  const hl = selected ? `<g ${rot}>
+      <rect x="${hb.x - 4}" y="${hb.y - 4}" width="${hb.w + 8}" height="${hb.h + 8}" rx="7"
+            fill="rgba(26,115,232,.06)" stroke="#1a73e8" stroke-width="2.2" stroke-dasharray="7 4"
+            filter="url(#selGlow)"/></g>` : '';
   // 命中区也要跟着旋转，否则转过之后点击位置对不上
-  const hit = `<g ${rot}><rect class="part-hit" x="${X}" y="${Y}" width="${LW}" height="${LH}" fill="transparent"/></g>`;
-  return `<g class="part" data-part="${part.id}">${body}${hit}${pinDots(part)}</g>`;
+  const hit = `<g ${rot}><rect class="part-hit" x="${hb.x}" y="${hb.y}" width="${hb.w}" height="${hb.h}" fill="transparent"/></g>`;
+  return `<g class="part${selected ? ' part-selected' : ''}" data-part="${part.id}">${body}${hl}${hit}${pinDots(part)}</g>`;
+}
+
+/** 各类型的点击热区（px）。默认等于包围盒。 */
+function hitBox(part, X, Y, W, H) {
+  switch (part.type) {
+    case 'vcc': return { x: X - 5, y: Y - 24, w: W + 10, h: H + 28 };   // 箭头 + "VCC" 文字在上方
+    case 'gnd': return { x: X - 5, y: Y - 4, w: W + 10, h: H + 8 };
+    case 'crystal': return { x: X - 2, y: Y - 6, w: W + 4, h: H + 12 };
+    case 'probe': return { x: X + 6, y: Y, w: 56, h: H };
+    default: return { x: X, y: Y, w: W, h: H };
+  }
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -1292,8 +1733,14 @@ export function renderSchematic(sch, sim, opts = {}) {
     }
   }
   const parts = sch.parts.map(p => renderPart(p, sim, sch)).join('');
+  // 选中态用的柔光阴影（定义在 defs 里，避免每个元件重复写一遍 filter）
+  const defs = `<defs>
+    <filter id="selGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3" flood-color="#1a73e8" flood-opacity="0.45"/>
+    </filter>
+  </defs>`;
   // handles 放最后：保证顶点手柄盖在导线与元件之上，才能抓得住
-  return { viewBox, svg: `${wires}${dots}${labels}${parts}${handles}` };
+  return { viewBox, svg: `${defs}${wires}${dots}${labels}${parts}${handles}` };
 }
 
 export function schematicBounds(sch) {
@@ -1320,7 +1767,52 @@ function wire(sch, a, ap, b, bp) {
   const ia = A.def.pins.findIndex(x => x.name === ap), ib = B.def.pins.findIndex(x => x.name === bp);
   if (ia < 0 || ib < 0) return null;
   const ga = A.pinGrid(ia), gb = B.pinGrid(ib);
-  return sch.connectPin({ comp: A.id, pin: ia, gx: ga.x, gy: ga.y }, { comp: B.id, pin: ib, gx: gb.x, gy: gb.y });
+  // legacy：预设按作者排版的原规则布线，版面稳定可复现；重叠由 settle() 统一消解
+  return sch.connectPin({ comp: A.id, pin: ia, gx: ga.x, gy: ga.y }, { comp: B.id, pin: ib, gx: gb.x, gy: gb.y }, { legacy: true });
+}
+
+/**
+ * 给单片机就近配一组电源符号：VCC 贴上方 VCC 脚，GND 贴下方 GND 脚，EA 拉高。
+ *
+ * 旧预设把 vcc/gnd 放在画布最左边当"公共电源轨"，于是单片机的 VCC（右上角）
+ * 和 GND（左下角）都得横穿整张图去接 —— 线一绕就从芯片身上划过去，或者贴着
+ * 引脚列跑。把电源符号贴到自己引脚旁边，这类"被迫横穿"就从根本上没有了；
+ * 远处的模块各自配一只本地电源符号（电气上都是同一电源），也更像真实的原理图。
+ */
+function mcuPower(s, u) {
+  const idx = (n) => u.def.pins.findIndex(p => p.name === n);
+  const pv = u.pinGrid(idx('VCC')), pg = u.pinGrid(idx('GND')), pe = u.pinGrid(idx('EA'));
+  const vcc = place(s, 'vcc', pv.x - 1, pv.y - 8);   // 引脚落在 (pv.x, pv.y-4)
+  const gnd = place(s, 'gnd', pg.x - 1, pg.y + 2);   // 引脚落在 (pg.x, pg.y+2)
+  wire(s, u, 'VCC', vcc, 'VCC');
+  wire(s, u, 'GND', gnd, 'GND');
+  // EA 沿芯片外侧 2 格上行接同一只 VCC，不贴边
+  wirePath(s, u, 'EA', vcc, 'VCC', [[pe.x + 2, pe.y], [pe.x + 2, pv.y - 4]]);
+  return { vcc, gnd };
+}
+
+/**
+ * 按给定折点手工布一根线（预设专用）。
+ *
+ * 为什么需要它：多条同网络的支线（比如 8 个 LED 的阴极要汇到同一个地）如果
+ * 交给自动布线，布线器会各挑各的路，结果七拐八绕、互相压线。手写折点可以排成
+ * "阶梯"（每跳占一条独占的竖线），既不重叠也不交叉，看起来就是一个地母线。
+ * 网表仍然按端点引脚建连，拓扑和自动布线完全一致。
+ */
+function wirePath(sch, a, ap, b, bp, pts) {
+  const A = sch.parts.find(p => p.id === a.id), B = sch.parts.find(p => p.id === b.id);
+  const ia = A.def.pins.findIndex(x => x.name === ap), ib = B.def.pins.findIndex(x => x.name === bp);
+  if (ia < 0 || ib < 0) return null;
+  const ga = A.pinGrid(ia), gb = B.pinGrid(ib);
+  const verts = [{ comp: A.id, pin: ia, x: ga.x, y: ga.y }];
+  for (const [x, y] of pts) verts.push({ x, y });
+  verts.push({ comp: B.id, pin: ib, x: gb.x, y: gb.y });
+  const w = new Wire(verts);
+  // 打上标记：折点是人工排好的，自动整理别再动它
+  w.pinned = true;
+  sch.wires.push(w);
+  sch.refresh();
+  return w;
 }
 
 /**
@@ -1426,57 +1918,55 @@ export const PRESETS = {
   buzzer: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const r = place(s, 'resistor', 40, 22, { text: '1k' });
     const q = place(s, 'npn', 48, 20);
+    const gndQ = place(s, 'gnd', 50, 26);          // 三极管发射极就地接地
     const bz = place(s, 'buzzer', 58, 8, { type: 'passive' });
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
+    const vccB = place(s, 'vcc', 60, 2);           // 蜂鸣器正极就地取 VCC
     wire(s, u, 'P1.0', r, '1'); wire(s, r, '2', q, 'B');
-    wire(s, q, 'E', gnd, 'GND');
+    wire(s, q, 'E', gndQ, 'GND');
     wire(s, bz, '-', q, 'C');
-    wire(s, bz, '+', vcc, 'VCC');
+    wire(s, bz, '+', vccB, 'VCC');
     s.refresh(); return s;
   },
   /** 数码管静态显示（共阴，P0 段码经排阻上拉） */
   seg_static: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const rn = place(s, 'resistor_net', 44, 4, { text: '470×8' });
     const seg = place(s, 'seg7', 60, 4, { type: 'cc' });
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, rn, 'COM', vcc, 'VCC');
+    const vccR = place(s, 'vcc', 45, -2);          // 排阻公共端 → 本地 VCC
+    const gndS = place(s, 'gnd', 62, 16);          // 数码管公共端 → 本地 GND
+    wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
     for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
-    wire(s, seg, 'COM', gnd, 'GND');
+    wire(s, seg, 'COM', gndS, 'GND');
     s.refresh(); return s;
   },
   /** 四位数码管动态扫描 */
   seg_scan: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const rn = place(s, 'resistor_net', 44, 4, { text: '470×8' });
     const seg = place(s, 'seg7x4', 60, 4, { type: 'cc' });
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, rn, 'COM', vcc, 'VCC');
+    const vccR = place(s, 'vcc', 45, -2);
+    wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
     for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
-    const g2 = place(s, 'gnd', 46, 20);
     for (let d = 0; d < 4; d++) wire(s, u, 'P2.' + d, seg, 'D' + (d + 1));
-    wire(s, seg, 'D1', g2, 'GND');   // 占位，实际由 P2 驱动位选
-    s.wires = s.wires.filter(w => !(w.a.comp === seg.id && w.a.pin === 8));
     s.refresh(); return s;
   },
   /** 矩阵键盘 + 数码管显示键值 */
   matrix_keypad: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const kp = place(s, 'keypad4x4', 46, 8);
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
     for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + i, kp, 'R' + (i + 1));
     for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + (i + 4), kp, 'C' + (i + 1));
     s.refresh(); return s;
@@ -1569,62 +2059,155 @@ export const PRESETS = {
   /** UART 串口通信（接虚拟终端） */
   uart: () => {
     const s = new Schematic(); s.onStatus = () => { };
-    const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    const u = place(s, 'mcu', 20, 6);                 // 右列 x=32（VCC/EA），左列 x=20（P3/GND）
+    const vcc = place(s, 'vcc', 31, -2);              // 引脚 (32,2)
+    const gnd = place(s, 'gnd', 19, 27);              // 引脚 (20,27)
+    const gndT = place(s, 'gnd', 47, 16);             // 串口终端的本地地，避免地线横穿芯片
     const term = place(s, 'uart_term', 48, 10, { baud: 9600 });
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, u, 'P3.1', term, 'RXD'); wire(s, u, 'P3.0', term, 'TXD'); wire(s, u, 'GND', term, 'GND');
+    wire(s, u, 'VCC', vcc, 'VCC');
+    wire(s, u, 'GND', gnd, 'GND');
+    wirePath(s, u, 'EA', vcc, 'VCC', [[34, 15], [34, 2]]);
+    wire(s, u, 'P3.1', term, 'RXD'); wire(s, u, 'P3.0', term, 'TXD');
+    wire(s, term, 'GND', gndT, 'GND');
     s.refresh(); return s;
   },
   /** I2C：AT24C02 */
   i2c: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const mem = place(s, 'at24c02', 48, 6);
+    const vccM = place(s, 'vcc', 49, 0);           // EEPROM 的就近电源
+    const gndM = place(s, 'gnd', 49, 15);
     const r1 = place(s, 'resistor', 40, 18, { text: '4.7k' }), r2 = place(s, 'resistor', 40, 23, { text: '4.7k' });
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, mem, 'VCC', vcc, 'VCC'); wire(s, mem, 'GND', gnd, 'GND'); wire(s, mem, 'WP', gnd, 'GND');
+    wire(s, mem, 'VCC', vccM, 'VCC');
+    wire(s, mem, 'GND', gndM, 'GND');
+    wire(s, mem, 'WP', gndM, 'GND');
     wire(s, u, 'P2.0', mem, 'SCL'); wire(s, u, 'P2.1', mem, 'SDA');
-    wire(s, r1, '1', vcc, 'VCC'); wire(s, r1, '2', mem, 'SCL');
-    wire(s, r2, '1', vcc, 'VCC'); wire(s, r2, '2', mem, 'SDA');
+    wire(s, r1, '1', vccM, 'VCC'); wire(s, r1, '2', mem, 'SCL');
+    wire(s, r2, '1', vccM, 'VCC'); wire(s, r2, '2', mem, 'SDA');
     s.refresh(); return s;
   },
   /** SPI：74HC595 驱动 8 位 LED */
+  /*
+   * 74HC595 移位寄存器 + 8 路 LED（实验十三）
+   *
+   * 版面按"新符号"重排：595 现在是逻辑符号，左侧 6 个控制脚（VCC/DS/SHCP/
+   * STCP/OE/MR），右侧 Q0..Q7 + Q7S + GND。所以 LED 必须排成一列、与 Q0..Q7
+   * 同高，才能做到"一个 Q 对一根水平线"，不绕不急拐。
+   *
+   * 电源单独就近给：595 上方一只 VCC、下方一只 GND，MCU 自己一套。
+   * 平台按"网络里有 pwr/gnd 引脚即为 5V/0V"建模，多只 VCC/GND 符号在电气上
+   * 等价于同一电源，这样就不必让电源线横穿整个图。
+   *
+   * 8 个阴极用"阶梯"接到一个地上：第 i 跳独占第 i 条竖线，彼此不重叠也不交叉。
+   */
   spi_595: () => {
     const s = new Schematic(); s.onStatus = () => { };
-    const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
-    const sh = place(s, 'hc595', 46, 4);
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, sh, 'VCC', vcc, 'VCC'); wire(s, sh, 'GND', gnd, 'GND'); wire(s, sh, 'MR', vcc, 'VCC'); wire(s, sh, 'OE', gnd, 'GND');
-    wire(s, u, 'P2.0', sh, 'DS'); wire(s, u, 'P2.1', sh, 'SHCP'); wire(s, u, 'P2.2', sh, 'STCP');
-    const led = [];
-    for (let i = 0; i < 8; i++) led.push(place(s, 'led', 62 + (i % 4) * 6, 1 + Math.floor(i / 4) * 5));
-    const g2 = place(s, 'gnd', 62, 14);
-    for (let i = 0; i < 8; i++) { wire(s, sh, 'Q' + i, led[i], 'A'); wire(s, led[i], 'K', g2, 'GND'); }
+    /*
+     * 版面（格坐标，从左到右）：
+     *   x=1..3    阳极 VCC 母线符号
+     *   x=4..7    LED 列（Q0 独占 y=4，Q1..Q7 顺排 y=6..12）
+     *   x=10..14  限流电阻列
+     *   x=28..39  74HC595（DIP-16：左列 1..8 = Q1..Q7/GND，右列 16..9 = VCC/Q0/DS/OE/STCP/SHCP/MR/Q7S）
+     *   x=46..58  STC89C52
+     * 电流方向：VCC → LED → 电阻 → 595 输出（灌电流）。
+     * 三根 SPI 信号从 MCU 右列（P2 在下半部）向下绕过芯片底部，再沿 x=42..44
+     * 三条独立竖线上升，各自进入 DS / SHCP / STCP，互不重叠。
+     */
+    const u = place(s, 'mcu', 46, 6);              // 左列 x=46，右列 x=58
+    const sh = place(s, 'hc595', 28, 6);           // 左列 x=28，右列 x=39
+
+    /* ---- 单片机供电 ---- */
+    const vccU = place(s, 'vcc', 59, 0);           // 引脚 (60,4)
+    const vccEa = place(s, 'vcc', 59, 10);         // 引脚 (60,14)
+    const gndU = place(s, 'gnd', 44, 31);          // 引脚 (45,31)
+    wire(s, u, 'VCC', vccU, 'VCC');
+    wire(s, u, 'EA', vccEa, 'VCC');
+    wire(s, u, 'GND', gndU, 'GND');
+
+    /* ---- 595 供电：VCC 与 MR 并到上方一只 VCC；GND 与 OE 各就近接地 ---- */
+    const vccS = place(s, 'vcc', 41, 0);           // 引脚 (42,4)
+    const gndS = place(s, 'gnd', 24, 15);          // 引脚 (25,15)
+    const gndOE = place(s, 'gnd', 36, 19);         // 引脚 (37,19)
+    wirePath(s, sh, 'GND', gndS, 'GND', [[26, 13], [26, 15]]);
+    wirePath(s, sh, 'VCC', vccS, 'VCC', [[39, 5], [42, 5]]);
+    wirePath(s, sh, 'MR', vccS, 'VCC', [[45, 12], [45, 5], [42, 5]]);
+    wirePath(s, sh, 'OE', gndOE, 'GND', [[40, 9], [40, 19]]);
+
+    /* ---- 三根 SPI 信号：绕过芯片底部，各占一条竖线 ---- */
+    wirePath(s, u, 'P2.0', sh, 'DS', [[59, 25], [59, 27], [42, 27], [42, 8]]);
+    wirePath(s, u, 'P2.1', sh, 'SHCP', [[60, 24], [60, 28], [43, 28], [43, 11]]);
+    wirePath(s, u, 'P2.2', sh, 'STCP', [[62, 23], [62, 29], [44, 29], [44, 10]]);
+
+    /* ---- 8 路 LED：阳极并到 VCC 母线，阴极 → 电阻 → 595 输出 ---- */
+    const rows = [4, 6, 7, 8, 9, 10, 11, 12];      // Q0 独占一行，Q1..Q7 顺排
+    const led = [], rs = [];
+    for (let i = 0; i < 8; i++) {
+      led.push(place(s, 'led_s', 4, rows[i], { color: i < 4 ? 'red' : 'green' }));
+      rs.push(place(s, 'resistor_s', 10, rows[i], { text: '470' }));
+      wire(s, led[i], 'K', rs[i], '1');
+    }
+    /* 阳极母线：相邻阳极直接用一格竖线串起来，形成一条 VCC 竖排 */
+    for (let i = 0; i < 7; i++) wire(s, led[i], 'A', led[i + 1], 'A');
+    const vccRail = place(s, 'vcc', 1, 0);          // 引脚 (2,4)
+    wire(s, vccRail, 'VCC', led[0], 'A');
+
+    /* Q1..Q7 的电阻右端与 595 左列同高，直连 */
+    for (let i = 1; i < 8; i++) wire(s, rs[i], '2', sh, 'Q' + i);
+    /* Q0 在第 15 脚（右列），从芯片上方绕回最上面那一路 */
+    wirePath(s, sh, 'Q0', rs[0], '2', [[40, 7], [40, 3], [14, 3]]);
+
     s.refresh(); return s;
   },
   /** 外部中断 + 按键 */
   external_int: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
+    mcuPower(s, u);
     const k1 = place(s, 'key', 44, 12), k2 = place(s, 'key', 44, 20);
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, u, 'P3.2', k1, '1'); wire(s, k1, '2', gnd, 'GND');
-    wire(s, u, 'P3.3', k2, '1'); wire(s, k2, '2', gnd, 'GND');
+    const gndK = place(s, 'gnd', 45, 25);          // 两个按键共用的地，就在按键下方
+    wire(s, u, 'P3.2', k1, '1'); wire(s, k1, '2', gndK, 'GND');
+    wire(s, u, 'P3.3', k2, '1'); wire(s, k2, '2', gndK, 'GND');
     const led = place(s, 'led', 46, 4);
     const r = place(s, 'resistor', 40, 4, { text: '470' });
-    wire(s, u, 'P1.0', r, '1'); wire(s, r, '2', led, 'A'); wire(s, led, 'K', gnd, 'GND');
+    const gndL = place(s, 'gnd', 48, 7);   // LED 阴极就地接地（避开下方按键）
+    wire(s, u, 'P1.0', r, '1'); wire(s, r, '2', led, 'A'); wire(s, led, 'K', gndL, 'GND');
     s.refresh(); return s;
   },
-  /** 空白画布（仅最小系统） */
+  /** 最小系统：只有单片机 + 供电 + EA 拉高（学生从这张图起步自己加外设） */
   minimal: () => {
     const s = new Schematic(); s.onStatus = () => { };
-    const u = place(s, 'mcu', 24, 6);
-    const vcc = place(s, 'vcc', 10, 2), gnd = place(s, 'gnd', 10, 12);
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
+    const u = place(s, 'mcu', 24, 6);              // 右列 x=36（VCC/EA），左列 x=24（GND）
+    /*
+     * 电源符号就近贴在自己的引脚旁，而不是拉到画布左边缘：
+     * 拉远之后导线必须绕开芯片，一旦绕不好就会从芯片身上划过去，
+     * 或者贴着引脚列跑，看着像"一根线连了八个脚"。
+     */
+    const vcc = place(s, 'vcc', 35, -2);           // 引脚 (36,2)
+    const gnd = place(s, 'gnd', 23, 27);           // 引脚 (24,27)
+    wire(s, u, 'VCC', vcc, 'VCC');
+    wire(s, u, 'GND', gnd, 'GND');
+    // EA 接高电平（使能内部 ROM）；沿芯片右侧 2 格上行，不贴边
+    wirePath(s, u, 'EA', vcc, 'VCC', [[38, 15], [38, 2]]);
     s.refresh(); return s;
   }
 };
+
+/*
+ * 所有预设出口统一包一层"整图整理"。
+ *
+ * 为什么放在出口而不是逐个 preset 里改：预设是手工排版的，作者算的通道
+ * 未必真的互不重叠；一旦某个元件尺寸调整（比如 74HC595 改成功能符号），
+ * 原来算好的通道就会撞上。集中在这里做一次 settle()，新增预设自动获得
+ * 同样的保证，检查工具（tools/check_*.mjs）拿到的也是整理后的成品。
+ */
+for (const key of Object.keys(PRESETS)) {
+  const raw = PRESETS[key];
+  PRESETS[key] = () => {
+    const s = raw();
+    try { s.settle(); s.refresh(); } catch (e) { console.warn('[preset] settle 失败：' + key, e); }
+    return s;
+  };
+}
+
