@@ -207,7 +207,7 @@ export const DEVICE_DEFS = {
   },
   gnd: {
     label: 'GND', category: 'power', w: 3, h: 4,
-    pins: [p('GND', 1, 1, 4, 'bottom', 'gnd')],
+    pins: [p('GND', 1, 1, 0, 'top', 'gnd')],
     props: {}
   },
 

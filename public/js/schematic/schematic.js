@@ -452,6 +452,8 @@ export class Schematic {
      * 载入后统一过一次正交归一化，不必让学生重新画。
      */
     for (const w of this.wires) this.normalizeWire(w);
+    // 旧图纸里电源/接地导线绑在老引脚位置，载入后重绑一次
+    this.rebindWireEndpoints(this.parts.map(p => p.id));
     this.refresh(); this.changed();
   }
 
