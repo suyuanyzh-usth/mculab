@@ -138,7 +138,9 @@ void main(void){
    - do(1) 262Hz、re(2) 294Hz、mi(3) 330Hz、fa(4) 349Hz、sol(5) 392Hz、la(6) 440Hz、si(7) 494Hz
 2. 半周期定时 = 振荡周期数 / 2 / 频率。11.0592MHz、12T 时 1 个机器周期 = 1.085µs。
    例：262Hz 半周期 ≈ 1908µs ≈ 1758 个机器周期 → 定时器初值 = 65536 - 1758 = 63778 = 0xF922。
-3. 更简洁的做法是在定时器中断里翻转蜂鸣器引脚。`,
+3. 更简洁的做法是在定时器中断里翻转蜂鸣器引脚。
+4. 注意写法：\`BEEP = !BEEP;\`。Keil 里常见的 \`BEEP = ~BEEP;\` 在 SDCC 下会先做按位取反
+   再截成 8 位（~1 = 0xFE），赋值给位变量时恒为 1，蜂鸣器只会"响一下就再也不翻转"。`,
     starter: `#include <stc89.h>
 ${DELAY_MS}
 sbit BEEP   = P1^0;
@@ -163,7 +165,7 @@ unsigned char idx = 0;
 void T0_isr(void) __interrupt(1){
     TH0 = (reload >> 8) & 0xFF;
     TL0 = reload & 0xFF;
-    BEEP = ~BEEP;
+    BEEP = !BEEP;   /* 必须用逻辑非 !，不能用按位取反 ~（SDCC 下 ~1 = 0xFE，恒为真） */
 }
 
 void main(void){
@@ -331,9 +333,9 @@ void main(void){
 3. RS=0 写指令、RS=1 写数据；E 需要一个"高→低"的下降沿把数据锁进 LCD。`,
     starter: `#include <stc89.h>
 ${DELAY_MS}
-sbit LCD_RS = P2^5;
-sbit LCD_E  = P2^6;
-/* RW 直接接地（只写模式） */
+sbit LCD_RS = P2^0;
+sbit LCD_E  = P2^1;
+/* RW 直接接地（只写模式）；RS/E 走 P2.0/P2.1，与预设原理图一致 */
 
 void lcdWriteByte(unsigned char val, unsigned char isData){
     unsigned char hi = val >> 4, lo = val & 0x0F;
@@ -782,6 +784,212 @@ void main(void){
       { kind: 'isrVector', vector: 'TIMER0', desc: '使用定时器中断做扫描节拍' },
       { kind: 'scanRate', port: 2, minHz: 40, desc: '数码管扫描刷新率 ≥ 40Hz' },
       { kind: 'uartFormat', pattern: '^COUNT=\\d{4}\\r?\\n', desc: '串口输出符合 COUNT=0007 格式' }
+    ]
+  },
+
+  /* ------------------------------------------------------------ 实验十六：8×8 点阵取模显示 */
+  {
+    id: 'matrix8x8', title: '实验十六 8×8 LED 点阵（一）取模显示', chapter: '第4章 显示器件', difficulty: '进阶',
+    preset: 'matrix8x8',
+    statement: `**实验目的**：理解 LED 点阵的行列扫描原理，把取模数据变成一幅图。
+
+**现象要求**：点阵上稳定显示字母 "A"，无闪烁、无重影。
+
+**接线（预设原理图已接好）**
+- P1.7–P1.0 → C1–C8（列，**高电平点亮**）。注意 P1.7 接最左列 C1，
+  这样"字节最高位 = 最左边一列"，与 PCtoLCD2002 等取模软件的默认约定一致。
+- P3.0–P3.7 → R1–R8（行，**低电平选中**）。P3.0 选中顶行 R1。
+
+**要点**
+1. 8×8 点阵有 64 个 LED 却只有 16 个引脚，因为同一行的 8 个阳极并在一起、
+   同一列的 8 个阴极并在一起。要点亮第 r 行第 c 列，必须"行选中 + 列给高"同时成立。
+2. 任一时刻只能点亮**一行**（8 个点）。想显示整幅图，必须让 8 行轮流通电，
+   每行只负责 1/8 的时间 —— 靠人眼视觉暂留看成完整画面，这就是扫描。
+3. 一帧时间 = 8 行 × 每行停留时间。每行 1ms → 一帧 8ms → 刷新 125Hz，远高于 50Hz，
+   所以看不出闪烁。每行停留时间过长（比如 5ms）就会看到明显的行间跳动。
+4. 取模数据"每字节一行，最高位是最左边一列"。
+   "A" 的取模：0x18 0x24 0x42 0x81 0xFF 0x81 0x81 0x81，
+   第一行 0x18 = 00011000，正是 A 的尖顶。
+
+**版本二：IAP12C5A62S2（原理图原型号）**
+
+原理图上的主控是 IAP12C5A62S2 + 22.1184MHz 晶振，它和 STC89C52 同为 DIP-40、
+引脚完全兼容，所以 \`sbit\`、端口操作、接线一个字都不用改。差别只有两点：
+
+1. 头文件换成 \`#include <STC12C5A.H>\`（平台已内置，SFR 定义与 stc89.h 一致）；
+2. 22.1184MHz 下同一段延时循环只有一半时间 → 每行停留 0.5ms、一帧 4ms、刷新 250Hz，
+   画面只会更稳，**延时不用改**；若一定要凑整到 1ms，写 \`delay_ms(2)\` 即可。
+
+实物 STC12C5A 是 1T 内核（1 个时钟 = 1 个机器周期），本平台按标准 12T 仿真，
+真机上同样的循环还要再快约 12 倍 —— 调试时按"看得不闪"为准，把延时放大即可。
+
+\`\`\`c
+#include <STC12C5A.H>
+
+/* 22.1184MHz 下的 1ms 延时（循环次数约为 11.0592MHz 时的 2 倍） */
+void delay_ms(unsigned int ms){
+    volatile unsigned int i, j;
+    for(i = 0; i < ms; i++)
+        for(j = 0; j < 56; j++);
+}
+
+/* "A" 的行取模：每字节一行，最高位是最左边一列 */
+unsigned char code FONT_A[8] = {
+    0x18, 0x24, 0x42, 0x81, 0xFF, 0x81, 0x81, 0x81
+};
+
+void main(void){
+    unsigned char r;
+    while(1){
+        for(r = 0; r < 8; r++){
+            P3 = ~(unsigned char)(1 << r);
+            P1 = FONT_A[r];
+            delay_ms(1);
+        }
+    }
+}
+\`\`\``,
+    starter: `#include <stc89.h>
+${DELAY_MS}
+/* 8x8 点阵：P1 = 列（高电平点亮），P3 = 行（低电平选中） */
+
+/* "A" 的行取模：每字节一行，最高位是最左边一列 */
+unsigned char code FONT_A[8] = {
+    0x18, 0x24, 0x42, 0x81, 0xFF, 0x81, 0x81, 0x81
+};
+
+void main(void){
+    unsigned char r;
+    while(1){
+        for(r = 0; r < 8; r++){
+            P3 = ~(unsigned char)(1 << r);   /* 选中第 r 行（低有效） */
+            P1 = FONT_A[r];                  /* 送出这一行的 8 位列数据 */
+            delay_ms(1);                     /* 每行停留 1ms，一帧 8ms ≈ 125Hz */
+        }
+    }
+}
+`,
+    tests: [
+      { kind: 'compile', desc: '编译通过' },
+      { kind: 'matrixScan', desc: '8 行被轮流选中（行选在 8 种状态间循环）' },
+      { kind: 'matrixPattern', desc: '列数据与取模表的 8 行一一对应' }
+    ]
+  },
+
+  /* ------------------------------------------------------------ 实验十七：8×8 点阵滚动显示 */
+  {
+    id: 'matrix8x8_scroll', title: '实验十七 8×8 LED 点阵（二）逐列滚动', chapter: '第4章 显示器件', difficulty: '综合',
+    preset: 'matrix8x8',
+    statement: `**实验目的**：在行扫描的基础上加一层"逐列移位"，做出像流水灯一样横向移动的显示效果。
+
+**现象要求**：字母 "A" 向左移出屏幕、"K" 从右边移入，循环往复，移动平滑不跳动。
+
+**思路**
+1. 把两幅 8×8 图并排放在一起，就成了 8 行 × 16 列的一条长带：
+   每一行用 \`unsigned int\`（16 位）存，高字节是左边的图，低字节是右边的图。
+2. 设一个窗口位置 \`pos\`（0..8），当前画面第 r 行 = \`(MSG[r] >> (8 - pos)) & 0xFF\`。
+   pos 每加 1，整个窗口右移一位，画面看起来向左移动一列。
+3. 每移动一列要停一会儿（本程序约 100ms），停的这段时间里仍然要不停地扫描 8 行 ——
+   否则画面会灭掉。所以是"外层管移位节拍，内层管扫描刷新"。
+
+**要点**
+- 滚动速度由"每列停留多久"决定，不是由扫描速度决定；两者不能混为一谈。
+- 移位时用 \`unsigned int\` 再右移，不要直接用 8 位字节移位 ——
+  8 位字节移出去的高位会丢，从另一幅图移进来的新列就补不上。
+- 若想让字往右滚：把取模数据的两个字节对调（"A" 放低字节、"K" 放高字节），
+  再让 \`pos\` 从 8 递减到 0，画面就变成向右滚动。原理是"窗口沿长带反向滑动"。
+
+**版本二：IAP12C5A62S2（原理图原型号）**
+
+把原理图上的单片机换成 \`IAP12C5A62S2\`（器件库里已有，引脚与 DIP-40 完全兼容，
+所以 16 根点阵线一根都不用动）。两处差异要跟着改：
+
+1. 头文件用 \`#include <STC12C5A.H>\`（平台已内置，寄存器和 stc89.h 兼容）；
+2. 22.1184MHz 下同一段延时只有 11.0592MHz 时的一半，每列停留时间要加倍，
+   即 \`showFrame(buf, 12)\` 改成 \`showFrame(buf, 24)\`。
+
+实物 STC12C5A 是 1T 内核（1 个时钟 = 1 个机器周期），本平台按标准 12T 仿真，
+所以真机上还要再快约 12 倍，实际调试时按眼见的滚动速度再放大延时。
+
+\`\`\`c
+#include <STC12C5A.H>
+
+/* 22.1184MHz：1ms 空循环次数约为 11.0592MHz 时的 2 倍 */
+void delay_ms(unsigned int ms){
+    volatile unsigned int i, j;
+    for(i = 0; i < ms; i++)
+        for(j = 0; j < 56; j++);
+}
+
+/* 16 列宽的字模：高字节是左边的 "A"，低字节是右边的 "K" */
+unsigned int code MSG[8] = {
+    0x1888, 0x2490, 0x42A0, 0x81C0,
+    0xFFC0, 0x81A0, 0x8190, 0x8188
+};
+
+void showFrame(unsigned char *buf, unsigned char speed){
+    unsigned char r, t;
+    for(t = 0; t < speed; t++){
+        for(r = 0; r < 8; r++){
+            P3 = ~(unsigned char)(1 << r);
+            P1 = buf[r];
+            delay_ms(1);
+        }
+    }
+}
+
+void main(void){
+    unsigned char r, pos;
+    unsigned char buf[8];
+    while(1){
+        for(pos = 0; pos <= 8; pos++){
+            for(r = 0; r < 8; r++){
+                buf[r] = (unsigned char)((MSG[r] >> (8 - pos)) & 0xFF);
+            }
+            showFrame(buf, 24);      /* 24 帧 × 8ms ≈ 200ms，与 11.0592MHz 版观感一致 */
+        }
+    }
+}
+\`\`\``,
+    starter: `#include <stc89.h>
+${DELAY_MS}
+/* 8x8 点阵：P1 = 列（高电平点亮），P3 = 行（低电平选中） */
+
+/* 16 列宽的字模：高字节是左边的 "A"，低字节是右边的 "K" */
+unsigned int code MSG[8] = {
+    0x1888, 0x2490, 0x42A0, 0x81C0,
+    0xFFC0, 0x81A0, 0x8190, 0x8188
+};
+
+/* 把当前窗口的 8 行数据扫一遍，扫 speed 遍（控制每列停留多久） */
+void showFrame(unsigned char *buf, unsigned char speed){
+    unsigned char r, t;
+    for(t = 0; t < speed; t++){
+        for(r = 0; r < 8; r++){
+            P3 = ~(unsigned char)(1 << r);   /* 行选 */
+            P1 = buf[r];                     /* 列数据 */
+            delay_ms(1);                     /* 每行停留 1ms */
+        }
+    }
+}
+
+void main(void){
+    unsigned char r, pos;
+    unsigned char buf[8];
+    while(1){
+        for(pos = 0; pos <= 8; pos++){
+            for(r = 0; r < 8; r++){
+                buf[r] = (unsigned char)((MSG[r] >> (8 - pos)) & 0xFF);
+            }
+            showFrame(buf, 12);              /* 12 帧 × 8ms ≈ 100ms 移一列 */
+        }
+    }
+}
+`,
+    tests: [
+      { kind: 'compile', desc: '编译通过' },
+      { kind: 'matrixScan', desc: '8 行持续被扫描（画面不熄灭）' },
+      { kind: 'matrixScroll', desc: '列数据随时间逐位移动（滚动生效）' }
     ]
   }
 ];

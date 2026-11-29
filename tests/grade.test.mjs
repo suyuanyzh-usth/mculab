@@ -114,8 +114,9 @@ try {
   /* ---------- 三、成绩册计分 ---------- */
   await asTeacher();
   const gb0 = await req('GET', '/api/gradebook');
-  ok('9 默认成绩方案含 15 个环节与 4 个子项',
-    (gb0.d.scheme.stages || []).length === 15 && (gb0.d.scheme.items || []).length === 4,
+  const { PROBLEMS } = await import('../server/seed.js');
+  ok(`9 默认成绩方案按实验数生成 ${PROBLEMS.length} 个环节与 4 个子项`,
+    (gb0.d.scheme.stages || []).length === PROBLEMS.length && (gb0.d.scheme.items || []).length === 4,
     `stages=${(gb0.d.scheme.stages || []).length} items=${(gb0.d.scheme.items || []).length}`);
   ok('10 默认及格线 60、保留 0 位小数',
     gb0.d.scheme.passScore === 60 && gb0.d.scheme.decimals === 0,

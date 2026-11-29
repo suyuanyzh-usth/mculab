@@ -289,6 +289,96 @@ const CASES = [
       ok('无未定义操作码', (env.cpu.undefinedOpcode || []).length === 0,
         (env.cpu.undefinedOpcode || []).map(hx).join(','));
     }
+  },
+  {
+    id: 'matrix8x8', preset: 'matrix8x8', cycles: 1_500_000,
+    name: '实验十六 8×8 点阵取模显示',
+    check(env, obs) {
+      const m = findPart(env.sch, 'matrix8x8')[0];
+      const st = obs.devices[m.id];
+      const FONT_A = [0x18, 0x24, 0x42, 0x81, 0xFF, 0x81, 0x81, 0x81];
+      // 按"最高位 = 最左边一列"的取模约定取回 8 个字节
+      const grab = () => {
+        const b = [];
+        for (let r = 0; r < 8; r++) {
+          let v = 0;
+          for (let c = 0; c < 8; c++) if (st.on[r * 8 + c]) v |= 0x80 >> c;
+          b.push(v);
+        }
+        return b;
+      };
+      const rowsSeen = new Set(), frames = new Set();
+      for (let i = 0; i < 320; i++) {
+        env.sim.run(3000); env.sim.refresh();
+        rowsSeen.add(st.rows);
+        frames.add(grab().join(','));
+      }
+      ok('8 行被轮流选中', rowsSeen.size === 8,
+        `实际 ${rowsSeen.size} 种行选：${[...rowsSeen].map(v => hx(v)).join(' ')}`);
+      ok('任一时刻只有 1 行导通（扫描复用）', [...rowsSeen].every(v => dipCount(v) === 1),
+        `行选 ${[...rowsSeen].map(v => hx(v)).join(' ')}`);
+      const pic = grab();
+      ok('画面与 "A" 的取模表逐行一致', pic.every((v, r) => v === FONT_A[r]),
+        `实测 ${pic.map(hx).join(' ')}`);
+      ok('画面稳定不抖（无残影/错行）', frames.size === 1, `采样到 ${frames.size} 种画面`);
+      ok('每行停留 ≈ 1ms（一帧 ≈ 8ms）', st.scanGap >= 800 && st.scanGap <= 1250,
+        `gap=${st.scanGap} 机器周期`);
+    }
+  },
+  {
+    id: 'matrix8x8_scroll', preset: 'matrix8x8', cycles: 400_000,
+    name: '实验十七 8×8 点阵逐列滚动',
+    check(env, obs) {
+      const m = findPart(env.sch, 'matrix8x8')[0];
+      const st = obs.devices[m.id];
+      const FONT_A = [0x18, 0x24, 0x42, 0x81, 0xFF, 0x81, 0x81, 0x81];
+      const FONT_K = [0x88, 0x90, 0xA0, 0xC0, 0xC0, 0xA0, 0x90, 0x88];
+      const grab = () => {
+        const b = [];
+        for (let r = 0; r < 8; r++) {
+          let v = 0;
+          for (let c = 0; c < 8; c++) if (st.on[r * 8 + c]) v |= 0x80 >> c;
+          b.push(v);
+        }
+        return b;
+      };
+      const rowsSeen = new Set();
+      const seq = [];                    // 每幅画面 + 它停留了多久
+      let last = '', lastAt = 0;
+      for (let t = 0; t < 1_800_000; t += 2000) {
+        env.sim.run(2000); env.sim.refresh();
+        rowsSeen.add(st.rows);
+        const key = grab().join(',');
+        if (key !== last) {
+          if (last) seq.push({ key: last, d: t - lastAt });
+          last = key; lastAt = t;
+        }
+      }
+      seq.push({ key: last, d: 1_800_000 - lastAt });
+      // 停留 ≥ 25ms 的才算"稳定画面"（行切换过程中会有一些 1ms 级的过渡帧）；
+      // 同一画面可能被过渡帧切成两段，去掉相邻重复。
+      const stable = [];
+      for (const s of seq) {
+        if (s.d < 25000) continue;
+        const pic = s.key.split(',').map(Number);
+        const prev = stable[stable.length - 1];
+        if (prev && prev.join(',') === pic.join(',')) continue;
+        stable.push(pic);
+      }
+      const isA = (p) => p.every((v, r) => v === FONT_A[r]);
+      const isK = (p) => p.every((v, r) => v === FONT_K[r]);
+      ok('8 行持续被扫描（画面不灭）', rowsSeen.size === 8, `实际 ${rowsSeen.size} 种行选`);
+      ok('出现过完整 "A"', stable.some(isA), `稳定画面 ${stable.length} 幅`);
+      ok('出现过完整 "K"（从右侧移入）', stable.some(isK), `稳定画面 ${stable.length} 幅`);
+      let slides = 0;
+      for (let i = 1; i < stable.length; i++) {
+        const a = stable[i - 1], b = stable[i];
+        // 整体左移一列：每位向高位挪一格，最低位由从右边补进来的新列填充
+        if (a.every((v, r) => (((v << 1) & 0xFE) | (b[r] & 1)) === b[r])) slides++;
+      }
+      ok('画面逐列左移（相邻稳定帧整体平移 1 列）', slides >= 5,
+        `稳定画面 ${stable.length} 幅，检测到 ${slides} 次平移`);
+    }
   }
 ];
 

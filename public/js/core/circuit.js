@@ -63,7 +63,19 @@ export const DEVICE_DEFS = {
   mcu51: {
     label: 'STC89C51RC', category: 'microcontroller', w: 12, h: 20, isMcu: true,
     pins: MCU_DIP40_PINS,
-    props: { model: 'STC89C51RC', fosc: 11059200, flash: 4096, xram: 128 }
+    props: { model: 'STC89C51RC', fosc: 11059200, flash: 4096, xram: 128
+    }
+  },
+  /*
+   * IAP12C5A62S2 —— 上升沿光立方 WiFi 版原理图上的主控，引脚与 DIP-40 的 8051 完全兼容，
+   * 所以直接复用 MCU_DIP40_PINS。差别只在：Flash/RAM 更大、出厂标称 22.1184MHz 晶振。
+   * 注意：平台内核按标准 12T 时序仿真（与 STC89C52 同一套指令时序），
+   * 实际 STC12C5A 是 1T 内核，同样的延时循环在实物上要快约 12 倍 —— 见对应实验的说明。
+   */
+  mcu12c5a: {
+    label: 'IAP12C5A62S2', category: 'microcontroller', w: 12, h: 20, isMcu: true,
+    pins: MCU_DIP40_PINS,
+    props: { model: 'IAP12C5A62S2', fosc: 22118400, flash: 61440, xram: 1280 }
   },
 
   // ---------------------------------------------------------- 无源元件
@@ -212,14 +224,28 @@ export const DEVICE_DEFS = {
   },
 
   // ---------------------------------------------------------- 显示模块
+  /*
+   * LCD1602 符号约定（第二版，改的理由写清楚，免得以后再改回去）：
+   *   左边一列 = 全部"要去单片机"的信号：D0..D7、E、RS；
+   *   顶边     = 电源：VDD、背光正极 A，朝上接 VCC；
+   *   底边     = 地：VSS、对比度 V0、读写选择 RW、背光负极 K，朝下接 GND。
+   *
+   * 第一版把 6 个电源脚全塞在右边一列，结果是无论怎么摆，6 个 VCC/GND 符号
+   * 都会互相压住（符号本身就有 3×4 格），或者某一根引线必须横穿别的符号。
+   * 电源朝上、地朝下是原理图的老规矩：每个脚一根短竖线、一个符号，谁也不挡谁。
+   * 信号全留左边，P0.4..P0.7 → D4..D7 四根线才能画成纯水平线。
+   */
   lcd1602: {
-    label: 'LCD1602', category: 'module', w: 16, h: 10,
+    label: 'LCD1602', category: 'module', w: 16, h: 12,
     pins: [
-      p('VSS', 1, 0, 0, 'left', 'gnd'), p('VDD', 2, 0, 1, 'left', 'pwr'), p('V0', 3, 0, 2, 'left'),
-      p('RS', 4, 0, 3, 'left', 'i'), p('RW', 5, 0, 4, 'left', 'i'), p('E', 6, 0, 5, 'left', 'i'),
-      p('D0', 7, 0, 6, 'left', 'io'), p('D1', 8, 0, 7, 'left', 'io'), p('D2', 9, 0, 8, 'left', 'io'), p('D3', 10, 0, 9, 'left', 'io'),
-      p('D4', 11, 16, 3, 'right', 'io'), p('D5', 12, 16, 4, 'right', 'io'), p('D6', 13, 16, 5, 'right', 'io'), p('D7', 14, 16, 6, 'right', 'io'),
-      p('A', 15, 16, 7, 'right', 'pwr'), p('K', 16, 16, 8, 'right', 'gnd')
+      p('D0', 7, 0, 1, 'left', 'io'), p('D1', 8, 0, 2, 'left', 'io'),
+      p('D2', 9, 0, 3, 'left', 'io'), p('D3', 10, 0, 4, 'left', 'io'),
+      p('D4', 11, 0, 5, 'left', 'io'), p('D5', 12, 0, 6, 'left', 'io'),
+      p('D6', 13, 0, 7, 'left', 'io'), p('D7', 14, 0, 8, 'left', 'io'),
+      p('E', 6, 0, 9, 'left', 'i'), p('RS', 4, 0, 10, 'left', 'i'),
+      p('VDD', 2, 4, 0, 'top', 'pwr'), p('A', 15, 12, 0, 'top', 'pwr'),
+      p('VSS', 1, 2, 12, 'bottom', 'gnd'), p('V0', 3, 6, 12, 'bottom'),
+      p('RW', 5, 10, 12, 'bottom', 'i'), p('K', 16, 14, 12, 'bottom', 'gnd')
     ],
     props: { cols: 16, rows: 2, addr: 0x27 },
     sim: 'lcd1602'
@@ -230,6 +256,36 @@ export const DEVICE_DEFS = {
     p('SCL', 3, 14, 2, 'right', 'i'), p('SDA', 4, 14, 3, 'right', 'io')],
     props: { addr: 0x3C },
     sim: 'i2cdev'
+  },
+
+  /*
+   * 8×8 LED 点阵（"一个器件"表示，Proteus 风格）
+   * 16 个脚全排在右边一列，正好对着单片机 P1（列）与 P3（行）两组端口：
+   *   C1..C8 = 列（阳极），高电平点亮；
+   *   R1..R8 = 行（阴极），低电平选中。
+   * 全排一列的好处是 16 根线可以画成 16 条水平线，一根交叉都没有；
+   * 实物点阵模块的 16 个脚也确实是排成一列的（1588BS 就是）。
+   */
+  matrix8x8: {
+    label: '8×8 LED 点阵', category: 'display', w: 20, h: 17,
+    /*
+     * 引脚自下而上的编号是有意安排的：C8 在顶、C1 在底。
+     * 这样 P1.0 恰好接 C8、P1.7 接 C1 —— 也就是"字节最高位 = 最左边一列"，
+     * 与 PCtoLCD2002 等取模软件的默认约定（MSB 在左）一致。
+     * 行同理：R1 在顶（第 0 行），P3.0 选中顶行。
+     */
+    pins: [
+      p('C8', 8, 20, 0, 'right', 'io'), p('C7', 7, 20, 1, 'right', 'io'),
+      p('C6', 6, 20, 2, 'right', 'io'), p('C5', 5, 20, 3, 'right', 'io'),
+      p('C4', 4, 20, 4, 'right', 'io'), p('C3', 3, 20, 5, 'right', 'io'),
+      p('C2', 2, 20, 6, 'right', 'io'), p('C1', 1, 20, 7, 'right', 'io'),
+      p('R1', 9, 20, 9, 'right', 'io'), p('R2', 10, 20, 10, 'right', 'io'),
+      p('R3', 11, 20, 11, 'right', 'io'), p('R4', 12, 20, 12, 'right', 'io'),
+      p('R5', 13, 20, 13, 'right', 'io'), p('R6', 14, 20, 14, 'right', 'io'),
+      p('R7', 15, 20, 15, 'right', 'io'), p('R8', 16, 20, 16, 'right', 'io')
+    ],
+    props: { size: 8, anode: 'col' },
+    sim: 'matrix'
   },
 
   // ---------------------------------------------------------- 接口器件
@@ -491,6 +547,16 @@ export class CircuitSim {
   rebuild() {
     this.netlist.build(this.components, this.wires);
     this.mcuComp = this.components.find(c => DEVICE_DEFS[c.type]?.isMcu) || null;
+    /*
+     * 时钟频率跟着"摆在图上的那颗芯片"走。
+     * 以前 CPU 固定 11.0592MHz，画 IAP12C5A62S2（22.1184MHz 晶振）时
+     * 定时器/波特率/延时都对不上，学生算出来的初值和现象差一倍。
+     */
+    const fosc = this.mcuComp?.props?.fosc;
+    if (this.cpu && fosc && this.cpu.fosc !== fosc) {
+      this.cpu.fosc = fosc;
+      this.cpu.mcuClockHz = fosc / this.cpu.clockPerCycle;
+    }
     this.devices.clear();
     for (const c of this.components) this.devices.set(c.id, this.initDevice(c));
     this.dirty = true;
@@ -558,6 +624,12 @@ export class CircuitSim {
       case 'lcd1602': st.ctrl = new HD44780(c.props?.cols || 16, c.props?.rows || 2); break;
       case 'i2cdev': st.i2c = new I2CDevice(def.label); break;
       case 'hc595': st.sr = 0; st.out = 0; st.lastShcp = 0; st.lastStcp = 0; st.lastMr = 1; break;
+      /*
+       * 点阵：on[] 是"人眼看到的"64 个点（含视觉暂留），now 是"这一瞬间"真正被点亮的点。
+       * 两者分开，是因为 8×8 点阵必须逐行扫描：任一时刻只有一行通电，
+       * 但人眼看到的是整幅图 —— 教学上正好用来说明"扫描 + 视觉暂留"。
+       */
+      case 'matrix': st.on = new Uint8Array(64); st.lastOn = new Float64Array(64).fill(-1e9); st.now = 0; st.scanGap = 0; break;
       case 'probe': st.history = []; st.value = 0; break;
       case 'uartterm': st.rx = []; st.txBytes = []; break;
       case 'npn': st.on = 0; break;
@@ -703,6 +775,7 @@ export class CircuitSim {
         case 'lcd1602': this.simLcd(c, st); break;
         case 'i2cdev': this.simI2c(c, st); break;
         case 'hc595': this.simHc595(c, st); break;
+        case 'matrix': this.simMatrix(c, st); break;
         case 'probe': this.simProbe(c, st); break;
         case 'uartterm': this.simUartTerm(c, st); break;
         default: break;
@@ -770,6 +843,51 @@ export class CircuitSim {
       st._lastSel = nowSel; st._lastT = this.time;
     }
   }
+  /**
+   * 8×8 LED 点阵（行扫描）
+   *   行 R1..R8：低电平选中（阴极接地）；列 C1..C8：高电平点亮（阳极给高）。
+   *
+   * 显示状态怎么算才稳：
+   * 一开始用"最近 0.2 秒内亮过"的时间窗，结果扫描一快就糊成相邻两行，
+   * 扫描一慢又整屏全亮 —— 时间窗对 8×8 根本不能用（它本来是给 4 位数码管做的）。
+   * 这里改成"锁存"模型：某一行被选中时，把当时的列数据抄进那一行的寄存器，
+   * 屏幕永远显示这份寄存器内容。这正是多路扫描显示器的真实工作原理
+   * （每行都有自己的驱动数据，扫描只是"轮流把数据送进去"），
+   * 效果与扫描快慢无关：静态图不闪，滚动图不糊。
+   *
+   * st.now 额外保留"这一瞬间真正亮的点"，用来讲"任一时刻只有一行通电"。
+   */
+  simMatrix(c, st) {
+    const def = DEVICE_DEFS[c.type];
+    const idx = (n) => def.pins.findIndex(x => x.name === n);
+    let rows = 0, cols = 0;
+    for (let r = 0; r < 8; r++) if (this.pinLevel(c, idx('R' + (r + 1))) === 0) rows |= (1 << r);
+    for (let k = 0; k < 8; k++) if (this.pinLevel(c, idx('C' + (k + 1))) === 1) cols |= (1 << k);
+    st.rows = rows; st.cols = cols;
+
+    if (rows) {
+      st.lastScanAt = this.time;
+      for (let r = 0; r < 8; r++) {
+        if (!(rows & (1 << r))) continue;
+        for (let k = 0; k < 8; k++) st.on[r * 8 + k] = (cols >> k) & 1;
+      }
+    } else {
+      // 长时间没有任何行被选中（程序停了/没在扫描）→ 屏幕自然变暗
+      const secPerCycle = 12 / (this.cpu?.fosc || 11059200);
+      if (st.lastScanAt !== undefined && (this.time - st.lastScanAt) * secPerCycle > 0.5) st.on.fill(0);
+    }
+
+    st.now = 0;
+    if (rows) {
+      for (let r = 0; r < 8; r++) {
+        if (!(rows & (1 << r))) continue;
+        st.now |= (cols << (r * 8)) >>> 0;
+      }
+    }
+    // 扫描间隔：相邻两次"换行"之间隔了多少机器周期（一帧 ≈ 8 × 该值），供算刷新率
+    if (rows && st._lastRows && rows !== st._lastRows) { st.scanGap = this.time - st._lastT; st._lastT = this.time; }
+    if (rows) st._lastRows = rows;
+  }
   simBuzzer(c, st) {
     const a = this.pinLevel(c, 0), b = this.pinLevel(c, 1);
     if (st.type === 'active') {
@@ -803,9 +921,23 @@ export class CircuitSim {
   }
   simLcd(c, st) {
     const ctrl = st.ctrl;
-    const rs = this.pinLevel(c, 3), rw = this.pinLevel(c, 4), e = this.pinLevel(c, 5);
+    /*
+     * 一律按**引脚名**找下标，不能写死 3/4/5/6..13。
+     * 写死序号是上一版留下的坑：那时器件脚按实物 1..16 顺序排，序号刚好对得上；
+     * 一旦重排引脚（把信号和电源分开站队），RS/RW/E 就指到 D3/D4/D5 上，
+     * 仿真读到的是错位数据 —— 而且不报错，只是屏幕上出乱码。
+     */
+    const def = DEVICE_DEFS[c.type];
+    const idx = (n) => def.pins.findIndex(x => x.name === n);
+    const iRs = idx('RS'), iRw = idx('RW'), iE = idx('E');
+    const rs = iRs < 0 ? 0 : this.pinLevel(c, iRs);
+    const rw = iRw < 0 ? 0 : this.pinLevel(c, iRw);
+    const e = iE < 0 ? 0 : this.pinLevel(c, iE);
     let data = 0;
-    for (let i = 0; i < 8; i++) if (this.pinLevel(c, 6 + i) === 1) data |= (1 << i);
+    for (let i = 0; i < 8; i++) {
+      const j = idx('D' + i);
+      if (j >= 0 && this.pinLevel(c, j) === 1) data |= (1 << i);
+    }
     ctrl.tick(rs, rw, e, data);
   }
   simI2c(c, st) {

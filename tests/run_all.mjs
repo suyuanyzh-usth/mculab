@@ -8,7 +8,7 @@ const suites = [
   ['oracle.test.mjs', '内核交叉验证（对照 SDCC/ucsim_51）'],
   ['core.test.mjs', '内核 / 汇编器 / HEX 单元测试'],
   ['circuit.test.mjs', '原理图 / 网表 / 器件仿真'],
-  ['experiments.test.mjs', '内置 15 个实验端到端行为验证'],
+  ['experiments.test.mjs', '内置实验端到端行为验证'],
   ['compile.test.mjs', '编译服务（SDCC 调用链 + Keil 兼容）'],
   ['api.test.mjs', '服务端 API 与数据库'],
   ['client.test.mjs', '前端 API 客户端契约（登录 401 语义/输入归一化）'],

@@ -830,7 +830,7 @@ export function renderPart(part, sim, sch) {
   const rot = `transform="${partTransform(part.rot, X, Y, LW, LH)}"`;
 
   switch (part.type) {
-    case 'mcu': case 'mcu51': {
+    case 'mcu': case 'mcu51': case 'mcu12c5a': {
       /*
        * 引脚标注分两处：名字在体内紧贴边缘，编号在连接点外侧。
        * 旧代码把编号写在 py-6（体内上一行），行距只有 12px，
@@ -1024,15 +1024,64 @@ export function renderPart(part, sim, sch) {
     case 'lcd1602': {
       const lines = st?.ctrl ? st.ctrl.getText() : ['', ''];
       const on = st?.ctrl?.displayOn !== false;
+      /*
+       * 引脚名必须画在符号上：LCD1602 有 16 个脚，学生全靠"哪根线接 D4"来判断
+       * 程序里 4 位总线写得对不对。只画一个绿框等于没画。
+       * 名字贴在体内对应的一侧（左列贴左边缘、顶边贴顶、底边贴底），
+       * 屏幕窗口整体内缩，给左列名字留出 26px 的边距。
+       */
+      const scr = { x: X + 26, y: Y + 20, w: W - 38, h: H - 46 };
+      let names = '';
+      for (const pd of def.pins) {
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        if (pd.side === 'left') names += `<text x="${X + 6}" y="${py + 2.8}" font-size="7.5" fill="#d8f0e0" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`;
+        else if (pd.side === 'top') names += `<text x="${px}" y="${Y + 13}" text-anchor="middle" font-size="7.5" fill="#d8f0e0" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`;
+        else names += `<text x="${px}" y="${Y + H - 5}" text-anchor="middle" font-size="7.5" fill="#d8f0e0" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`;
+      }
       body = `
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#0f5132" stroke="#1a3a2a" stroke-width="2"/>
-        <rect x="${X + 10}" y="${Y + 12}" width="${W - 20}" height="${H - 34}" rx="2" fill="${on ? '#9fdb8a' : '#3d6b50'}" stroke="#0a3a24"/>
+        <rect x="${scr.x}" y="${scr.y}" width="${scr.w}" height="${scr.h}" rx="2" fill="${on ? '#9fdb8a' : '#3d6b50'}" stroke="#0a3a24"/>
         ${[0, 1].map(r => {
         const txt = (lines[r] || '').padEnd(16, ' ').slice(0, 16);
-        return `<text x="${X + 14}" y="${Y + 30 + r * 20}" font-size="13" fill="#0b2e1c"
-              font-family="ui-monospace,Consolas,monospace" letter-spacing="1.2">${esc(txt)}</text>`;
+        return `<text x="${scr.x + 6}" y="${scr.y + 26 + r * 21}" font-size="12" fill="#0b2e1c"
+              font-family="ui-monospace,Consolas,monospace" letter-spacing="0.4">${esc(txt)}</text>`;
       }).join('')}
-        <text x="${X + W - 12}" y="${Y + H - 6}" text-anchor="end" font-size="8" fill="#cfe8d8">LCD1602</text>`;
+        ${names}`;
+      break;
+    }
+    case 'matrix8x8': {
+      /*
+       * 点阵画法：左边 8×8 圆点阵列，右边一列引脚名。
+       * 亮点来自两个状态：
+       *   st.now —— 这一瞬间被扫描到的点（教学看"只有一行在亮"）
+       *   st.on  —— 含视觉暂留的画面（学生实际看到的）
+       * 这里画 st.on，否则整块屏只有一行亮着，看着像坏了。
+       */
+      const on = st?.on || null;
+      const cell = Math.min(W - 34, H - 16) / 8;
+      const ox = X + 8, oy = Y + (H - cell * 8) / 2;
+      let dots = '';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const lit = on ? on[r * 8 + c] : 0;
+          const cx = ox + (c + 0.5) * cell, cy = oy + (r + 0.5) * cell;
+          dots += lit
+            ? `<circle cx="${cx}" cy="${cy}" r="${cell * 0.34}" fill="#ff453a"/>
+               <circle cx="${cx}" cy="${cy}" r="${cell * 0.34 + 2}" fill="#ff453a" opacity="0.22"/>`
+            : `<circle cx="${cx}" cy="${cy}" r="${cell * 0.26}" fill="#39404a"/>`;
+        }
+      }
+      let names = '';
+      for (const pd of def.pins) {
+        const py = Y + g2p(pd.dy);
+        const col = pd.name[0] === 'C' ? '#9ad0ff' : '#ffc48a';
+        names += `<text x="${X + W - 5}" y="${py + 2.7}" text-anchor="end" font-size="7.4"
+          fill="${col}" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`;
+      }
+      body = `<g>
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#20262e" stroke="#0d1116" stroke-width="1.5"/>
+        <rect x="${ox - 4}" y="${oy - 4}" width="${cell * 8 + 8}" height="${cell * 8 + 8}" rx="3" fill="#12171d" stroke="#2b333d"/>
+        ${dots}${names}</g>`;
       break;
     }
     case 'at24c02': case 'oled12864': case 'hc595': case 'ds1302': {
@@ -1232,6 +1281,11 @@ export function renderSchematic(sch, sim, opts = {}) {
   for (const p of sch.parts) {
     // 1 格高的紧凑符号（led_s / resistor_s）没有空白放网络名，硬标就是糊成一片
     if (p.def.h <= 1) continue;
+    /*
+     * 多脚模块（LCD1602、74HC595 这类）自己会把引脚名画在符号上，
+     * 再在这儿补一行"P0.4 P0.5 P0.6"只会在模块左上角糊一坨，反而看不清。
+     */
+    if (p.def.pins.length > 4) continue;
     const extra = Object.entries(p.netNames || {}).filter(([k, v]) => v && v !== '-' && !/^(VCC|GND|N\d+)$/.test(v));
     if (extra.length && !p.def.isMcu) {
       labels += `<text x="${g2p(p.x) + 4}" y="${g2p(p.y) - 6}" font-size="8" fill="#1a73e8" font-family="ui-monospace,monospace">${esc(extra.slice(0, 3).map(e => e[1]).join(' '))}</text>`;
@@ -1267,6 +1321,25 @@ function wire(sch, a, ap, b, bp) {
   if (ia < 0 || ib < 0) return null;
   const ga = A.pinGrid(ia), gb = B.pinGrid(ib);
   return sch.connectPin({ comp: A.id, pin: ia, gx: ga.x, gy: ga.y }, { comp: B.id, pin: ib, gx: gb.x, gy: gb.y });
+}
+
+/**
+ * 8×8 点阵预设的共用装配函数（两种单片机型号只差芯片，接线完全相同）。
+ * 版面：点阵在左（x=0..20），单片机在右（x=36..48），16 根线全是水平线。
+ */
+function buildMatrixPreset(mcuType) {
+  const s = new Schematic(); s.onStatus = () => { };
+  const m = place(s, 'matrix8x8', 0, 6);
+  const u = place(s, mcuType, 36, 6);
+  for (let i = 0; i < 8; i++) wire(s, m, 'C' + (8 - i), u, 'P1.' + i);   // 列 → P1（P1.0 接 C8，P1.7 接 C1）
+  for (let i = 0; i < 8; i++) wire(s, m, 'R' + (i + 1), u, 'P3.' + i);   // 行 → P3
+  const vcc = place(s, 'vcc', 49, -1);          // 引脚 (50,3)
+  const vccEa = place(s, 'vcc', 51, 7);         // 引脚 (52,11)
+  const gnd = place(s, 'gnd', 35, 26);          // 引脚 (36,26)
+  wire(s, u, 'VCC', vcc, 'VCC');
+  wire(s, u, 'EA', vccEa, 'VCC');
+  wire(s, u, 'GND', gnd, 'GND');
+  s.refresh(); return s;
 }
 
 export const PRESETS = {
@@ -1408,20 +1481,91 @@ export const PRESETS = {
     for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + (i + 4), kp, 'C' + (i + 1));
     s.refresh(); return s;
   },
-  /** LCD1602 4 位总线 */
+  /**
+   * LCD1602 4 位总线
+   *
+   * 版面分区（格坐标，1 格 = 12px）：
+   *   x=20..32  y=6..26   单片机
+   *   x=50..66  y=6..18   LCD1602（信号脚在左，电源脚在顶/底）
+   *   x=32..50  y=11..14  4 位数据总线，四根纯水平线
+   *   x=33..48  y=15..23  控制线与 EA 上拉，各有各的竖直通道
+   *   x=51..66  y=19..23  LCD 的四个接地符号
+   *
+   * 为什么 RS/E 用 P2.0/P2.1 而不是常见的 P2.5/P2.6：
+   *   P2.5/P2.6 在 DIP-40 右列的 y 位置正好把"EA → 上拉电阻/电源符号"的通道
+   *   夹在中间，无论怎么绕，EA 那根线都要横穿 P2.5 或 P2.6，或者钻过电源符号。
+   *   换到 P2.0/P2.1 之后，两条控制线走 MCU 下方再折上来，EA 的上拉符号就能
+   *   安安静静地待在数据总线和控制线之间 —— 全场没有一根交叉线。
+   *   源码里的 sbit 定义与此对应（RS=P2^0，EN=P2^1）。
+   */
   lcd1602: () => {
     const s = new Schematic(); s.onStatus = () => { };
+    /** 取引脚节点（带 comp/pin 绑定，网表才认） */
+    const N = (part, name) => {
+      const i = part.def.pins.findIndex(x => x.name === name);
+      const g = part.pinGrid(i);
+      return { comp: part.id, pin: i, x: g.x, y: g.y };
+    };
+    const line = (...pts) => s.wires.push(new Wire(pts));
+
     const u = place(s, 'mcu', 20, 6);
-    const vcc = place(s, 'vcc', 6, 2), gnd = place(s, 'gnd', 6, 12);
-    const lcd = place(s, 'lcd1602', 48, 4);
-    wire(s, u, 'VCC', vcc, 'VCC'); wire(s, u, 'GND', gnd, 'GND'); wire(s, u, 'EA', vcc, 'VCC');
-    wire(s, lcd, 'VSS', gnd, 'GND'); wire(s, lcd, 'VDD', vcc, 'VCC'); wire(s, lcd, 'V0', gnd, 'GND');
-    wire(s, lcd, 'RW', gnd, 'GND'); wire(s, lcd, 'A', vcc, 'VCC'); wire(s, lcd, 'K', gnd, 'GND');
-    wire(s, u, 'P2.5', lcd, 'RS'); wire(s, u, 'P2.6', lcd, 'E');
-    const map = [['P0.4', 'D4'], ['P0.5', 'D5'], ['P0.6', 'D6'], ['P0.7', 'D7']];
-    for (const [a, b] of map) wire(s, u, a, lcd, b);
+    const lcd = place(s, 'lcd1602', 50, 6);
+
+    /* ---- 4 位数据总线：P0.4..P0.7 → D4..D7，两边行号对齐，四根全是水平线 ---- */
+    for (const [a, b] of [['P0.4', 'D4'], ['P0.5', 'D5'], ['P0.6', 'D6'], ['P0.7', 'D7']]) {
+      line(N(u, a), N(lcd, b));
+    }
+
+    /* ---- RS / E：从 MCU 右下角引出，走下方通道再折上去 ---- */
+    // P2.0(32,25) → RS(50,16)
+    line(N(u, 'P2.0'), { x: 48, y: 25 }, { x: 48, y: 16 }, N(lcd, 'RS'));
+    // P2.1(32,24) → E(50,15)
+    line(N(u, 'P2.1'), { x: 46, y: 24 }, { x: 46, y: 15 }, N(lcd, 'E'));
+
+    /* ---- 单片机供电、复位脚上拉 ---- */
+    const vccMcu = place(s, 'vcc', 33, 0);            // 引脚 (34,4)
+    const gndMcu = place(s, 'gnd', 19, 26);           // 引脚 (20,26)
+    line(N(u, 'VCC'), { x: 34, y: 6 }, N(vccMcu, 'VCC'));
+    line(N(u, 'GND'), N(gndMcu, 'GND'));
+    /*
+     * EA 上拉：VCC 符号必须"由下往上"接进引脚（符号的脚在自身底边），
+     * 所以线从 EA 出来先往右一格、往下走、再折回来向上插进符号。
+     * 这一段看着绕，但它把线全部关在数据总线和控制线之间的空白带里，
+     * 不会与任何其他网络相交。
+     */
+    const vccEa = place(s, 'vcc', 35, 16);            // 引脚 (36,20)
+    line(N(u, 'EA'), { x: 33, y: 15 }, { x: 33, y: 22 }, { x: 36, y: 22 }, N(vccEa, 'VCC'));
+
+    /* ---- LCD 电源：顶边朝上接 VCC，底边朝下接 GND，一个脚一个符号 ---- */
+    const vdd = place(s, 'vcc', 53, 1);               // 引脚 (54,5)
+    const backA = place(s, 'vcc', 61, 1);             // 引脚 (62,5)
+    line(N(lcd, 'VDD'), N(vdd, 'VCC'));
+    line(N(lcd, 'A'), N(backA, 'VCC'));
+    const gndPins = [['VSS', 51], ['V0', 55], ['RW', 59], ['K', 63]];
+    for (const [name, gx] of gndPins) {
+      const g = place(s, 'gnd', gx, 19);              // 引脚 (gx+1,19)
+      line(N(lcd, name), N(g, 'GND'));
+    }
+
     s.refresh(); return s;
   },
+  /**
+   * 8×8 LED 点阵（行扫描）
+   *
+   * 版面：点阵在左（x=0..20），单片机在右（x=36..48），16 根线全是水平线。
+   * 引脚分配：P1 = 列（C1..C8，高电平点亮）；P3 = 行（R1..R8，低电平选中）。
+   *
+   * 为什么不用教科书里常见的 P0 送列、P2 送行：P0/P2 在 DIP-40 的右列，
+   * 点阵就得摆到芯片右边，8 列在上一段、8 行在下一段，中间还夹着 EA，
+   * 上拉符号无论放哪儿都要被一堵横线墙挡住（改 P0/P2 时实测有 4 处交叉）。
+   * 全部走左列后，16 根线一根交叉都没有，EA 也能在右侧空白处安静上拉。
+   */
+  matrix8x8: () => buildMatrixPreset('mcu'),
+  /**
+   * 同上，但单片机换成原理图原型号 IAP12C5A62S2（22.1184MHz 晶振）。
+   * 引脚完全兼容，所以接线一模一样 —— 这也正是"换芯片不用改接线"的教学点。
+   */
+  matrix8x8_iap: () => buildMatrixPreset('mcu12c5a'),
   /** UART 串口通信（接虚拟终端） */
   uart: () => {
     const s = new Schematic(); s.onStatus = () => { };

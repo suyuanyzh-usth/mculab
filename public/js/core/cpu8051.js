@@ -254,9 +254,16 @@ export class CPU8051 {
   pinValue(port) {
     let v = (this.portLatch[port] & this.portExt[port]) & 0xFF;
     if (port === 3) {
+      /*
+       * P3.0/P3.1 只有在"真的在收发"的时候才由 UART 接管。
+       * 以前不论收发与否都强写这两位，等于把 P3.0/P3.1 变成了不能用作普通输出的脚 ——
+       * 8×8 点阵用 P3 做 8 行扫描时，第一行（P3.0）永远选不中，查了半天才发现。
+       * 实物上 UART 没启用时，这两位就是普通准双向口。
+       */
       const u = this.uart;
-      const bit1 = u.txActive ? u.txLine : ((this.portLatch[3] >> 1) & 1);
-      v = (v & 0xFC) | (u.rxLine & 1) | ((bit1 & 1) << 1);
+      const b0 = u.rxBuf ? (u.rxLine & 1) : (v & 1);
+      const b1 = u.txActive ? (u.txLine & 1) : ((v >> 1) & 1);
+      v = (v & 0xFC) | b0 | (b1 << 1);
     }
     return v & 0xFF;
   }

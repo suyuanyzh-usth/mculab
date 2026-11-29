@@ -81,8 +81,10 @@ try {
     ok('1 站点信息可读', r.status === 200 && !!r.data.siteName, JSON.stringify(r.data).slice(0, 100));
   }
   {
+    const { PROBLEMS } = await import('../server/seed.js');
     const r = await guest('GET', '/api/problems');
-    ok('2 未登录也可浏览题库（15 个实验）', r.status === 200 && r.data.problems.length === 15,
+    ok(`2 未登录也可浏览题库（${PROBLEMS.length} 个实验）`,
+      r.status === 200 && r.data.problems.length === PROBLEMS.length,
       `len=${r.data.problems?.length}`);
   }
   {
