@@ -142,6 +142,8 @@ function fillPresets() {
     led_min: 'LED 流水灯（P1 灌电流）', buzzer: '蜂鸣器（三极管驱动）',
     seg_static: '数码管静态显示', seg_scan: '数码管动态扫描（4 位）',
     matrix_keypad: '4×4 矩阵键盘', lcd1602: 'LCD1602 字符显示',
+    matrix8x8: '8×8 LED 点阵（STC89C52）',
+    matrix8x8_iap: '8×8 LED 点阵（IAP12C5A62S2）',
     uart: '串口 UART 收发', i2c: 'I²C（AT24C02）',
     spi_595: 'SPI（74HC595）', external_int: '外部中断按键',
     minimal: '最小系统'
