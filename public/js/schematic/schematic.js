@@ -210,6 +210,90 @@ export class Schematic {
     }
   }
 
+  /**
+   * 把任意折线压成"只有横段和竖段"的折线，斜的地方补拐点（Proteus 式）。
+   *
+   * 为什么要有这一层：导线端点一旦绑在引脚上就不许挪（挪了就脱离引脚），
+   * 当两个引脚既不同行也不同列时，只靠"挪自由顶点"是压不出直角的，
+   * 唯一的出路是插拐点。旧代码只处理了两个端点都绑引脚的情形，
+   * 一端绑引脚、一端落在汇合点的导线就被漏掉了 —— 那正是画布上斜线的来源。
+   *
+   * 纯函数：不改入参，原有顶点对象按引用返回，comp/pin 绑定信息不会丢。
+   */
+  orthoPoints(vertices) {
+    const out = [];
+    for (let i = 0; i < vertices.length; i++) {
+      const v = vertices[i];
+      out.push(v);
+      const n = vertices[i + 1];
+      if (!n) break;
+      if (v.x === n.x || v.y === n.y) continue;      // 已经是横段或竖段
+      /*
+       * 斜段该往哪边拐：优先顺着"引脚出线方向"走，否则延续上一段的方向。
+       * 这样从左侧引脚出来的线先横着走，不会贴着元件竖着擦一下再横。
+       */
+      let horiz;
+      if (v.comp && typeof v.pin === 'number') {
+        const part = this.parts.find(p => p.id === v.comp);
+        if (part && part.def.pins[v.pin]) horiz = this.pinOut(part, v.pin).x !== 0;
+      }
+      if (horiz === undefined) {
+        const prev = out.length >= 2 ? out[out.length - 2] : null;
+        horiz = !prev || prev.y === v.y;
+      }
+      out.push(horiz ? { x: n.x, y: v.y, auto: true } : { x: v.x, y: n.y, auto: true });
+    }
+    return out;
+  }
+
+  /** 该格点是否被别的导线或任何引脚占着（占着就不能挪，否则会改坏网表） */
+  pointBusy(w, x, y) {
+    for (const o of this.wires) {
+      if (o === w) continue;
+      for (const q of o.vertices) if (q.x === x && q.y === y) return true;
+    }
+    for (const p of this.parts) {
+      for (let i = 0; i < p.def.pins.length; i++) {
+        const g = p.pinGrid(i);
+        if (g.x === x && g.y === y) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 就地正交化一条导线，并收掉"绕出去很远又绕回来"的孤拐点（大 V 字绕线）。
+   * 这是画布上不出现斜线的最后一道保险：不管图纸来自预设、学生存档、
+   * 旧版本拖拽残留还是教师端查看学生作品，渲染前都会被压成横竖折线。
+   */
+  orthogonalizeWire(w) {
+    const v = w.vertices;
+    /*
+     * 先收"大 V 字"，必须放在补拐点之前 —— 一旦补了拐点形状就被打散，
+     * 再想判断"这个拐点本可以不要"就无从下手了。
+     * 只有"3 个点、中间那个点是自己加的、没有别的导线或引脚共用"时才敢动它；
+     * 共用点一动，两个网络就可能连上或断开，宁可留着难看也不能改坏电路。
+     */
+    if (v.length === 3 && !v[1].comp && v[1].auto !== false && !this.pointBusy(w, v[1].x, v[1].y)) {
+      const dog = Math.abs(v[0].x - v[1].x) + Math.abs(v[0].y - v[1].y)
+        + Math.abs(v[2].x - v[1].x) + Math.abs(v[2].y - v[1].y);
+      const min = Math.abs(v[0].x - v[2].x) + Math.abs(v[0].y - v[2].y);
+      // 自动拐点稍微绕远就收回；人工摆过的点要绕得离谱才动
+      const limit = v[1].auto === true ? 4 : 20;
+      if (dog > min + limit) {
+        const part = v[0].comp ? this.parts.find(p => p.id === v[0].comp) : null;
+        const vertFirst = part && typeof v[0].pin === 'number' && this.pinOut(part, v[0].pin).x === 0;
+        const c = vertFirst ? { x: v[0].x, y: v[2].y, auto: true } : { x: v[2].x, y: v[0].y, auto: true };
+        const dup = (c.x === v[0].x && c.y === v[0].y) || (c.x === v[2].x && c.y === v[2].y);
+        // 兜出来的拐点和端点重合，说明两端本来就在同一行/列：拐点是多余的，直接去掉
+        if (dup) v.splice(1, 1);
+        else v[1] = c;
+      }
+    }
+    const fixed = this.orthoPoints(w.vertices);
+    if (fixed.length !== w.vertices.length) w.vertices = fixed;
+  }
+
   /** 强制整条线只剩横竖两向（Proteus 式） */
   normalizeWire(w) {
     const vs = w.vertices;
@@ -223,6 +307,7 @@ export class Schematic {
       if (cur.comp) continue;
       if (cur.x !== next.x && cur.y !== next.y) cur.x = next.x;
     }
+    this.orthogonalizeWire(w);      // 兜底：还剩下斜段就补拐点
   }
   /** 元件移动后把导线端点重新吸附到引脚（保证"引脚严格准确"） */
   /**
@@ -333,6 +418,26 @@ export class Schematic {
    */
   routePath(a, b, excludeWireIds = []) {
     const exists = this.wires.filter(w => !excludeWireIds.includes(w.id)).flatMap(w => w.segments());
+    const boxes = this.parts.map(p => p.bbox());
+    /*
+     * 是否从元件内部穿过。旧版布线器只数"与既有导线交叉"，完全不管元件，
+     * 于是自动布线经常直接从芯片身上压过去 —— 这是"线压元件"的根因。
+     */
+    const hitsBody = (s) => {
+      let n = 0;
+      for (const bb of boxes) {
+        if (s.x1 === s.x2) {
+          const xIn = s.x1 > bb.x && s.x1 < bb.x + bb.w;
+          const yOv = Math.max(Math.min(s.y1, s.y2), bb.y) < Math.min(Math.max(s.y1, s.y2), bb.y + bb.h);
+          if (xIn && yOv) n++;
+        } else {
+          const yIn = s.y1 > bb.y && s.y1 < bb.y + bb.h;
+          const xOv = Math.max(Math.min(s.x1, s.x2), bb.x) < Math.min(Math.max(s.x1, s.x2), bb.x + bb.w);
+          if (yIn && xOv) n++;
+        }
+      }
+      return n;
+    };
     let best = null;
     for (const cand of this.candidatePaths(a, b)) {
       const path = this.normalizePath(cand);
@@ -340,12 +445,15 @@ export class Schematic {
       for (let i = 0; i + 1 < path.length; i++) segs.push({ x1: path[i].x, y1: path[i].y, x2: path[i + 1].x, y2: path[i + 1].y });
       let cross = 0;
       for (const s of segs) for (const e of exists) if (segsCross(s, e)) cross++;
+      let body = 0;
+      for (const s of segs) body += hitsBody(s);
       // 长度作为次级代价，避免绕远
       let len = 0; for (const s of segs) len += Math.abs(s.x2 - s.x1) + Math.abs(s.y2 - s.y1);
       const active = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
       const detour = len - active;
-      const score = cross * 1000 + detour;
-      if (!best || score < best.score) best = { path, segs, crossings: cross, detour, score };
+      // 穿元件比交叉更难看（交叉是两根线，穿件是把芯片划开），所以罚得更重
+      const score = body * 5000 + cross * 1000 + detour;
+      if (!best || score < best.score) best = { path, segs, crossings: cross, body, detour, score };
     }
     return best;
   }
@@ -364,7 +472,9 @@ export class Schematic {
     wire.crossings = r.crossings;
     this.wires.push(wire);
     this.refresh(); this.changed();
-    if (r.crossings > 0) {
+    if (r.body > 0) {
+      this.onStatus(`已连接，但导线有 ${r.body} 处从元件身上穿过（无更短绕行路径）。请把元件错开再连一次。`, 'warn');
+    } else if (r.crossings > 0) {
       this.onStatus(`已连接，但有 ${r.crossings} 处与既有导线交叉（无零交叉路径可达）。建议移动元件或改用其它引脚。`, 'warn');
     } else {
       this.onStatus('已连接（自动布线：无交叉）', 'ok');
@@ -374,6 +484,8 @@ export class Schematic {
 
   /* ---------------------------------------------------- 网表 */
   refresh() {
+    // 渲染前统一正交化：任何来源的斜线都在这里被压平，画布上不会再出现斜段
+    for (const w of this.wires) this.orthogonalizeWire(w);
     this.netlist.build(this.parts, this.wires);
     this.assignNetNames();
     this.diagnostics = Diagnostics.run(this);
@@ -592,15 +704,26 @@ export const Diagnostics = {
       if (conn < 8) add('warn', 'KEYPAD_OPEN', `矩阵键盘只接了 ${conn}/8 条线。行列必须全部接入 I/O 口，否则部分按键无法识别。`, [kp.id]);
     }
 
-    // 10. 按键：一端必须接地
+    /*
+     * 10. 按键：至少一端要接在电源或地上。
+     * 旧规则只认"接地"，可 8051 的 RST 是高电平有效，复位按键恰好接 VCC，
+     * 于是教科书复位电路每次都被误报。这里改成"两端都没接到任何电源轨"才报警 —— 
+     * 那才是真正的错误（按下时两端等电位，什么都不会发生）。
+     */
     for (const k of sch.parts.filter(p => p.def.sim === 'key')) {
       const n0 = sch.netlist.netOf(sch.netlist.pinNet, k.id, 0);
       const n1 = sch.netlist.netOf(sch.netlist.pinNet, k.id, 1);
-      const hasGnd = [n0, n1].some(i => {
+      const railOf = (i) => {
         const net = i === undefined || i < 0 ? null : sch.netlist.nets[i];
-        return !!(net && net.hasGnd);
-      });
-      if (!hasGnd) add('warn', 'KEY_NO_GND', `按键 ${k.label} 没有一端接地，按下时无法产生低电平。`, [k.id]);
+        if (!net) return '';
+        if (net.hasGnd) return 'GND';
+        if (net.hasVcc) return 'VCC';
+        return '';
+      };
+      const rails = [railOf(n0), railOf(n1)];
+      if (!rails[0] && !rails[1]) {
+        add('warn', 'KEY_NO_RAIL', `按键 ${k.label} 两端都没有接到电源或地，按下时两端等电位，电平不会变化。`, [k.id]);
+      }
       if (n0 !== undefined && n0 === n1) add('error', 'KEY_SHORT', `按键 ${k.label} 两端被短接。`, [k.id]);
     }
 
@@ -681,13 +804,19 @@ function pinDots(part, highlight = null) {
     const g = part.pinGrid(i);
     const x = g2p(g.x), y = g2p(g.y);
     const hl = highlight && highlight.comp === part.id && highlight.pin === i;
-    s += `<circle class="pin-hit" data-part="${part.id}" data-pin="${i}" cx="${x}" cy="${y}" r="${hl ? 3.6 : 2.2}"
-           fill="${hl ? C.accent : '#ffffff'}" stroke="${hl ? C.accent : C.pin}" stroke-width="1.2"/>`;
+    /*
+     * 视觉上的点很小（1.6），但在它上面盖一个 r=6 的透明圆当点击热区。
+     * 只缩点不加热区的话，连线模式里根本点不中引脚（尤其 DIP-40 这种密排）。
+     */
+    s += `<circle cx="${x}" cy="${y}" r="${hl ? 3.4 : 1.6}"
+           fill="${hl ? C.accent : '#ffffff'}" stroke="${hl ? C.accent : C.pin}" stroke-width="1" pointer-events="none"/>`;
+    s += `<circle class="pin-hit" data-part="${part.id}" data-pin="${i}" cx="${x}" cy="${y}" r="6"
+           fill="transparent" stroke="none"/>`;
   }
   return s;
 }
 
-export function renderPart(part, sim) {
+export function renderPart(part, sim, sch) {
   const def = part.def;
   const st = sim?.devices?.get(part.id);
   const X = g2p(part.x), Y = g2p(part.y);
@@ -717,11 +846,15 @@ export function renderPart(part, sim) {
         let txt = pd.name;
         // P 口引脚的复用名（/RXD、/TXD 等）太长，会压到芯片型号文字上；这里只保留主名
         if (pd.alt && !isPort) txt += ' /' + pd.alt;
+        /*
+         * 编号写在引脚线的**上方**（Proteus 就这么画）。
+         * 以前和引脚同高，导线一接过来就正好压在数字上，看着像"管脚号被线划掉"。
+         */
         pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 8 : -8)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
-          + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
-               font-size="7" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
-          + `<text x="${px + (left ? -2 : 2)}" y="${py + 2.2}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="7" fill="#9aa4b2" font-family="ui-monospace,monospace">${pd.num}</text>`;
+          + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.8}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.6" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7.6" fill="#aab4c4" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
       body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
@@ -856,11 +989,36 @@ export function renderPart(part, sim) {
       const a = part.pinGrid(0), b = part.pinGrid(1);
       const ax = g2p(a.x), ay = g2p(a.y), bx2 = g2p(b.x), by2 = g2p(b.y);
       const horiz = Math.abs(ay - by2) < 1;
-      const lx = horiz ? (ax + bx2) / 2 : ax + 18;
-      const ly = horiz ? ay + 22 : (ay + by2) / 2 + 3;
-      const anchor = horiz ? 'middle' : 'start';
+      const text = part.props?.text || '';
+      let lx, ly, anchor;
+      /*
+       * 标注一律按"元件包围盒"定位，不能按引脚轴：
+       * 横放时写在盒下方（以前写 y+22，而盒子本身就有 24px 高，正好压进符号里），
+       * 竖放时写在盒右侧，右侧被别的元件占了就换到左侧。
+       */
+      const bx0 = g2p(part.x), by0 = g2p(part.y);
+      const bw = g2p(part.w), bh = g2p(part.h);
+      if (horiz) {
+        lx = bx0 + bw / 2; ly = by0 + bh + 9; anchor = 'middle';
+      } else {
+        ly = by0 + bh / 2 + 3;
+        const w = Math.max(12, text.length * 6.2);
+        const boxAt = (x, anc) => ({ x: anc === 'end' ? x - w : x, y: ly - 8, w, h: 10 });
+        const clash = (box) => {
+          if (!sch) return false;
+          for (const q of sch.parts) {
+            if (q.id === part.id) continue;
+            const bb = q.bbox();
+            const px = g2p(bb.x), py = g2p(bb.y), pw = g2p(bb.w), ph = g2p(bb.h);
+            if (box.x < px + pw && px < box.x + box.w && box.y < py + ph && py < box.y + box.h) return true;
+          }
+          return false;
+        };
+        if (clash(boxAt(bx0 + bw + 8, 'start'))) { lx = bx0 - 8; anchor = 'end'; }
+        else { lx = bx0 + bw + 8; anchor = 'start'; }
+      }
       body = `<g ${rot}>${renderPassive(part, X, Y, W, H)}</g>`
-        + `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8" fill="#5a6474">${esc(part.props?.text || '')}</text>`;
+        + `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8" fill="#5a6474">${esc(text)}</text>`;
       break;
     }
     case 'lcd1602': {
@@ -1072,12 +1230,14 @@ export function renderSchematic(sch, sim, opts = {}) {
   // 引脚名标注（MCU 之外）
   let labels = '';
   for (const p of sch.parts) {
+    // 1 格高的紧凑符号（led_s / resistor_s）没有空白放网络名，硬标就是糊成一片
+    if (p.def.h <= 1) continue;
     const extra = Object.entries(p.netNames || {}).filter(([k, v]) => v && v !== '-' && !/^(VCC|GND|N\d+)$/.test(v));
     if (extra.length && !p.def.isMcu) {
       labels += `<text x="${g2p(p.x) + 4}" y="${g2p(p.y) - 6}" font-size="8" fill="#1a73e8" font-family="ui-monospace,monospace">${esc(extra.slice(0, 3).map(e => e[1]).join(' '))}</text>`;
     }
   }
-  const parts = sch.parts.map(p => renderPart(p, sim)).join('');
+  const parts = sch.parts.map(p => renderPart(p, sim, sch)).join('');
   // handles 放最后：保证顶点手柄盖在导线与元件之上，才能抓得住
   return { viewBox, svg: `${wires}${dots}${labels}${parts}${handles}` };
 }
@@ -1118,61 +1278,74 @@ export const PRESETS = {
    */
   led_min: () => {
     const s = new Schematic(); s.onStatus = () => { };
-    const u = place(s, 'mcu', 40, 4);
+    /*
+     * 版面分区（格坐标，1 格 = 12px）：
+     *   x=2..13   y=14..34   复位电路（竖排一条链：VCC–C3–按键–R9–GND）
+     *   x=10..24  y=6..13    8 路 LED 排（VCC 母线 → 电阻 → LED）
+     *   x=28..38  y=22..32   晶振与两只 30pF
+     *   x=46..58  y=6..25    单片机
+     * 每组分到互不重叠的矩形，导线一律先出引脚法线方向再拐弯，因此不会有线穿元件。
+     */
+    const u = place(s, 'mcu', 46, 6);
 
-    // 8 路直排
+    /* ---- 8 路流水灯 ---- */
     const rs = [], leds = [];
     for (let i = 0; i < 8; i++) {
-      const y = 4 + i;
-      rs.push(place(s, 'resistor_s', 12, y, { text: '1k' }));
-      leds.push(place(s, 'led_s', 20, y, { color: i < 4 ? 'red' : 'green' }));
+      rs.push(place(s, 'resistor_s', 26, 6 + i, { text: '1k' }));
+      leds.push(place(s, 'led_s', 34, 6 + i, { color: i < 4 ? 'red' : 'green' }));
     }
-    const vccRail = place(s, 'vcc', 10, 0);
-    wire(s, vccRail, 'VCC', rs[0], '1');
-    for (let i = 0; i < 7; i++) wire(s, rs[i], '1', rs[i + 1], '1');   // 左端串成母线
-    for (let i = 0; i < 8; i++) wire(s, rs[i], '2', leds[i], 'A');      // 电阻 → LED
-    for (let i = 0; i < 8; i++) wire(s, leds[i], 'K', u, 'P1.' + i);    // LED → P1 直连
+    const vccRail = place(s, 'vcc', 25, 0);
+    wire(s, vccRail, 'VCC', rs[0], '1');                                 // VCC 下引到母线顶端
+    for (let i = 0; i < 7; i++) wire(s, rs[i], '1', rs[i + 1], '1');     // 左端串成母线
+    for (let i = 0; i < 8; i++) wire(s, rs[i], '2', leds[i], 'A');       // 电阻 → LED 阳极
+    for (let i = 0; i < 8; i++) wire(s, leds[i], 'K', u, 'P1.' + i);     // LED 阴极 → P1 直连
 
-    // 单片机供电、接地、EA
-    const vccMcu = place(s, 'vcc', 51, -1);
-    const vccEa = place(s, 'vcc', 54, 9);
-    const gndMcu = place(s, 'gnd', 36, 19);
+    /* ---- 单片机供电与 EA ---- */
+    const vccMcu = place(s, 'vcc', 58, 0);        // 引脚在 (59,4)，从芯片右上角引下来
+    const vccEa = place(s, 'vcc', 61, 11);        // 引脚在 (62,15)，EA 向右引出
+    const gndMcu = place(s, 'gnd', 45, 27);       // 引脚在 (46,27)，GND 向下引出
     wire(s, u, 'VCC', vccMcu, 'VCC');
     wire(s, u, 'EA', vccEa, 'VCC');
     wire(s, u, 'GND', gndMcu, 'GND');
 
-    // 晶振电路：X1 竖放，两只 30pF 负载电容分列上下
-    const x1 = place(s, 'crystal', 34, 17, { text: '11.0592M' }); x1.rot = 90;
-    const c1 = place(s, 'capacitor', 34, 13, { text: '30p' }); c1.rot = 90;
-    const c2 = place(s, 'capacitor', 34, 22, { text: '30p' }); c2.rot = 90;
-    const gndX = place(s, 'gnd', 29, 24);
-    wire(s, x1, '1', u, 'XTAL2');
-    wire(s, x1, '2', u, 'XTAL1');
-    wire(s, c1, '1', x1, '2');       // C1 上端接 XTAL1 侧
-    wire(s, c2, '1', x1, '1');       // C2 上端接 XTAL2 侧
-    wire(s, c1, '2', gndX, 'GND');
-    wire(s, c2, '2', gndX, 'GND');
+    /* ---- 晶振：竖放，两只 30pF 横向摆在左侧，接地端在下方汇成一点 ---- */
+    const x1 = place(s, 'crystal', 36, 23, { text: '11.0592M' }); x1.rot = 90;
+    const c1 = place(s, 'capacitor', 28, 22, { text: '30p' });
+    const c2 = place(s, 'capacitor', 28, 28, { text: '30p' });
+    const gndX = place(s, 'gnd', 33, 32);
+    wire(s, x1, '1', u, 'XTAL2');        // 晶振上端 → XTAL2
+    wire(s, x1, '2', u, 'XTAL1');        // 晶振下端 → XTAL1
+    wire(s, c1, '2', x1, '1');           // C1 信号端 → 晶振上端
+    wire(s, c2, '2', x1, '2');           // C2 信号端 → 晶振下端
+    wire(s, c1, '1', c2, '1');           // 两只电容的接地端先并在一起
+    wire(s, c2, '1', gndX, 'GND');       // 再一起下地
 
     /*
-     * 复位电路放到左下角空白区（x=4..20, y=12..28），与 LED 排（y=4..11）和
-     * 晶振（x=34..38, y=13..25）完全错开。全部走显式路径，绕开 LED 横排。
-     * 拓扑：R9 上拉到 VCC，C3 上电复位，按键按下把 RST 拉到 GND。
+     * 复位电路（8051 是高电平复位，教科书接法）：
+     *   VCC — C3(10µF) — RST — R9(10k) — GND，按键与电容并联（按下把 RST 拉高）。
+     * 元件沿 x=8 竖排成一条链，按键挂在右侧，两条短支路并到电容两端，
+     * 拓扑一眼能看出来，也不用任何斜线或跨芯片走线。
      */
-    const vccR = place(s, 'vcc', 4, 12);
-    const r9 = place(s, 'resistor', 8, 12, { text: '10k' }); r9.rot = 90;
-    const c3 = place(s, 'capacitor_pol', 14, 12, { text: '10u' }); c3.rot = 90;
-    const key = place(s, 'key', 8, 20, { name: 'S1' });
-    const gndR = place(s, 'gnd', 7, 24);
-    const node = (part, idx) => { const g = part.pinGrid(idx); return { comp: part.id, pin: idx, x: g.x, y: g.y }; };
-    const addPath = (a, b, mids = []) => s.wires.push(new Wire([a, ...mids, b]));
-
-    addPath(node(vccR, 0), node(r9, 0), [{ x: 10, y: 16 }]);                       // VCC → R9 上端
-    addPath(node(r9, 1), node(u, u.def.pins.findIndex(x => x.name === 'RST')),
-      [{ x: 20, y: 16 }, { x: 20, y: 12 }]);                                        // RST 节点 → 单片机（走 LED 下方）
-    addPath(node(c3, 1), node(r9, 1), [{ x: 16, y: 16 }]);                          // C3 → RST 节点
-    addPath(node(c3, 0), node(vccR, 0), [{ x: 5, y: 12 }]);                        // C3 另一端 → VCC
-    addPath(node(key, 1), node(r9, 1), [{ x: 12, y: 16 }]);       // 按键 → RST 节点
-    addPath(node(key, 0), node(gndR, 0));                        // 按键另一端 → GND
+    const vccR = place(s, 'vcc', 7, 10);                                          // 引脚 (8,14)
+    const c3 = place(s, 'capacitor_pol', 6, 16, { text: '10u' }); c3.rot = 90;    // 引脚 (8,16) + / (8,19) -
+    const r9 = place(s, 'resistor', 6, 21, { text: '10k' }); r9.rot = 90;         // 引脚 (8,21)/(8,25)
+    const key = place(s, 'key', 10, 17, { name: 'S1' });                          // 引脚 (10,18)/(14,18)
+    const gndR = place(s, 'gnd', 7, 26);                                          // 引脚 (8,26)
+    wire(s, vccR, 'VCC', c3, '+');            // VCC → 电容正极
+    wire(s, c3, '-', r9, '1');                // 电容负极 → RST 节点 → 下拉电阻
+    wire(s, r9, '2', gndR, 'GND');            // 下拉电阻 → 地
+    {
+      const node = (part, idx) => { const g = part.pinGrid(idx); return { comp: part.id, pin: idx, x: g.x, y: g.y }; };
+      // 按键左端 → 电容负极（RST 节点）
+      s.wires.push(new Wire([node(key, 0), { x: 8, y: 18 }, node(c3, 1)]));
+      // 按键右端 → 绕到电容上方回到 VCC（与电容并联）
+      s.wires.push(new Wire([node(key, 1), { x: 14, y: 14 }, node(vccR, 0)]));
+      // RST 节点（下拉电阻上端）→ 单片机 RST，走 LED 排下方、晶振左侧
+      s.wires.push(new Wire([
+        node(r9, 0), { x: 24, y: 21 }, { x: 24, y: 14 },
+        node(u, u.def.pins.findIndex(x => x.name === 'RST'))
+      ]));
+    }
 
     s.refresh(); return s;
   },

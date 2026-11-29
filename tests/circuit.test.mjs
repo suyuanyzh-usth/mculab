@@ -14,7 +14,7 @@
 import { CPU8051 } from '../public/js/core/cpu8051.js';
 import { assemble } from '../public/js/core/asm8051.js';
 import { DEVICE_DEFS, Netlist, CircuitSim, HD44780, SEG_FONT } from '../public/js/core/circuit.js';
-import { Schematic, PRESETS, segsCross, renderSchematic } from '../public/js/schematic/schematic.js';
+import { Schematic, Part, Wire, PRESETS, segsCross, renderSchematic } from '../public/js/schematic/schematic.js';
 
 let pass = 0, fail = 0;
 const out = [];
@@ -337,6 +337,99 @@ D2:     DJNZ R6, D2
   ok('G6 序列化→反序列化 网表一致',
     s2.netlist.nets.length === sch.netlist.nets.length,
     `${s2.netlist.nets.length} vs ${sch.netlist.nets.length}`);
+}
+
+/* ============================ H. 导线必须横平竖直 ============================ */
+{
+  /** 找出所有"既不是横段也不是竖段"的线段 */
+  const diagonals = (s) => {
+    const bad = [];
+    for (const w of s.wires) {
+      for (const g of w.segments()) {
+        if (g.x1 !== g.x2 && g.y1 !== g.y2) bad.push(`${g.x1},${g.y1}→${g.x2},${g.y2}`);
+      }
+    }
+    return bad;
+  };
+  /** 渲染出的导线 polyline 里也不许有斜段（防止数据对了、画出来还是斜的） */
+  const svgDiagonals = (s) => {
+    const { svg } = renderSchematic(s, null);
+    let bad = 0;
+    // 只检查"导线"（带 data-wire），元件符号里的折线不在此列
+    for (const m of svg.matchAll(/<polyline[^>]*?points="([^"]+)"[^>]*?data-wire=/g)) {
+      const nums = m[1].trim().split(/[\s,]+/).map(Number);
+      for (let i = 0; i + 3 < nums.length; i += 2) {
+        if (nums[i] !== nums[i + 2] && nums[i + 1] !== nums[i + 3]) bad++;
+      }
+    }
+    return bad;
+  };
+
+  for (const name of Object.keys(PRESETS)) {
+    const p = PRESETS[name]();
+    const bad = diagonals(p);
+    ok(`H1 预设 ${name} 数据层无斜段`, bad.length === 0, bad.slice(0, 3).join(' | '));
+    ok(`H1 预设 ${name} 渲染层无斜段`, svgDiagonals(p) === 0, `${svgDiagonals(p)} 段`);
+  }
+
+  // 一端绑引脚、一端落在自由汇合点：旧版本恰好漏掉这种，拖一下就出斜线
+  const s1 = new Schematic(); s1.onStatus = () => { };
+  const led = s1.addPart('led', 10, 10, { checkOverlap: false });
+  const kIdx = led.def.pins.findIndex(p => p.name === 'K');
+  const kp = led.pinGrid(kIdx);
+  s1.wires.push(new Wire([{ comp: led.id, pin: kIdx, x: kp.x, y: kp.y }, { x: kp.x + 5, y: kp.y + 7 }]));
+  s1.refresh();
+  ok('H2 引脚→自由汇合点 的斜线被补拐点压平', diagonals(s1).length === 0, diagonals(s1)[0]);
+  ok('H2 压平后是 3 个顶点（引脚 + 拐点 + 汇合点）', s1.wires[0].vertices.length === 3,
+    `${s1.wires[0].vertices.length}`);
+
+  // 拖走元件后端点跟着引脚跑，临时产生的斜段必须自己消失
+  const s2 = new Schematic(); s2.onStatus = () => { };
+  const c1 = s2.addPart('capacitor', 10, 10, { checkOverlap: false });
+  const g1 = s2.addPart('gnd', 24, 22, { checkOverlap: false });
+  s2.wires.push(new Wire([
+    { comp: c1.id, pin: 1, x: c1.pinGrid(1).x, y: c1.pinGrid(1).y },
+    { comp: g1.id, pin: 0, x: g1.pinGrid(0).x, y: g1.pinGrid(0).y }
+  ]));
+  s2.refresh();
+  s2.moveParts([c1.id], 5, 3);
+  s2.refresh();
+  ok('H3 元件移动后导线仍无斜段', diagonals(s2).length === 0, diagonals(s2)[0]);
+  ok('H3 移动后两个端点仍咬在引脚上',
+    s2.wires[0].vertices[0].x === c1.pinGrid(1).x && s2.wires[0].vertices[0].y === c1.pinGrid(1).y
+    && s2.wires[0].vertices.at(-1).x === g1.pinGrid(0).x && s2.wires[0].vertices.at(-1).y === g1.pinGrid(0).y);
+
+  // 旋转后同理
+  s2.rotateParts([c1.id]);
+  s2.refresh();
+  ok('H4 元件旋转后导线仍无斜段', diagonals(s2).length === 0, diagonals(s2)[0]);
+
+  // 大 V 字绕线：拐点跑到画布另一头，必须收回成最小 L
+  const s3 = new Schematic(); s3.onStatus = () => { };
+  const u3 = s3.addPart('mcu', 30, 4, { checkOverlap: false });
+  const i1 = u3.def.pins.findIndex(p => p.name === 'XTAL1');
+  const i2 = u3.def.pins.findIndex(p => p.name === 'XTAL2');
+  const p1 = u3.pinGrid(i1), p2 = u3.pinGrid(i2);
+  s3.wires.push(new Wire([
+    { comp: u3.id, pin: i1, x: p1.x, y: p1.y },
+    { x: p1.x - 40, y: p1.y + 30 },
+    { comp: u3.id, pin: i2, x: p2.x, y: p2.y }
+  ]));
+  s3.refresh();
+  const v3 = s3.wires[0].vertices;
+  ok('H5 远去的孤拐点被收回（导线长度接近最小 L）', s3.wires[0].length() <= Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y) + 6,
+    `长度 ${s3.wires[0].length()}，最小 ${Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y)}`);
+  ok('H5 收回后仍是横平竖直', diagonals(s3).length === 0, diagonals(s3)[0]);
+
+  // 序列化往返后依旧没有斜段（旧图纸载入自愈）
+  const old = {
+    version: 2,
+    parts: [{ id: 'u1', type: 'mcu', x: 20, y: 4, rot: 0, mirror: false, props: {} }],
+    wires: [{ id: 'w1', vertices: [{ comp: 'u1', pin: 1, x: 20, y: 5 }, { x: 37, y: 17 }] }]
+  };
+  const s4 = new Schematic(); s4.onStatus = () => { }; s4.loadJSON(old);
+  ok('H6 旧图纸（含斜段）载入后自动压平', diagonals(s4).length === 0, diagonals(s4)[0]);
+  ok('H6 旧图纸载入后渲染也无斜段', svgDiagonals(s4) === 0, `${svgDiagonals(s4)} 段`);
 }
 
 /* ============================ 汇总 ============================ */

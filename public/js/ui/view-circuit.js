@@ -7,7 +7,7 @@ import {
   $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim
 } from './core.js';
 import { DEVICE_DEFS, CATEGORIES } from '../core/circuit.js';
-import { Schematic, Part, renderSchematic, schematicBounds, PRESETS, Diagnostics } from '../schematic/schematic.js';
+import { Schematic, Part, Wire, renderSchematic, schematicBounds, PRESETS, Diagnostics } from '../schematic/schematic.js';
 
 const GRID = 12;
 let sch = null;
@@ -86,8 +86,13 @@ export function init() {
         if (d.props) part.props = { ...part.props, ...d.props };
         sch.parts.push(part);
       }
-      sch.wires = (data.wires || []).map(w => ({ vertices: (w.vertices || []).slice() }));
+      /*
+       * 学生提交里存的导线是纯数据。这里必须还原成 Wire 实例并走一遍
+       * 正交归一化，否则看别人画的老图时会把当年的斜线原样显示出来。
+       */
+      sch.wires = (data.wires || []).map(w => new Wire((w.vertices || []).slice()));
       sch.sel.clear(); sch.pendingWire = null;
+      for (const w of sch.wires) sch.normalizeWire(w);
       sch.refresh();
       render(); fitView(); bindCircuit(sch);
       toast('已载入学生提交的原理图', 'ok');
@@ -193,7 +198,13 @@ function paintWires(wireIds) {
   for (const wid of wireIds) {
     const w = sch.wires.find(x => x.id === wid);
     if (!w) continue;
-    const pts = w.vertices.map(v => `${v.x * GRID},${v.y * GRID}`).join(' ');
+    /*
+     * 拖拽过程中不重建整图，这里直接取顶点渲染。
+     * 必须再过一次 orthoPoints：元件被拖走的瞬间，端点还绑在引脚上、
+     * 另一端却已经移位，两点之间会临时变成斜段，若原样渲染就是用户看到的斜线。
+     */
+    const vs = sch.orthoPoints ? sch.orthoPoints(w.vertices) : w.vertices;
+    const pts = vs.map(v => `${v.x * GRID},${v.y * GRID}`).join(' ');
     for (const el of root.querySelectorAll(`polyline[data-wire="${wid}"]`)) el.setAttribute('points', pts);
   }
 }
