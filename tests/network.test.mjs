@@ -91,9 +91,10 @@ try {
     ok('D1 vendor 资源长缓存 immutable',
       /max-age=\d+/.test(v.headers.get('cache-control') || '') && /immutable/.test(v.headers.get('cache-control') || ''),
       v.headers.get('cache-control'));
-    ok('D2 业务代码 no-cache（教师改完立即生效）',
-      /no-cache/.test(a.headers.get('cache-control') || ''), a.headers.get('cache-control'));
-    ok('D3 首页 no-cache', /no-cache/.test(h.headers.get('cache-control') || ''));
+    // no-store 比 no-cache 更强，两者都满足"改完立即生效"
+    ok('D2 业务代码不缓存旧副本（教师改完立即生效）',
+      /no-(cache|store)/.test(a.headers.get('cache-control') || ''), a.headers.get('cache-control'));
+    ok('D3 首页不缓存旧副本', /no-(cache|store)/.test(h.headers.get('cache-control') || ''));
   }
 
   /* ---------------- E. PWA ---------------- */

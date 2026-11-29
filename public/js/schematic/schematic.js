@@ -594,7 +594,10 @@ export const Diagnostics = {
     for (const k of sch.parts.filter(p => p.def.sim === 'key')) {
       const n0 = sch.netlist.netOf(sch.netlist.pinNet, k.id, 0);
       const n1 = sch.netlist.netOf(sch.netlist.pinNet, k.id, 1);
-      const hasGnd = n0 === sch.gndNet || n1 === sch.gndNet;
+      const hasGnd = [n0, n1].some(i => {
+        const net = i === undefined || i < 0 ? null : sch.netlist.nets[i];
+        return !!(net && net.hasGnd);
+      });
       if (!hasGnd) add('warn', 'KEY_NO_GND', `按键 ${k.label} 没有一端接地，按下时无法产生低电平。`, [k.id]);
       if (n0 !== undefined && n0 === n1) add('error', 'KEY_SHORT', `按键 ${k.label} 两端被短接。`, [k.id]);
     }
@@ -710,7 +713,8 @@ export function renderPart(part, sim) {
         const isPort = /^P\d\.\d$/.test(pd.name);
         const col = isPort ? '#cfe3ff' : '#ffd9a8';
         let txt = pd.name;
-        if (pd.alt) txt += ' /' + pd.alt;
+        // P 口引脚的复用名（/RXD、/TXD 等）太长，会压到芯片型号文字上；这里只保留主名
+        if (pd.alt && !isPort) txt += ' /' + pd.alt;
         pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 8 : -8)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
           + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
@@ -1129,7 +1133,7 @@ export const PRESETS = {
 
     // 单片机供电、接地、EA
     const vccMcu = place(s, 'vcc', 51, -1);
-    const vccEa = place(s, 'vcc', 51, 8);
+    const vccEa = place(s, 'vcc', 54, 9);
     const gndMcu = place(s, 'gnd', 36, 19);
     wire(s, u, 'VCC', vccMcu, 'VCC');
     wire(s, u, 'EA', vccEa, 'VCC');
@@ -1146,6 +1150,27 @@ export const PRESETS = {
     wire(s, c2, '1', x1, '1');       // C2 上端接 XTAL2 侧
     wire(s, c1, '2', gndX, 'GND');
     wire(s, c2, '2', gndX, 'GND');
+
+    /*
+     * 复位电路放到左下角空白区（x=4..20, y=12..28），与 LED 排（y=4..11）和
+     * 晶振（x=34..38, y=13..25）完全错开。全部走显式路径，绕开 LED 横排。
+     * 拓扑：R9 上拉到 VCC，C3 上电复位，按键按下把 RST 拉到 GND。
+     */
+    const vccR = place(s, 'vcc', 4, 12);
+    const r9 = place(s, 'resistor', 8, 12, { text: '10k' }); r9.rot = 90;
+    const c3 = place(s, 'capacitor_pol', 14, 12, { text: '10u' }); c3.rot = 90;
+    const key = place(s, 'key', 8, 20, { name: 'S1' });
+    const gndR = place(s, 'gnd', 7, 24);
+    const node = (part, idx) => { const g = part.pinGrid(idx); return { comp: part.id, pin: idx, x: g.x, y: g.y }; };
+    const addPath = (a, b, mids = []) => s.wires.push(new Wire([a, ...mids, b]));
+
+    addPath(node(vccR, 0), node(r9, 0), [{ x: 10, y: 16 }]);                       // VCC → R9 上端
+    addPath(node(r9, 1), node(u, u.def.pins.findIndex(x => x.name === 'RST')),
+      [{ x: 20, y: 16 }, { x: 20, y: 12 }]);                                        // RST 节点 → 单片机（走 LED 下方）
+    addPath(node(c3, 1), node(r9, 1), [{ x: 16, y: 16 }]);                          // C3 → RST 节点
+    addPath(node(c3, 0), node(vccR, 0), [{ x: 5, y: 12 }]);                        // C3 另一端 → VCC
+    addPath(node(key, 1), node(r9, 1), [{ x: 12, y: 16 }]);       // 按键 → RST 节点
+    addPath(node(key, 0), node(gndR, 0));                        // 按键另一端 → GND
 
     s.refresh(); return s;
   },
