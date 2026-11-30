@@ -52,12 +52,15 @@ export function init() {
     f.content = cm.getValue();
     state.code = f.content;
     state.dirty = true;
+    updatePresetButton();
     schedulePersist();
     // 函数列表来自当前文件，代码一改行号就变；但每敲一个字就重建整棵树太重，
     // 这里做个短防抖（打字停下来才重排）
     scheduleTreeRefresh();
   });
 
+  const bSavePreset = $('#btnSavePresetCode');
+  if (bSavePreset) bSavePreset.addEventListener('click', saveAsPresetCode);
   $('#btnCompile').addEventListener('click', doCompile);
   $('#btnDownloadHex').addEventListener('click', downloadHex);
   $('#btnNewFromStarter').addEventListener('click', async () => {
@@ -153,6 +156,7 @@ export function show() {
   }
   fillProblemSelect();
   renderTree();
+  updatePresetButton();
 }
 
 /* ================================================================ 工程模型 */
@@ -190,7 +194,7 @@ function loadProject(problemId, presetFiles) {
   cm.setValue(f ? f.content : '');
   cm.clearHistory();
   state.code = f ? f.content : '';
-  state.dirty = false;
+  state.dirty = false;          // 必须在 setValue 之后：change 事件会把它置 true
   showEmpty(false);
   updateFileLabel();
   return PROJ;
@@ -216,6 +220,46 @@ function scheduleTreeRefresh() {
   treeTimer = setTimeout(() => { if (PROJ) renderTree(); }, 180);
 }
 
+/**
+ * 教师专属：把当前工程的主文件保存为该实验的预设起始代码。
+ *
+ * 为什么要"改动了才出现"：教师平时也在用 IDE 写自己的测试代码，
+ * 一直挂个红色按钮容易误点。dirty 时才出现，且点了还要二次确认。
+ */
+function updatePresetButton() {
+  const btn = $('#btnSavePresetCode');
+  if (!btn) return;
+  const p = openedProblem || state.problem;
+  const isTeacher = state.user?.role === 'teacher';
+  const show = isTeacher && !!p && !!PROJ && state.dirty;
+  btn.classList.toggle('hidden', !show);
+  if (show) btn.title = `把当前代码保存为「${p.title}」的预设起始代码`;
+}
+
+async function saveAsPresetCode() {
+  const p = openedProblem || state.problem;
+  if (!p) return toast('请先在右上角选择实验项目', 'warn');
+  if (state.user?.role !== 'teacher') return;
+  const main = PROJ.files.find(f => /\bmain\s*\(/.test(f.content || '')) || PROJ.files[PROJ.active];
+  if (!main) return toast('工程里没有可保存的文件', 'warn');
+  const ok = await confirmBox('保存为预设代码',
+    `把「${main.name}」的内容保存为「${p.title}」的预设起始代码？\n\n保存后学生点「载入起始代码」拿到的就是这一版（多文件工程只保存主文件）。`, '保存并发布');
+  if (!ok) return;
+  try {
+    const r = await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', {
+      method: 'POST', body: { starter: main.content || '' }
+    });
+    p.starter = r.starter ?? (main.content || '');
+    p.edited = true;
+    p.updatedAt = r.updatedAt || '';
+    state.dirty = false;
+    updatePresetButton();
+    toast('已保存为预设代码，学生端下次载入即生效', 'ok', 4500);
+  } catch (e) {
+    toast('保存失败：' + e.message, 'err');
+  }
+}
+
 function schedulePersist() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(persist, 700);
@@ -230,13 +274,14 @@ function applyCode(code, filename, problem) {
   state.project = PROJ;
   state.files = PROJ.files;
   state.code = code || '';
-  state.dirty = false;
   cm.setValue(code || '');
   cm.clearHistory();
+  state.dirty = false;          // 必须在 setValue 之后：change 事件会把它置 true
   treeActive = '';
   showEmpty(false);
   updateFileLabel();
   renderTree();
+  updatePresetButton();
   saveProjLocal();
   const sel = $('#ideProblemSelect');
   if (sel && problem) sel.value = problem.id;

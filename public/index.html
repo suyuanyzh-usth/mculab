@@ -135,6 +135,7 @@
               <option value="">选择实验项目…</option>
             </select>
             <button class="btn sm" id="btnIdeToCircuit" title="跳转到该实验对应的原理图">对应原理图</button>
+            <button class="btn sm hidden" id="btnSavePresetCode" title="把当前主文件保存为该实验的预设起始代码，学生端立即生效">保存为预设代码</button>
             <button class="btn sm" id="btnNewFromStarter">载入起始代码</button>
             <button class="btn sm" id="btnLoadHexFile">加载 .hex</button>
             <input type="file" id="hexFileInput" accept=".hex,.ihx" class="hidden">
@@ -189,7 +190,8 @@
             <select id="presetSelect" class="input sm" disabled title="请先在「实验题目」中选择实验，或从 IDE 点「对应原理图」进入">
               <option value="">载入预设电路…</option>
             </select>
-            <button class="btn sm" id="btnSaveSketch">保存作品</button>
+            <button class="btn sm hidden" id="btnSavePresetSch" title="把当前画布保存为该实验的预设原理图，学生端立即生效">保存为预设原理图</button>
+          <button class="btn sm" id="btnSaveSketch">保存作品</button>
             <button class="btn sm" id="btnLoadSketch">我的作品</button>
             <button class="btn sm" id="btnExportSvg">导出 SVG</button>
             <button class="btn sm" id="btnClearAll">清空</button>

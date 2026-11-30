@@ -2329,6 +2329,7 @@ route('GET', '/api/info', async (req, res) => {
     needName: policy.needName,
     registerHint: policy.hint,
     aiEnabled: llm.config.enabled,
+    aiModel: llm.config.enabled ? (llm.config.model || '') : '',
     toolchain: { sdccPresent: compiler.supported },
     host: { platform: process.platform, node: process.version, uptime: Math.round(process.uptime()) },
     user: u ? publicUser(u) : null

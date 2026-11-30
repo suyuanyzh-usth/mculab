@@ -813,27 +813,25 @@ body.has-app-bg #authView { position: relative; z-index: 1; }
  * 三层叠起来不透明度是 1-(0.4×0.4×0.26)≈0.96，看起来就是纯白 —— 背景照样被挡住。
  * 所以只能有一层负责"磨砂"，其余透明。
  */
+/*
+ * 背景只铺在**一层**上：主内容区 .main（登录页是 #authView）。
+ *
+ * 之前按"每个面板各铺一张"来写，遇到教师后台、IDE 这类嵌套很深的页面时，
+ * 内层容器仍是白底，背景就被压在下面看不见了。改成只让 .main 负责，
+ * 其余容器全部透明，所有页面（含滚动）都能看到同一张底图。
+ * background-attachment: fixed 保证滚动时底图不跟着跑。
+ */
+body.has-app-bg .main,
+body.has-app-bg #authView {
+  background-image: linear-gradient(rgba(255,255,255,var(--app-bg-veil, .45)), rgba(255,255,255,var(--app-bg-veil, .45))), var(--app-bg-url, none);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  /* 不用 background-attachment: fixed —— 它在部分合成路径下会拿旧帧当底，
+     表现为"透出上一页"。整页应用本来也不需要视差效果。 */
+}
 body.has-app-bg .panel,
 body.has-app-bg .topbar,
-body.has-app-bg .canvas-wrap,
-body.has-app-bg .report-preview,
-body.has-app-bg .table-wrap {
-  /*
-   * 只用半透明白，不用 backdrop-filter：
-   * ① 大面积 backdrop-filter 很吃性能（100 个学生同时开仿真时明显）；
-   * ② 无头截图里它会把"切换前的画面"当成背景采样，出现上一页的鬼影。
-   * 背景本身的模糊由外观设置里的"模糊"滑块控制，够用。
-   */
-  /*
-   * 白纱 + 背景图一起铺在容器上，background-attachment:fixed 让各容器共用同一个底，
-   * 看起来仍是一整张全局背景，但**容器自身不透明**，不依赖分层叠加。
-   */
-  background-image: linear-gradient(rgba(255,255,255,var(--app-bg-veil, .45)), rgba(255,255,255,var(--app-bg-veil, .45))), var(--app-bg-url, none) !important;
-  background-size: cover, cover !important;
-  background-position: center, center !important;
-  background-attachment: fixed, fixed !important;
-  background-repeat: no-repeat, no-repeat !important;
-}
 body.has-app-bg .ide-main,
 body.has-app-bg .ide-tree,
 body.has-app-bg .ide-side,
@@ -853,17 +851,15 @@ body.has-app-bg .teach-nav,
 body.has-app-bg .assign-banner,
 body.has-app-bg .empty-blue,
 body.has-app-bg .canvas-empty,
-body.has-app-bg .ide-empty {
+body.has-app-bg .ide-empty,
+body.has-app-bg .view {
   background: transparent !important;
+  background-image: none !important;
 }
-/* 控制台保持深色（代码错误需要高对比），但半透明让背景透一点点 */
-body.has-app-bg .console {
-  background: rgba(24, 28, 36, 0.82) !important;
-}
-/* 弹窗要保证可读性，只轻微透 */
-body.has-app-bg .modal-box {
-  background: rgba(255, 255, 255, 0.94) !important;
-}
+/* 顶栏与弹窗保持可读：给它们自己的浅色底 */
+body.has-app-bg .topbar { background: rgba(255,255,255,.86) !important; }
+body.has-app-bg .modal-box { background: rgba(255,255,255,.96) !important; }
+body.has-app-bg .console { background: rgba(24,28,36,.84) !important; }
 body.has-app-bg .canvas-wrap svg,
 body.has-app-bg .sim-stage svg { background: transparent; }
 .bg-picker { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }

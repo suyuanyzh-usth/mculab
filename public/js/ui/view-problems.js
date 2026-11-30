@@ -127,11 +127,12 @@ function selectProblem(id) {
         </label>
       </div>
       <div class="row wrap" style="gap:8px;margin-top:6px">
-        <button class="btn sm" id="pdEditStarter">编辑起始代码…</button>
-        <button class="btn sm" id="pdEditPreset">编辑预设原理图…</button>
-        <button class="btn sm ghost" id="pdResetContent">恢复默认</button>
+        <button class="btn sm ghost" id="pdResetContent">恢复默认预设</button>
       </div>
-      <p class="small muted" style="margin:6px 0 0">保存后立即对学生生效：学生下次「载入起始代码 / 载入预设电路」拿到的就是这里改过的版本。</p>
+      <p class="small muted" style="margin:6px 0 0">
+        改预设请到「代码 IDE」或「原理图」页：改完工具栏会出现
+        <b>保存为预设代码</b> / <b>保存为预设原理图</b> 按钮，点它即可发布给学生。
+      </p>
     </div>` : ''}
   `;
   renderAssignBanner(p.id);
@@ -342,13 +343,7 @@ async function onDetailClick(e) {
       .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
     return;
   }
-  if (t.id === 'pdEditStarter') { editStarter(p); return; }
-  if (t.id === 'pdEditPreset') {
-    setView('circuit');
-    // 进"编辑预设"模式：画布上会多出一条保存/放弃的横条
-    bus.emit('circuit-edit-preset', { problemId: p.id });
-    return;
-  }
+  /* 编辑预设已移到 IDE / 原理图 页，这里不再提供入口 */
   if (t.id === 'pdResetContent') { resetContent(p); }
 }
 
@@ -359,32 +354,6 @@ function isTeacher() { return state.user && state.user.role === 'teacher'; }
  * 这里用一个带等宽字体的弹窗，而不是跳去 IDE —— 教师改的是"预设"，
  * 不属于任何学生的工程；混进 IDE 会跟"学生自己的草稿"打架。
  */
-function editStarter(p) {
-  const wrap = el('div', { class: 'props-form' });
-  const ta = el('textarea', { class: 'code-edit', spellcheck: 'false' });
-  ta.value = p.starter || '';
-  ta.rows = 22;
-  wrap.append(el('p', { class: 'small muted', text: '这段代码就是学生点「载入起始代码」时拿到的内容。保存后立即生效。' }));
-  wrap.append(ta);
-  modal(`编辑起始代码 · ${p.title}`, wrap, [
-    { label: '取消' },
-    {
-      label: '保存并更新实验', primary: true, onClick: async () => {
-        try {
-          await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', {
-            method: 'POST', body: { starter: ta.value }
-          });
-          p.starter = ta.value;
-          p.edited = true;
-          p.updatedAt = new Date().toLocaleString('zh-CN');
-          toast('已保存，学生端下次载入即使用新代码', 'ok');
-          selectProblem(p.id);
-        } catch (e) { toast('保存失败：' + e.message, 'err'); return false; }
-      }
-    }
-  ]);
-}
-
 async function resetContent(p) {
   const ok = await confirmBox('恢复默认预设',
     `把「${p.title}」的起始代码和预设原理图恢复成平台自带的版本？\n\n教师之前的修改会被清掉，学生端随即恢复默认。`,

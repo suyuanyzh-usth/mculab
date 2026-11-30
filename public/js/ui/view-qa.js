@@ -43,9 +43,22 @@ async function showAiStatus() {
     el2.title = '提问将由云服务大模型回答，无需教师配置 API 密钥';
     el2.style.color = 'var(--ok)';
   } else {
-    el2.textContent = '云端 AI 不可用 · 已用离线助教';
-    el2.title = r.error || '';
-    el2.style.color = 'var(--warn)';
+    /*
+     * "云端 AI"指的是 WorkBuddy 云服务托管的免密钥大模型，只有部署在官方云域名下才可用。
+     * 自建/Render 域名下它必然不可用，但这**不代表**用不了 AI：
+     * 教师后台配置的 DeepSeek / GLM / Ollama 走的是服务端 /api/ai/chat。
+     * 以前这里直接写"已用离线助教"，会让教师误以为 AI 全线不通。
+     */
+    const info = state.info || {};
+    if (info.aiEnabled) {
+      el2.textContent = '直连大模型' + (info.aiModel ? '（' + info.aiModel + '）' : '');
+      el2.title = '云端免密钥 AI 不可用（' + (r.error || '未配置云服务') + '），已改用教师在后台配置的大模型';
+      el2.style.color = 'var(--ok)';
+    } else {
+      el2.textContent = '离线助教模式（未配置大模型）';
+      el2.title = '尚未启用大模型：请在教师后台「AI 大模型设置」里填写接口与密钥';
+      el2.style.color = 'var(--warn)';
+    }
   }
 }
 

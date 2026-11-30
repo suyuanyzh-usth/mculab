@@ -73,6 +73,8 @@ export function init() {
   $('#btnDiagnose').addEventListener('click', () => { renderDiag(true); });
   $('#btnExportSvg').addEventListener('click', exportSvg);
   $('#btnSaveSketch').addEventListener('click', saveSketch);
+  const bPre = $('#btnSavePresetSch');
+  if (bPre) bPre.addEventListener('click', () => { savePresetEdit(true); });
   $('#btnLoadSketch').addEventListener('click', loadSketchList);
   $('#partSearch').addEventListener('input', renderPalette);
 
@@ -201,21 +203,32 @@ function loadPresetData(raw) {
   }
 }
 
-async function savePresetEdit() {
-  if (!presetEdit) return;
+/**
+ * 保存当前画布为该实验的预设原理图。
+ * 两种入口共用：
+ *   · 原理图工具栏的「保存为预设原理图」（改动后才出现，主要入口）；
+ *   · 右侧属性区原来的"编辑预设"横条（保留兼容）。
+ */
+async function savePresetEdit(fromToolbar = false) {
+  const pid = presetEdit?.problemId || state.circuitProblem || state.problem?.id || '';
+  const p = (state.problems || []).find(x => x.id === pid);
+  if (!pid || !p) return toast('请先在「实验题目」里选一个实验，再保存预设原理图', 'warn');
   if (!sch.parts.length) return toast('画布是空的，没有可保存的内容', 'warn');
+  if (!fromToolbar && !presetEdit) return;
   const ok = await confirmBox(
-    '保存预设原理图',
-    `将把当前画布保存为「${presetEdit.title}」的预设原理图。\n\n保存后学生端载入该实验时立即使用这一版；教师原有修改会被覆盖。确定保存吗？`,
-    '保存并更新'
+    '保存为预设原理图',
+    `将把当前画布保存为「${p.title}」的预设原理图。\n\n保存后学生载入该实验时立即使用这一版，学生端会跟着更新。确定保存吗？`,
+    '保存并发布'
   );
   if (!ok) return;
   try {
-    const r = await api('/api/teacher/problems/' + encodeURIComponent(presetEdit.problemId) + '/content', {
+    const r = await api('/api/teacher/problems/' + encodeURIComponent(pid) + '/content', {
       method: 'POST', body: { presetData: JSON.stringify(sch.toJSON()) }
     });
-    const p = (state.problems || []).find(x => x.id === presetEdit.problemId);
-    if (p) { p.presetData = r.presetData || ''; p.edited = true; p.updatedAt = r.updatedAt || ''; }
+    p.presetData = r.presetData || '';
+    p.edited = true;
+    p.updatedAt = r.updatedAt || '';
+    markPresetBaseline();
     toast('已保存：学生端载入该实验时将看到这一版原理图', 'ok', 5000);
     exitPresetEdit(false);
   } catch (e) {
@@ -346,6 +359,7 @@ function render() {
   if (sch.pendingWire) paintPin(sch.pendingWire.comp, sch.pendingWire.pin);
   renderDiag();
   renderNets();
+  updatePresetSchButton();
   renderCounts();
 }
 
@@ -1105,6 +1119,32 @@ function onKey(e) {
 }
 
 /* ================================================================ 预设 / 存取 */
+/**
+ * 教师：把当前画布保存为该实验的预设原理图。
+ * 按钮只在"画布与上次载入/保存时不一样"时出现，避免教师平时画图被误点。
+ */
+let presetBaseline = '';
+function snapshotSch() {
+  try { return JSON.stringify(sch.toJSON()); } catch { return ''; }
+}
+function markPresetBaseline() {
+  presetBaseline = snapshotSch();
+  updatePresetSchButton();
+}
+function updatePresetSchButton() {
+  const btn = $('#btnSavePresetSch');
+  if (!btn) return;
+  const isTeacher = state.user?.role === 'teacher';
+  const pid = presetEdit?.problemId || state.circuitProblem || state.problem?.id || '';
+  const changed = sch && sch.parts.length > 0 && presetBaseline && snapshotSch() !== presetBaseline;
+  const show = isTeacher && !!pid && changed;
+  btn.classList.toggle('hidden', !show);
+  if (show) {
+    const p = (state.problems || []).find(x => x.id === pid);
+    btn.title = `把当前画布保存为「${p?.title || pid}」的预设原理图`;
+  }
+}
+
 function loadPreset(name, silent = false) {
   const s = PRESETS[name]?.();
   if (!s) return false;
@@ -1117,6 +1157,7 @@ function loadPreset(name, silent = false) {
   if (sel) sel.disabled = false;
   hint('点击元件可选中（蓝色虚线框），拖动可移动；按住鼠标滚轮拖拽可平移画布；在空白处拖出方框可框选多个元件。');
   if (!silent) toast('已载入预设电路：' + ($('#presetSelect option[value="' + name + '"]')?.textContent || name), 'ok');
+  markPresetBaseline();
   return true;   // 调用方要靠它判断成败（曾经漏写，导致"刚载入就被当成失败清空"）
 }
 

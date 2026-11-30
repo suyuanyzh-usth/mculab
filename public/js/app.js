@@ -126,6 +126,8 @@ function readCachedUser() {
 
 function applySiteInfo(info) {
   if (!info) return;
+  // 供各视图读取（例如答疑页要判断"大模型是否启用、用的哪个模型"）
+  state.info = { ...(state.info || {}), ...info };
   if (info.siteName) {
     document.title = info.siteName;
     $('#siteName').textContent = info.siteName;
