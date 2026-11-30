@@ -237,7 +237,7 @@ function renderAssignBanner(problemId) {
       ${inWindow ? '' : '　<span style="color:#c0392b">（当前不在开放时间内）</span>'}
     </div>
     <div class="meta">
-      任务状态：${status}${a.openedAt ? '　开始 ' + esc(a.openedAt) : ''}${a.submittedAt ? '　提交 ' + esc(a.submittedAt) : ''}${a.minutes != null ? '　用时 ' + a.minutes + ' 分钟' : ''}
+      任务状态：${status}${a.openedAt ? '　开始 ' + esc(a.openedAt) : ''}${a.submittedAt ? '　提交 ' + esc(a.submittedAt) : ''}${a.minutes != null ? '　用时 ' + (a.minutes < 1 ? '不足 1' : a.minutes) + ' 分钟' : ''}
     </div>
     <div class="meta">提交状态：${subLine}</div>
     <div class="row wrap">

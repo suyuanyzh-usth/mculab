@@ -262,19 +262,59 @@ try {
     ok('35 未登录不能调用编译（401）', r.status === 401);
   }
 
+  /* --- 实验用时（回归：学生不点「开始实验」时不能算成 0） --- */
+  {
+    const pad = (n) => String(n).padStart(2, '0');
+    const fmt = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const start = new Date(Date.now() - 6 * 3600e3), end = new Date(Date.now() + 6 * 3600e3);
+
+    const a = await teacher('POST', '/api/teacher/assignments', {
+      problemId: 'led_flow', title: '用时回归测试', requirement: '', startAt: fmt(start), endAt: fmt(end), published: true
+    });
+    ok('36 教师可发布实验任务', a.status === 200 && a.data.id > 0, JSON.stringify(a.data).slice(0, 120));
+
+    // 学生编译一次 → 服务端应自动补一条 open（不依赖点按钮）
+    await student('POST', '/api/compile', { code: 'void main(void){}', problemId: 'led_flow' });
+    let list = await student('GET', '/api/assignments');
+    let task = list.data.assignments.find(x => x.problemId === 'led_flow');
+    ok('37 编译即视为"开始做"，自动记录开始时间', !!task && !!task.openedAt, JSON.stringify(task || {}).slice(0, 160));
+
+    /*
+     * 关键回归：把 open 事件删掉、只留一条 45 分钟前的编译记录，
+     * 再提交 —— 用时必须按"最早编译时间"回推，而不是 0。
+     * 直接改临时库：测试进程和 server 用的是同一个 db 文件（WAL 模式允许并发写）。
+     */
+    const { DatabaseSync } = await import('node:sqlite');
+    const tdb = new DatabaseSync(DBFILE);
+    const stu = tdb.prepare("SELECT id FROM users WHERE username='2026001'").get();
+    tdb.prepare('DELETE FROM assignment_events WHERE user_id=?').run(stu.id);
+    tdb.prepare('DELETE FROM submissions WHERE user_id=?').run(stu.id);
+    tdb.prepare("DELETE FROM attempts WHERE user_id=? AND problem_id='led_flow'").run(stu.id);
+    const old = new Date(Date.now() - 45 * 60e3);
+    tdb.prepare("INSERT INTO attempts (user_id,problem_id,kind,ok,code,created_at) VALUES (?,?,?,?,?,?)")
+      .run(stu.id, 'led_flow', 'compile', 1, '/*45min*/', fmt(old));
+    tdb.close();
+
+    await student('POST', '/api/submissions/led_flow', { code: '/*45min*/', report: '报告' });
+    list = await student('GET', '/api/assignments');
+    task = list.data.assignments.find(x => x.problemId === 'led_flow');
+    ok('38 未点「开始实验」也能按最早编译时间算用时（≥40 分钟）',
+      task && task.minutes != null && task.minutes >= 40, JSON.stringify({ open: task?.openedAt, min: task?.minutes }));
+  }
+
   /* --- 静态资源 --- */
   {
     const r = await fetch(BASE + '/');
     const t = await r.text();
-    ok('36 首页可访问且挂载了 app.js', r.ok && t.includes('js/app.js') && t.includes('id="appView"'));
+    ok('39 首页可访问且挂载了 app.js', r.ok && t.includes('js/app.js') && t.includes('id="appView"'));
   }
   {
     const r = await fetch(BASE + '/css/app.css');
-    ok('37 样式表可访问', r.ok && (await r.text()).includes('--primary'));
+    ok('40 样式表可访问', r.ok && (await r.text()).includes('--primary'));
   }
   {
     const r = await fetch(BASE + '/js/ui/view-sim.js');
-    ok('38 前端模块可访问', r.ok);
+    ok('41 前端模块可访问', r.ok);
   }
 } catch (e) {
   fail++;

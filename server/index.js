@@ -634,6 +634,17 @@ route('POST', '/api/compile', async (req, res) => {
     files: list.length ? list : undefined
   });
   const ms = Date.now() - t0;
+  /*
+   * 只要学生在这个实验下编译过，就说明他已经在做了：
+   * 补一条 open 事件（幂等），让"用时"从真正动手的那次开始算。
+   */
+  try {
+    const asg = db.sql.prepare('SELECT id FROM assignments WHERE problem_id=? AND published=1 ORDER BY id DESC LIMIT 1').get(String(problemId || ''));
+    if (asg) {
+      const has = db.sql.prepare("SELECT 1 FROM assignment_events WHERE assignment_id=? AND user_id=? AND kind='open'").get(asg.id, u.id);
+      if (!has) db.sql.prepare("INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)").run(asg.id, u.id, 'open', nowLocal());
+    }
+  } catch { /* 计时辅助逻辑失败不影响编译 */ }
   db.addAttempt({
     userId: u.id, problemId: problemId || '', kind: 'compile', ok: r.ok,
     code: String(mainSrc).slice(0, 20000), hex: r.hex ? r.hex.slice(0, 40000) : '',
@@ -991,7 +1002,15 @@ function recordAssignmentDone(userId, problemId) {
     const a = db.sql.prepare('SELECT * FROM assignments WHERE problem_id=? AND published=1 ORDER BY id DESC LIMIT 1').get(String(problemId || ''));
     if (!a) return;
     const has = (kind) => db.sql.prepare('SELECT 1 FROM assignment_events WHERE assignment_id=? AND user_id=? AND kind=?').get(a.id, userId, kind);
-    if (!has('open')) db.sql.prepare('INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)').run(a.id, userId, 'open', nowLocal());
+    if (!has('open')) {
+      /*
+       * 没有 open 事件时，用"该生在这个实验下最早一次编译"的时间当起点，
+       * 而不是当前时刻 —— 否则 open 与 submit 同一秒，用时永远 0。
+       */
+      const first = db.sql.prepare(`SELECT MIN(created_at) t FROM attempts WHERE user_id=? AND problem_id=?`).get(userId, a.problem_id);
+      db.sql.prepare('INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)')
+        .run(a.id, userId, 'open', (first && first.t) || nowLocal());
+    }
     if (!has('submit')) db.sql.prepare('INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)').run(a.id, userId, 'submit', nowLocal());
   } catch (e) {
     console.warn('[assignment] 同步完成记录失败：' + e.message);
@@ -1515,8 +1534,14 @@ function minutesBetween(a, b, winStart, winEnd) {
   const ws = toDate(winStart), we = toDate(winEnd);
   if (ws && from < ws) from = ws;
   if (we && to > we) to = we;
-  const m = (to - from) / 60000;
-  return m < 0 ? 0 : Math.round(m * 10) / 10;
+  let m = (to - from) / 60000;
+  /*
+   * 截断后如果变成负数（例如开始与提交都在窗口之外，或跨窗提交），
+   * 直接按原始差值给，否则教师会看到"用时 0 分钟"这种明显不对的数。
+   */
+  if (m < 0) m = (e - s) / 60000;
+  if (m < 0) m = 0;
+  return Math.round(m * 10) / 10;
 }
 
 function rowToAssignment(r) {
@@ -1533,6 +1558,25 @@ route('GET', '/api/assignments', async (req, res) => {
   const rows = u.role === 'teacher'
     ? db.sql.prepare('SELECT * FROM assignments ORDER BY id DESC').all()
     : db.sql.prepare('SELECT * FROM assignments WHERE published=1 ORDER BY id DESC').all();
+  /*
+   * 学生第一次看到任务列表里"正在开放"的任务，就记一次 open。
+   *
+   * 以前只有点「开始实验」才记，于是两类学生会被算成 0 分钟：
+   *   · 直接去 IDE/报告页写代码，从没点过按钮；
+   *   · 切到别的软件写代码、回来直接提交。
+   * 用时是服务端时间戳之差，切屏本身不影响它；真正缺的是"起点"。
+   */
+  if (u.role === 'student') {
+    const nowStr = nowLocal();
+    for (const r of rows) {
+      if (!r.published) continue;
+      const ws = toDate(r.start_at), we = toDate(r.end_at);
+      if (ws && toDate(nowStr) < ws) continue;
+      if (we && toDate(nowStr) > we) continue;
+      const has = db.sql.prepare("SELECT 1 FROM assignment_events WHERE assignment_id=? AND user_id=? AND kind='open'").get(r.id, u.id);
+      if (!has) db.sql.prepare("INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)").run(r.id, u.id, 'open', nowStr);
+    }
+  }
   const my = db.sql.prepare('SELECT assignment_id, kind, at FROM assignment_events WHERE user_id=? ORDER BY id ASC').all(u.id);
   const byA = new Map();
   for (const e of my) {

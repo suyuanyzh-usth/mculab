@@ -968,7 +968,7 @@ async function showStudentActivity(id) {
       <td class="small">${esc(a.startAt || '不限')} ~ ${esc(a.endAt || '不限')}</td>
       <td class="small">${a.openedAt ? esc(a.openedAt) : '—'}</td>
       <td class="small">${a.submittedAt ? esc(a.submittedAt) : '—'}</td>
-      <td class="small">${a.minutes != null ? a.minutes + ' 分钟' : '—'}</td>
+      <td class="small">${a.minutes != null ? (a.minutes < 1 ? '不足 1 分钟' : a.minutes + ' 分钟') : '—'}</td>
       <td>${state}</td>
     </tr>`;
   }).join('');

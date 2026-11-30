@@ -177,6 +177,6 @@ function renderProgress() {
       已提交 ${done} / ${progressRows.length} 人，平均用时 ${avg} 分钟
     </div>
     <table class="data-table">
-      <thead><tr><th>班级</th><th>学号</th><th>姓名</th><th>首次打开</th><th>提交时间</th><th>用时</th><th>状态</th></tr></thead>
+      <thead><tr><th>班级</th><th>学号</th><th>姓名</th><th>首次打开</th><th>提交时间</th><th title="服务端按「首次打开/首次编译」到「提交」的时间差计算，切屏不影响">用时</th><th>状态</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
 }
