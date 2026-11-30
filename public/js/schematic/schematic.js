@@ -1590,11 +1590,42 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'at24c02': case 'oled12864': case 'ds1302': {
-      body = `
-        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="${C.body}" stroke="${C.bodyStroke}" stroke-width="1.4"/>
-        ${pinLabelsIn(part, X, Y, { size: 6.4 })}
-        <text x="${X + W / 2}" y="${Y + H / 2 + 3}" text-anchor="middle" font-size="9" font-weight="600" fill="#26303c">${def.label.replace(/\(.*/, '')}</text>
-        ${st?.i2c ? `<text x="${X + W / 2}" y="${Y + H / 2 + 16}" text-anchor="middle" font-size="8" fill="#5a6474">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}`;
+      /*
+       * 这三个原来画成一个白底方框 + 一行型号，看起来像"备注框"而不是芯片。
+       * 改成和单片机 / 74HC595 一致的 DIP 风格：深色竖直矩形、顶部缺口、
+       * 左侧引脚名贴内边缘、引脚编号在体外，底部写型号。
+       */
+      const isOled = part.type === 'oled12864';
+      let pins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left' || pd.dx === 0;
+        const col = pd.kind === 'pwr' ? '#ffb4a8'
+          : pd.kind === 'gnd' ? '#a8c6ff'
+            : pd.kind === 'io' ? '#b7ecc4' : '#ffd9a8';
+        pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.2" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
+      const model = def.label.replace(/\s*\(.*/, '').replace(/\s*实时时钟$/, '');
+      const baseY = Y + g2p(def.h) - 14;
+      const screen = isOled
+        ? `<rect x="${X + 14}" y="${Y + 26}" width="${W - 28}" height="${H - 62}" rx="2" fill="#0b1220" stroke="#11151a"/>
+           <text x="${X + W / 2}" y="${Y + 26 + (H - 62) / 2 + 4}" text-anchor="middle" font-size="8"
+                 fill="#5fb4ff" font-family="ui-monospace,monospace">OLED 128×64</text>`
+        : `<circle cx="${X + W / 2}" cy="${Y + 30}" r="3.2" fill="#4a525e"/>`;
+      body = `<g ${rot}>
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
+        ${screen}
+        <text x="${X + W / 2}" y="${baseY + 10}" text-anchor="middle" font-size="8.6" font-weight="700"
+              fill="#e6e9ef" font-family="ui-monospace,monospace">${esc(model)}</text>
+        ${st?.i2c ? `<text x="${X + W / 2}" y="${baseY + 22}" text-anchor="middle" font-size="7.4"
+              fill="#7fb0ff" font-family="ui-monospace,monospace">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}
+        ${pins}</g>`;
       break;
     }
     case 'npn': case 'pnp': {
@@ -2201,9 +2232,10 @@ export const PRESETS = {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const mem = place(s, 'at24c02', 48, 6);
+    // EEPROM 改成 8×10 的竖长方形后，下面要给 GND 让出位置（原来 8×8 时贴得太近）
+    const mem = place(s, 'at24c02', 48, 5);
     const vccM = place(s, 'vcc', 49, 0);           // EEPROM 的就近电源
-    const gndM = place(s, 'gnd', 49, 15);
+    const gndM = place(s, 'gnd', 49, 17);
     const r1 = place(s, 'resistor', 40, 18, { text: '4.7k' }), r2 = place(s, 'resistor', 40, 23, { text: '4.7k' });
     wire(s, mem, 'VCC', vccM, 'VCC');
     wire(s, mem, 'GND', gndM, 'GND');

@@ -296,10 +296,11 @@ export const DEVICE_DEFS = {
 
   // ---------------------------------------------------------- 接口器件
   at24c02: {
-    label: 'AT24C02 EEPROM (I2C)', category: 'module', w: 8, h: 8,
+    // 竖长方形（DIP-8 的样子），不再是正方形 —— 方形看起来像"一个框"，不像芯片
+    label: 'AT24C02 EEPROM (I2C)', category: 'module', w: 8, h: 10,
     pins: [
-      p('A0', 1, 0, 0, 'left', 'i'), p('A1', 2, 0, 1, 'left', 'i'), p('A2', 3, 0, 2, 'left', 'i'), p('GND', 4, 0, 3, 'left', 'gnd'),
-      p('SDA', 5, 8, 0, 'right', 'io'), p('SCL', 6, 8, 1, 'right', 'i'), p('WP', 7, 8, 2, 'right', 'i'), p('VCC', 8, 8, 3, 'right', 'pwr')
+      p('A0', 1, 0, 2, 'left', 'i'), p('A1', 2, 0, 4, 'left', 'i'), p('A2', 3, 0, 6, 'left', 'i'), p('GND', 4, 0, 8, 'left', 'gnd'),
+      p('SDA', 5, 8, 2, 'right', 'io'), p('SCL', 6, 8, 4, 'right', 'i'), p('WP', 7, 8, 6, 'right', 'i'), p('VCC', 8, 8, 8, 'right', 'pwr')
     ],
     props: { addr: 0xA0, size: 256 },
     sim: 'i2cdev'
@@ -350,9 +351,9 @@ export const DEVICE_DEFS = {
   },
 
   ds1302: {
-    label: 'DS1302 实时时钟', category: 'module', w: 8, h: 8,
-    pins: [p('VCC2', 1, 0, 0, 'left', 'pwr'), p('X1', 2, 0, 1, 'left'), p('X2', 3, 0, 2, 'left'), p('GND', 4, 0, 3, 'left', 'gnd'),
-    p('CE', 5, 8, 0, 'right', 'i'), p('I/O', 6, 8, 1, 'right', 'io'), p('SCLK', 7, 8, 2, 'right', 'i'), p('VCC1', 8, 8, 3, 'right')],
+    label: 'DS1302 实时时钟', category: 'module', w: 8, h: 10,
+    pins: [p('VCC2', 1, 0, 2, 'left', 'pwr'), p('X1', 2, 0, 4, 'left'), p('X2', 3, 0, 6, 'left'), p('GND', 4, 0, 8, 'left', 'gnd'),
+    p('CE', 5, 8, 2, 'right', 'i'), p('I/O', 6, 8, 4, 'right', 'io'), p('SCLK', 7, 8, 6, 'right', 'i'), p('VCC1', 8, 8, 8, 'right')],
     props: {}, sim: 'none'
   },
 
