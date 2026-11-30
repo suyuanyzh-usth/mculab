@@ -922,3 +922,15 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 .err-group[open] .err-group-title .tri { transform: rotate(90deg); }
 .err-group[open] .err-group-title { border-bottom: 1px solid var(--border); }
 .err-group .data-table { border: none; }
+
+/* ---------------------------------------------------------------- 报告：左编辑右实时预览 */
+.report-panes { display: flex; gap: 10px; flex: 1; min-height: 0; align-items: stretch; }
+.report-panes .report-editor { flex: 1 1 55%; min-width: 0; }
+.report-panes .report-preview { flex: 1 1 45%; min-width: 0; overflow: auto; }
+.report-panes.preview-off .report-preview { display: none; }
+.report-panes.preview-off .report-editor { flex: 1 1 100%; }
+/* 编辑器里的图片标记不再“看起来像乱码”：给它一点视觉提示 */
+.report-editor { tab-size: 2; }
+/* 仪器通道：组下拉窄一点，脚下拉稍宽 */
+#laChannels .la-grp { max-width: 108px; }
+#laChannels .la-pin { max-width: 92px; }

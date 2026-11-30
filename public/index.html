@@ -400,12 +400,14 @@
           </label>
           <span class="small muted">也可以直接 Ctrl+V 粘贴截图</span>
           <span class="sep"></span>
-          <button class="btn sm" id="btnReportPreview">预览 / 编辑</button>
+          <button class="btn sm" id="btnReportPreview" title="隐藏/显示右侧实时预览">隐藏预览</button>
           <button class="btn sm" id="btnPrintPdf" title="打开打印窗口，目标选「另存为 PDF」">打印 / 导出 PDF</button>
           <span class="small muted" id="reportImgHint"></span>
         </div>
-        <textarea id="reportEditor" class="report-editor" placeholder="点击「AI 生成草稿」自动根据你的代码、原理图、仿真波形与调试记录生成报告初稿，然后补充你的心得体会。"></textarea>
-        <div id="reportPreview" class="report-preview md hidden"></div>
+        <div class="report-panes">
+          <textarea id="reportEditor" class="report-editor" placeholder="点击「AI 生成草稿」自动根据你的代码、原理图、仿真波形与调试记录生成报告初稿，然后补充你的心得体会。"></textarea>
+          <div id="reportPreview" class="report-preview md"></div>
+        </div>
       </div>
       <div class="panel">
         <div class="panel-head"><h2>本次提交 / 导出</h2></div>

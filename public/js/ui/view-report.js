@@ -19,12 +19,15 @@ export function init() {
   $('#btnSubmitReport').addEventListener('click', () => save(true));
   $('#btnExportReport').addEventListener('click', exportMd);
   $('#btnReportPreview').addEventListener('click', togglePreview);
+  const repEd = $('#reportEditor');
+  if (repEd) repEd.addEventListener('input', schedulePreview);
   $('#btnPrintPdf').addEventListener('click', printReport);
   const imgInp = $('#reportImageInput');
   if (imgInp) imgInp.addEventListener('change', () => { insertImages([...imgInp.files]); imgInp.value = ''; });
   // 直接 Ctrl+V 粘贴截图 —— 学生最常用的方式
   const ed = $('#reportEditor');
   if (ed) ed.addEventListener('paste', onPasteImage);
+  refreshPreview();
 
   $('#reportProblem').addEventListener('change', () => {
     current = null;
@@ -38,6 +41,7 @@ export async function show() {
   renderEvidence();
   if (!current) await loadSaved(true);
   loadSubmission();
+  refreshPreview();
 }
 
 function fillProblems() {
@@ -146,6 +150,7 @@ async function loadSaved(silent = false) {
       current = r.report;
       $('#reportEditor').value = r.report.content || '';
       renderEvidence();
+      refreshPreview();
       if (!silent) toast('已载入已保存的报告', 'ok');
     } else if (!silent) {
       toast('该实验还没有保存过的报告', 'warn');
@@ -353,32 +358,81 @@ function onPasteImage(e) {
   insertImages(files);
 }
 
-/** 压缩后插入：长边 900px、JPEG 0.8，一张截图约 60~120KB */
+/**
+ * 压缩后插入图片。
+ *
+ * 两条容易被忽略的点：
+ *  1. **必须走 execCommand('insertText')**，不能直接改 ed.value ——
+ *     直接赋值会把 textarea 的撤销栈整个清空，学生 Ctrl+Z 就失效了。
+ *  2. 压缩从"长边 900 / q0.8"提到"长边 1400 / q0.9"：
+ *     报告里的图会按 A4 页宽（约 14cm）排版，900px 铺满一页宽就发虚。
+ */
 async function insertImages(files) {
   if (!files.length) return;
   const ed = $('#reportEditor');
   let added = 0;
   for (const f of files) {
     try {
-      const dataUrl = await shrinkImage(f);
-      const md = `\n![实验截图](${dataUrl})\n`;
-      const pos = ed.selectionStart ?? ed.value.length;
-      ed.value = ed.value.slice(0, pos) + md + ed.value.slice(ed.selectionEnd ?? pos);
-      ed.selectionStart = ed.selectionEnd = pos + md.length;
+      const { dataUrl, w, h } = await shrinkImage(f, 1800, 0.92);
+      /*
+       * 用"引用式"插图：正文里只留 ![实验截图][imgN] 这一小段，
+       * 一长串 base64 追加到文末的定义区（[imgN]: data:…）。
+       * 否则每插一张图，正文里就多出几万字符，根本没法继续写。
+       */
+      const n = (window.__mculabImgSeq || 0) + 1;
+      window.__mculabImgSeq = n;
+      const id = 'img' + n;
+      const dim = `${w}x${h}`;
+      insertAtCursor(ed, `\n![实验截图|${dim}][${id}]\n`);
+      appendImageDef(ed, id, dataUrl);
       added++;
     } catch (err) {
       toast('图片处理失败：' + err.message, 'err');
     }
   }
   if (added) {
-    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    refreshPreview();
     const hint = $('#reportImgHint');
     if (hint) hint.textContent = `已插入 ${added} 张图片`;
-    toast(`已插入 ${added} 张图片（自动压缩到长边 900px）`, 'ok');
+    toast(`已插入 ${added} 张图片（可在右侧预览；Ctrl+Z 可撤销）`, 'ok');
   }
 }
 
-function shrinkImage(file, maxSide = 900, quality = 0.8) {
+/** 把图片定义追加到文末的"图片数据"区（没有就新建） */
+function appendImageDef(ed, id, dataUrl) {
+  const marker = '\n<!-- 以下为图片数据，由平台自动维护，请勿修改 -->\n';
+  let v = ed.value;
+  const def = `[${id}]: ${dataUrl}\n`;
+  if (!v.includes(marker)) {
+    insertAtCursor(ed, marker + def);
+    return;
+  }
+  // 已有定义区：直接把它接在末尾（同样走 execCommand 以保住撤销）
+  ed.focus();
+  const pos = v.length;
+  ed.setSelectionRange(pos, pos);
+  try { document.execCommand('insertText', false, def); } catch { ed.setRangeText(def, pos, pos, 'end'); }
+}
+
+/** 在光标处插入文本，且保留原生撤销栈 */
+function insertAtCursor(ed, text) {
+  ed.focus();
+  const start = ed.selectionStart ?? ed.value.length;
+  const end = ed.selectionEnd ?? start;
+  let ok = false;
+  try {
+    ed.setSelectionRange(start, end);
+    ok = document.execCommand('insertText', false, text);
+  } catch { ok = false; }
+  if (!ok) {
+    // 极少数浏览器不支持 execCommand：退化为 setRangeText，撤销栈会丢但不至于插不进去
+    ed.setRangeText(text, start, end, 'end');
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  ed.selectionStart = ed.selectionEnd = start + text.length;
+}
+
+function shrinkImage(file, maxSide = 1800, quality = 0.92) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('读取文件失败'));
@@ -392,7 +446,13 @@ function shrinkImage(file, maxSide = 900, quality = 0.8) {
         const cv = document.createElement('canvas');
         cv.width = w; cv.height = h;
         cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        resolve(cv.toDataURL('image/jpeg', quality));
+        /*
+         * 截图优先存 PNG（无损）：文字与细线用 JPEG 再编码一次会明显发虚，
+         * 这正是"导出后有点糊"的主要原因。只有 PNG 过大（>1.2MB）才退回 JPEG。
+         */
+        let dataUrl = cv.toDataURL('image/png');
+        if (dataUrl.length > 1.2 * 1024 * 1024) dataUrl = cv.toDataURL('image/jpeg', quality);
+        resolve({ dataUrl, w, h });
       };
       img.src = String(reader.result);
     };
@@ -400,23 +460,27 @@ function shrinkImage(file, maxSide = 900, quality = 0.8) {
   });
 }
 
-/** 预览 / 编辑切换（预览时渲染 Markdown，图片直接显示） */
-function togglePreview() {
+/** 实时预览：左边编辑、右边同步渲染，图片直接可见（不用再靠"切换预览"看效果） */
+let previewTimer = 0;
+function refreshPreview() {
   const ed = $('#reportEditor');
   const pv = $('#reportPreview');
-  const btn = $('#btnReportPreview');
   if (!ed || !pv) return;
-  const showPreview = pv.classList.contains('hidden');
-  if (showPreview) {
-    pv.innerHTML = md(ed.value || '（还没有内容）');
-    pv.classList.remove('hidden');
-    ed.classList.add('hidden');
-    btn.textContent = '回到编辑';
-  } else {
-    pv.classList.add('hidden');
-    ed.classList.remove('hidden');
-    btn.textContent = '预览 / 编辑';
-  }
+  pv.innerHTML = ed.value.trim() ? md(ed.value) : '<p class="muted small">（右侧会实时显示渲染效果，插入的图片也会直接出现）</p>';
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshPreview, 220);
+}
+
+function togglePreview() {
+  const panes = document.querySelector('.report-panes');
+  const btn = $('#btnReportPreview');
+  if (!panes) return;
+  const off = panes.classList.toggle('preview-off');
+  if (btn) btn.textContent = off ? '显示预览' : '隐藏预览';
+  if (!off) refreshPreview();
 }
 
 /**

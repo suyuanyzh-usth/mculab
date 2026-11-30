@@ -84,6 +84,8 @@ export function md(src) {
     blocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
     return `\u0000B${blocks.length - 1}\u0000`;
   });
+  // 去掉 HTML 注释（报告用它给"图片数据区"做标记，不该当正文显示）
+  s = s.replace(/<!--[\s\S]*?-->/g, '');
   s = esc(s);
   /*
    * 图片：必须在 esc() 之后处理（否则 <img> 会被转义掉），
@@ -91,10 +93,24 @@ export function md(src) {
    * 报告里的截图就是 data URL，这条是学生插图能显示的唯一通道。
    */
   const imgTokens = [];
-  s = s.replace(/!\[([^\]\n]*)\]\((data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s)]+)\)/g, (_, alt, url) => {
+  /*
+   * 图片支持两种写法：
+   *   行内  ![说明](data:... | https://...)
+   *   引用  ![说明][img1]      + 文末的 [img1]: data:...
+   * 报告里的截图用"引用式"：正文只留一个短标记，一长串 base64 收进文末的
+   * 定义区，编辑时不会被刷屏；这里两种都要能渲染。
+   */
+  const imgDefs = new Map();
+  s = s.replace(/^\[([\w-]+)\]:\s*(data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s]+)\s*$/gm, (m, id, url) => {
+    imgDefs.set(id, url);
+    return '';   // 定义行本身不显示
+  });
+  const pushImg = (alt, url) => {
     imgTokens.push(`<img src="${url}" alt="${alt}" loading="lazy">`);
     return `\u0000I${imgTokens.length - 1}\u0000`;
-  });
+  };
+  s = s.replace(/!\[([^\]\n]*)\]\[([\w-]+)\]/g, (m, alt, id) => (imgDefs.has(id) ? pushImg(alt, imgDefs.get(id)) : m));
+  s = s.replace(/!\[([^\]\n]*)\]\((data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s)]+)\)/g, (m, alt, url) => pushImg(alt, url));
   // 行内代码
   s = s.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
   // 标题

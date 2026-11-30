@@ -127,7 +127,13 @@ function pinsOf(slot) {
 }
 
 function fillSlotsFromDevice(key) {
-  if (key === 'mcu') { groupDevice = 'mcu'; slots = emptySlots(); return; }
+  if (key === 'mcu' || key.startsWith('mcu:P')) {
+    const port = key.startsWith('mcu:P') ? Number(key.slice(5)) : portGroup;
+    portGroup = port;
+    groupDevice = 'mcu:P' + port;
+    slots = Array.from({ length: 8 }, (_, i) => ({ kind: 'mcu', pin: (port << 3) | i }));
+    return;
+  }
   const g = deviceGroups().find(d => d.id === key);
   if (!g) return;
   groupDevice = key;
@@ -140,21 +146,45 @@ function fillSlotsFromDevice(key) {
     : null);
 }
 
+function groupKeyOf(slot) {
+  if (!slot) return 'mcu:P1';
+  return slot.kind === 'mcu' ? 'mcu:P' + ((slot.pin >> 3) & 7) : 'dev:' + slot.comp;
+}
+
+/** 组下拉的选项：单片机按端口分组，其余按器件 */
+function groupOptions() {
+  const out = [
+    { key: 'mcu:P0', label: '单片机 P0' }, { key: 'mcu:P1', label: '单片机 P1' },
+    { key: 'mcu:P2', label: '单片机 P2' }, { key: 'mcu:P3', label: '单片机 P3' }
+  ];
+  for (const g of deviceGroups()) out.push({ key: 'dev:' + g.id, label: g.label });
+  return out;
+}
+
+/** 某组内的引脚选项 */
+function pinsOfGroup(key) {
+  if (key.startsWith('mcu:P')) {
+    const port = Number(key.slice(5));
+    return Array.from({ length: 8 }, (_, b) => ({
+      value: `mcu:${(port << 3) | b}`,
+      label: `P${port}.${b}`
+    }));
+  }
+  const id = key.slice(4);
+  const g = deviceGroups().find(d => d.id === id);
+  if (!g) return [];
+  return g.part.def.pins.map((pin, i) => ({ value: `dev:${id}:${i}`, label: pin.name || ('脚' + (i + 1)) }));
+}
+
 function buildChannelControls() {
   const box = $('#laChannels');
   if (!box) return;
   if (!slots.length) slots = emptySlots();
   box.innerHTML = '';
 
-  /* ① 整组选择：选一个器件，8 个通道自动填成它的前 8 个脚 */
-  const devSel = el('select', { class: 'input sm', title: '按器件整组选择通道' });
-  devSel.append(el('option', { value: 'mcu', text: '单片机引脚' }));
-  const og = {};
-  for (const g of deviceGroups()) {
-    const key = g.type;
-    if (!og[key]) { og[key] = el('optgroup', { label: g.part.def.label || g.type }); devSel.append(og[key]); }
-    og[key].append(el('option', { value: g.id, text: g.label }));
-  }
+  /* ① 整组选择：选"单片机 P1"就把 8 个通道一次填成 P1.0~P1.7 */
+  const devSel = el('select', { class: 'input sm', title: '整组选择：先选端口/器件，8 个通道一次填好' });
+  for (const o of groupOptions()) devSel.append(el('option', { value: o.key, text: o.label }));
   devSel.value = groupDevice;
   devSel.addEventListener('change', () => {
     fillSlotsFromDevice(devSel.value);
@@ -164,7 +194,8 @@ function buildChannelControls() {
   });
   box.append(devSel);
 
-  /* ② 逐个通道：每个通道一个下拉，按器件分组列出所有可观测管脚 */
+  /* ② 逐个通道：组 + 脚 两个下拉。单片机有 32 个脚，平铺在一个下拉里根本找不着 */
+  const groups = groupOptions();
   for (let i = 0; i < 8; i++) {
     const slot = slots[i];
     const wrap = el('label', { class: 'la-ch' });
@@ -172,54 +203,42 @@ function buildChannelControls() {
     cb.dataset.ch = String(i);
     cb.addEventListener('change', () => { applyChannels(); draw(); });
     const dot = el('span', { style: `width:8px;height:8px;border-radius:2px;background:${COLORS[i]};display:inline-block` });
-    const sel = el('select', { class: 'input sm', style: 'max-width:190px' });
-    sel.dataset.ch = String(i);
-    sel.addEventListener('change', () => {
-      const v = sel.value;
+
+    const grp = el('select', { class: 'input sm la-grp', title: '选择端口组或器件' });
+    for (const o of groups) grp.append(el('option', { value: o.key, text: o.label }));
+
+    const pin = el('select', { class: 'input sm la-pin', title: '选择该组内的具体管脚' });
+
+    const syncPins = (keepValue) => {
+      const key = grp.value;
+      pin.innerHTML = '';
+      for (const p of pinsOfGroup(key)) pin.append(el('option', { value: p.value, text: p.label }));
+      if (keepValue && [...pin.options].some(o => o.value === keepValue)) pin.value = keepValue;
+    };
+
+    grp.value = groupKeyOf(slot);
+    syncPins(slot ? (slot.kind === 'mcu' ? 'mcu:' + slot.pin : `dev:${slot.comp}:${slot.pin}`) : null);
+
+    grp.addEventListener('change', () => { syncPins(null); pin.dispatchEvent(new Event('change')); });
+    pin.addEventListener('change', () => {
+      const v = pin.value;
       if (!v) { slots[i] = null; cb.checked = false; applyChannels(); draw(); return; }
       if (v.startsWith('mcu:')) {
         slots[i] = { kind: 'mcu', pin: Number(v.slice(4)) };
       } else {
-        const [, comp, pin] = v.split(':');
+        const [, comp, idx] = v.split(':');
         const g = deviceGroups().find(d => d.id === comp);
-        const pn = g?.part.def.pins[Number(pin)]?.name || ('pin' + pin);
-        slots[i] = { kind: 'dev', comp, pin: Number(pin), label: (g?.label || comp) + '.' + pn };
+        const pn = g?.part.def.pins[Number(idx)]?.name || ('脚' + idx);
+        slots[i] = { kind: 'dev', comp, pin: Number(idx), label: (g?.label || comp) + '.' + pn };
       }
       cb.checked = true;
       applyChannels(); draw();
     });
-    fillChannelSelect(sel, slot);
-    wrap.append(cb, dot, sel);
+
+    wrap.append(cb, dot, grp, pin);
     box.append(wrap);
   }
   applyChannels();
-}
-
-/** 一个通道下拉：optgroup = 器件，option = 管脚 */
-function fillChannelSelect(sel, slot) {
-  sel.innerHTML = '<option value="">（不采集）</option>';
-  const mcu = el('optgroup', { label: '单片机' });
-  for (let p = 0; p < 4; p++) {
-    for (let b = 0; b < 8; b++) {
-      const pin = (p << 3) | b;
-      const o = el('option', { value: 'mcu:' + pin, text: 'P' + p + '.' + b });
-      if (slot && slot.kind === 'mcu' && slot.pin === pin) o.selected = true;
-      mcu.append(o);
-    }
-  }
-  sel.append(mcu);
-  for (const g of deviceGroups()) {
-    const og = el('optgroup', { label: g.label });
-    g.part.def.pins.forEach((pin, i) => {
-      const o = el('option', { value: 'dev:' + g.id + ':' + i, text: pin.name || ('脚' + (i + 1)) });
-      if (slot && slot.kind === 'dev' && slot.comp === g.id && slot.pin === i) o.selected = true;
-      og.append(o);
-    });
-    sel.append(og);
-  }
-  if (slot) {
-    sel.value = slot.kind === 'mcu' ? ('mcu:' + slot.pin) : ('dev:' + slot.comp + ':' + slot.pin);
-  }
 }
 
 /** 当前选中的通道（按槽位顺序） */

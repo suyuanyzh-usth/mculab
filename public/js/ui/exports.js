@@ -239,6 +239,12 @@ export function makeZip(files) {
     const cen = new Uint8Array(46 + nameLen);
     const cv = new DataView(cen.buffer);
     cv.setUint32(0, 0x02014b50, true);       // 中央目录签名
+    /*
+     * version made by：高字节 0 = MS-DOS，低字节 20。
+     * 之前这里写的是 "20,20"，高字节=0 也算 DOS，但 external attributes 是 0，
+     * 部分解压工具（Windows 资源管理器、老版 7-Zip）会据此把文件标成只读，
+     * Word 打开就提示"只读/无法保存"。改成 DOS 的"普通文件"属性 0x20。
+     */
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
     cv.setUint16(8, 0x0800, true);
@@ -253,7 +259,8 @@ export function makeZip(files) {
     cv.setUint16(32, 0, true);
     cv.setUint16(34, 0, true);
     cv.setUint16(36, 0, true);
-    cv.setUint32(38, 0, true);
+    // 外部属性：0x20 = DOS 的 Archive（普通可写文件），不要留 0
+    cv.setUint32(38, 0x20, true);
     cv.setUint32(42, offset, true);          // 本地头偏移
     cen.set(e.name, 46);
     central.push(cen);
@@ -372,9 +379,15 @@ function dataUrlToImage(url) {
 
 /** 生成一张内联图片的 drawing XML（宽 14cm，按原图比例算高） */
 function docxImageRun(index, img) {
-  const maxW = 5400000;                       // 14cm ≈ 5400000 EMU
+  /*
+   * 尺寸按"像素 → EMU（1px = 9525 EMU，即 96dpi）"换算，**不放大**：
+   * 以前一律按 14cm 页宽铺满，一张 600px 的截图被拉到 14cm（约 1650px），
+   * 自然就发虚。超过 14cm 才缩，小于就保持原尺寸。
+   */
+  const MAX_W = 5040000;                      // 14cm = 5040000 EMU（1cm = 360000）
+  let cx = img.w ? Math.round(img.w * 9525) : MAX_W;
+  if (cx > MAX_W) cx = MAX_W;
   const ratio = (img.w && img.h) ? img.h / img.w : 0.62;
-  const cx = Math.round(maxW);
   const cy = Math.round(cx * ratio);
   return `<w:p><w:pPr><w:spacing w:before="120" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing>`
     + `<wp:inline distT="0" distB="0" distL="0" distR="0">`
@@ -444,6 +457,17 @@ export function exportReportDocx(opt = {}) {
 }
 
 /** 只构建 Blob，不触发下载（便于测试） */
+/** 把引用式图片（![说明][img1] + 文末 [img1]: data:…）展开成行内写法 */
+export function expandImageRefs(text) {
+  const defs = new Map();
+  let out = String(text || '').replace(/^\[([\w-]+)\]:\s*(data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s]+)\s*$/gm, (m, id, url) => {
+    defs.set(id, url);
+    return '';
+  });
+  out = out.replace(/!\[([^\]\n]*)\]\[([\w-]+)\]/g, (m, alt, id) => (defs.has(id) ? `![${alt}](${defs.get(id)})` : m));
+  return out;
+}
+
 export function buildDocxBlob(opt = {}) {
   const { title = '实验报告', meta = [] } = opt;
   /*
@@ -451,8 +475,13 @@ export function buildDocxBlob(opt = {}) {
    * 这样排版函数只需要"插入一张图"，具体二进制、关系表、drawing XML 都在这里统一处理。
    */
   const images = [];
-  const body = String(opt.body || '').replace(/!\[[^\]\n]*\]\((data:image\/(?:png|jpeg|jpg);base64,[^)\s]+)\)/g, (m, url) => {
+  const body = expandImageRefs(String(opt.body || '')).replace(/!\[([^\]\n]*)\]\((data:image\/(?:png|jpeg|jpg);base64,[^)\s]+)\)/g, (m, alt, url) => {
     const info = dataUrlToImage(url);
+    if (info) {
+      // alt 里可能带 `|800x600` 的原始像素，用来算排版尺寸
+      const dim = /\|(\d{2,5})x(\d{2,5})\s*$/.exec(String(alt || ''));
+      if (dim) { info.w = Number(dim[1]); info.h = Number(dim[2]); }
+    }
     if (!info) return '';
     info.name = 'image' + (images.length + 1) + '.' + info.ext;
     const idx = images.push(info) - 1;
