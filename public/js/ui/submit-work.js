@@ -10,6 +10,7 @@
  * 把端口和 LED 状态记下来。
  */
 import { state } from './core.js';
+import { htmlToMarkdown } from './report-doc.js';
 import { svgToJpeg } from './exports.js';
 
 /**
@@ -108,7 +109,9 @@ export async function buildSubmissionPayload(pid) {
   // 报告：报告页若停在这道题就带上
   const rp = document.getElementById('reportProblem');
   if (rp && (!rp.value || rp.value === pid)) {
-    payload.report = (document.getElementById('reportEditor')?.value || '').trim();
+    // 报告编辑器是 contenteditable，取内容要走 Markdown 转换
+    const repEl = document.getElementById('reportEditor');
+    payload.report = repEl ? htmlToMarkdown(repEl).trim() : '';
   }
 
   const rt = captureRuntime();

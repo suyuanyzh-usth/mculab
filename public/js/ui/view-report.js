@@ -7,10 +7,23 @@ import { exportSchematicJpeg, exportSchematicPdf, exportCodeZip, exportReportDoc
 import { buildSubmissionPayload, hasRealWork } from './submit-work.js';
 import { submissionBodyHtml, bindSimPlayback } from './submission-view.js';
 import { schematicExportBox } from './schematic-image.js';
+import { markdownToHtml, htmlToMarkdown } from './report-doc.js';
 import { cloudConfigured } from './cloud-config.js';
 import { cloudChat, REPORT_SYSTEM, reportPrompt } from './cloud-llm.js';
 
 let current = null;     // {id, content, status}
+
+/* 编辑器是 contenteditable：读内容要走 htmlToMarkdown，写内容要走 markdownToHtml */
+function getReportMd() {
+  const el = $('#reportEditor');
+  if (!el) return '';
+  return htmlToMarkdown(el).trim();
+}
+function setReportMd(md) {
+  const el = $('#reportEditor');
+  if (!el) return;
+  el.innerHTML = markdownToHtml(md || '');
+}
 
 export function init() {
   $('#btnGenReport').addEventListener('click', generate);
@@ -18,6 +31,11 @@ export function init() {
   $('#btnSaveReport').addEventListener('click', () => save(false));
   $('#btnSubmitReport').addEventListener('click', () => save(true));
   $('#btnExportReport').addEventListener('click', exportMd);
+  // 编辑器已是"所见即所得"，预览默认收起；需要打印版式时再点开
+  const panes0 = document.querySelector('.report-panes');
+  if (panes0) panes0.classList.add('preview-off');
+  const bPrev = $('#btnReportPreview');
+  if (bPrev) bPrev.textContent = '显示预览';
   $('#btnReportPreview').addEventListener('click', togglePreview);
   const repEd = $('#reportEditor');
   if (repEd) repEd.addEventListener('input', schedulePreview);
@@ -75,7 +93,7 @@ function renderEvidence() {
   $('#reportMeta').innerHTML = current
     ? `<span>状态：<b>${current.status === 'submitted' ? '已提交' : '草稿'}</b></span>
        <span>更新：${new Date(current.updated_at || Date.now()).toLocaleString('zh-CN')}</span>
-       <span>字数：${($('#reportEditor').value || '').length}</span>`
+       <span>字数：${getReportMd().length}</span>`
     : '<span class="muted">尚未生成或载入报告</span>';
 }
 
@@ -118,7 +136,7 @@ async function generate() {
   }
 
   try {
-    $('#reportEditor').value = content || '';
+    setReportMd(content || '');
     current = { id: current?.id || null, status: 'draft', updated_at: Date.now() };
     renderEvidence();
     toast(offline ? '已用离线模板生成草稿' : 'AI 草稿已生成，请补充心得体会', 'ok');
@@ -148,7 +166,7 @@ async function loadSaved(silent = false) {
     const r = await api('/api/reports?problemId=' + encodeURIComponent(p.id));
     if (r.report) {
       current = r.report;
-      $('#reportEditor').value = r.report.content || '';
+      setReportMd(r.report.content || '');
       renderEvidence();
       refreshPreview();
       if (!silent) toast('已载入已保存的报告', 'ok');
@@ -161,7 +179,7 @@ async function loadSaved(silent = false) {
 async function save(submit) {
   const p = selectedProblem();
   if (!p) return toast('请先选择实验题目', 'warn');
-  const content = $('#reportEditor').value.trim();
+  const content = getReportMd();
   if (!content) return toast('报告内容为空', 'warn');
   const btn = submit ? $('#btnSubmitReport') : $('#btnSaveReport');
   btn.classList.add('busy');
@@ -322,7 +340,7 @@ async function doExport(kind) {
       toast('已导出代码 ZIP', 'ok');
       return;
     }
-    const report = ($('#reportEditor')?.value || '').trim();
+    const report = getReportMd();
     if (!report) return toast('报告还是空的', 'warn');
     if (kind === 'md') {
       exportText(`${p?.id || 'report'}_实验报告.md`, report);
@@ -359,13 +377,9 @@ function onPasteImage(e) {
 }
 
 /**
- * 压缩后插入图片。
- *
- * 两条容易被忽略的点：
- *  1. **必须走 execCommand('insertText')**，不能直接改 ed.value ——
- *     直接赋值会把 textarea 的撤销栈整个清空，学生 Ctrl+Z 就失效了。
- *  2. 压缩从"长边 900 / q0.8"提到"长边 1400 / q0.9"：
- *     报告里的图会按 A4 页宽（约 14cm）排版，900px 铺满一页宽就发虚。
+ * 插入图片：直接在光标处插入 <img>（所见即所得，正文里不再有 base64 代码）。
+ * 走 execCommand('insertHTML') 而非改 innerHTML —— 前者保留撤销栈。
+ * 截图以 PNG 无损保存（文字才不糊），超过 1.2MB 才退回 JPEG。
  */
 async function insertImages(files) {
   if (!files.length) return;
@@ -374,17 +388,18 @@ async function insertImages(files) {
   for (const f of files) {
     try {
       const { dataUrl, w, h } = await shrinkImage(f, 1800, 0.92);
-      /*
-       * 用"引用式"插图：正文里只留 ![实验截图][imgN] 这一小段，
-       * 一长串 base64 追加到文末的定义区（[imgN]: data:…）。
-       * 否则每插一张图，正文里就多出几万字符，根本没法继续写。
-       */
-      const n = (window.__mculabImgSeq || 0) + 1;
-      window.__mculabImgSeq = n;
-      const id = 'img' + n;
-      const dim = `${w}x${h}`;
-      insertAtCursor(ed, `\n![实验截图|${dim}][${id}]\n`);
-      appendImageDef(ed, id, dataUrl);
+      const maxW = Math.min(w, 720);
+      ed.focus();
+      const html = `<img src="${dataUrl}" data-w="${w}" data-h="${h}" style="width:${maxW}px">`;
+      const ok = document.execCommand('insertHTML', false, html + '<p><br></p>');
+      if (!ok) {
+        const div = document.createElement('div');
+        div.innerHTML = html;
+        ed.append(div);
+        const pad = document.createElement('p');
+        pad.innerHTML = '<br>';
+        ed.append(pad);
+      }
       added++;
     } catch (err) {
       toast('图片处理失败：' + err.message, 'err');
@@ -394,42 +409,8 @@ async function insertImages(files) {
     refreshPreview();
     const hint = $('#reportImgHint');
     if (hint) hint.textContent = `已插入 ${added} 张图片`;
-    toast(`已插入 ${added} 张图片（可在右侧预览；Ctrl+Z 可撤销）`, 'ok');
+    toast(`已插入 ${added} 张图片（正文里直接可见，Ctrl+Z 可撤销）`, 'ok');
   }
-}
-
-/** 把图片定义追加到文末的"图片数据"区（没有就新建） */
-function appendImageDef(ed, id, dataUrl) {
-  const marker = '\n<!-- 以下为图片数据，由平台自动维护，请勿修改 -->\n';
-  let v = ed.value;
-  const def = `[${id}]: ${dataUrl}\n`;
-  if (!v.includes(marker)) {
-    insertAtCursor(ed, marker + def);
-    return;
-  }
-  // 已有定义区：直接把它接在末尾（同样走 execCommand 以保住撤销）
-  ed.focus();
-  const pos = v.length;
-  ed.setSelectionRange(pos, pos);
-  try { document.execCommand('insertText', false, def); } catch { ed.setRangeText(def, pos, pos, 'end'); }
-}
-
-/** 在光标处插入文本，且保留原生撤销栈 */
-function insertAtCursor(ed, text) {
-  ed.focus();
-  const start = ed.selectionStart ?? ed.value.length;
-  const end = ed.selectionEnd ?? start;
-  let ok = false;
-  try {
-    ed.setSelectionRange(start, end);
-    ok = document.execCommand('insertText', false, text);
-  } catch { ok = false; }
-  if (!ok) {
-    // 极少数浏览器不支持 execCommand：退化为 setRangeText，撤销栈会丢但不至于插不进去
-    ed.setRangeText(text, start, end, 'end');
-    ed.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  ed.selectionStart = ed.selectionEnd = start + text.length;
 }
 
 function shrinkImage(file, maxSide = 1800, quality = 0.92) {
@@ -463,10 +444,10 @@ function shrinkImage(file, maxSide = 1800, quality = 0.92) {
 /** 实时预览：左边编辑、右边同步渲染，图片直接可见（不用再靠"切换预览"看效果） */
 let previewTimer = 0;
 function refreshPreview() {
-  const ed = $('#reportEditor');
   const pv = $('#reportPreview');
-  if (!ed || !pv) return;
-  pv.innerHTML = ed.value.trim() ? md(ed.value) : '<p class="muted small">（右侧会实时显示渲染效果，插入的图片也会直接出现）</p>';
+  if (!pv) return;
+  const mdText = getReportMd();
+  pv.innerHTML = mdText ? md(mdText) : '<p class="muted small">（右侧会实时显示渲染效果）</p>';
 }
 
 function schedulePreview() {
@@ -490,7 +471,7 @@ function togglePreview() {
  */
 function printReport() {
   const p = selectedProblem();
-  const content = $('#reportEditor').value.trim();
+  const content = getReportMd();
   if (!content) return toast('报告还是空的', 'warn');
   const w = window.open('', '_blank');
   if (!w) return toast('浏览器拦截了弹窗，请允许本站弹出窗口后重试', 'warn', 5000);
@@ -522,7 +503,7 @@ function printReport() {
 
 function exportMd() {
   const p = selectedProblem();
-  const content = $('#reportEditor').value;
+  const content = getReportMd();
   if (!content.trim()) return toast('报告为空', 'warn');
   const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
   const a = el('a', { href: URL.createObjectURL(blob), download: (p?.id || 'report') + '_实验报告.md' });

@@ -934,3 +934,24 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 /* 仪器通道：组下拉窄一点，脚下拉稍宽 */
 #laChannels .la-grp { max-width: 108px; }
 #laChannels .la-pin { max-width: 92px; }
+
+/* ---------------------------------------------------------------- 报告：富文本编辑器 */
+.report-editor.rich {
+  padding: 12px 14px; background: #fff; border: 1px solid var(--border); border-radius: 8px;
+  overflow: auto; line-height: 1.75; font-size: 13.5px;
+}
+.report-editor.rich:empty::before {
+  content: attr(data-placeholder); color: var(--muted);
+}
+.report-editor.rich:focus { outline: none; border-color: var(--primary); }
+.report-editor.rich h1 { font-size: 19px; margin: 14px 0 8px; }
+.report-editor.rich h2 { font-size: 16px; margin: 12px 0 6px; }
+.report-editor.rich h3 { font-size: 14px; margin: 10px 0 6px; }
+.report-editor.rich p { margin: 6px 0; }
+.report-editor.rich ul, .report-editor.rich ol { margin: 6px 0 6px 20px; }
+.report-editor.rich img {
+  max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--border);
+  display: block; margin: 8px 0;
+}
+.report-editor.rich code { background: #f2f5f9; border-radius: 4px; padding: 1px 4px; font-family: var(--mono); }
+.report-editor.rich[contenteditable="true"]:empty { min-height: 180px; }
