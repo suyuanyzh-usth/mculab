@@ -132,6 +132,9 @@ function bootstrap() {
       existed ? updated++ : added++;
     }
     console.log(`  题库同步：新增 ${added} 个实验，更新 ${updated} 个。`);
+    // 老数据：只有"提交过任务"、没有提交记录的，用最近一次编译的代码补一条
+    const filled = db.backfillSubmissions();
+    if (filled) console.log(`  历史提交补齐：${filled} 条（来自实验任务的提交记录）`);
   }
 }
 bootstrap();
@@ -934,11 +937,53 @@ route('GET', '/api/submissions/:problemId', async (req, res, params) => {
       id: row.id, revision: row.revision, code: row.code, files: row.files, schematic: row.schematic,
       report: row.report, submittedAt: row.submitted_at, updatedAt: row.updated_at,
       score: row.score, comment: row.comment, gradedAt: row.graded_at,
-      status: st, returnedAt: row.returned_at, returnReason: row.return_reason || ''
+      status: st, returnedAt: row.returned_at, returnReason: row.return_reason || '',
+      evidence: row.evidence || ''
     } : null,
     policy: pol, canEdit, remain
   });
 });
+
+/**
+ * 判定学生此刻能否提交某实验（两个入口共用：实验报告页 / 题目页的实验任务）。
+ * 返回 { ok:true } 或 { ok:false, code, error }。
+ */
+function checkCanSubmit(userId, problemId) {
+  const pol = submissionPolicy();
+  const exist = db.getSubmission(userId, problemId);
+  if (!exist) return { ok: true, policy: pol, exist: null };
+  const st = exist.status || 'submitted';
+  if (st === 'returned') return { ok: true, policy: pol, exist };          // 打回优先放行
+  if (st === 'graded' || exist.graded_at) {
+    return { ok: false, code: 409, error: '教师已批阅，本次提交已锁定。如需修改请联系教师打回。', policy: pol, exist };
+  }
+  if (!pol.allowResubmit) {
+    return { ok: false, code: 409, error: '教师已关闭重复提交，本次提交不能再修改。如需重交请联系教师。', policy: pol, exist };
+  }
+  if (pol.maxResubmit > 0 && exist.revision > pol.maxResubmit) {
+    return { ok: false, code: 409, error: `最多允许修改 ${pol.maxResubmit} 次，你已提交 ${exist.revision} 次，不能再改了。`, policy: pol, exist };
+  }
+  return { ok: true, policy: pol, exist };
+}
+
+/**
+ * 把"提交实验结果"同步到实验任务的完成记录上。
+ *
+ * 学生可能从两个地方交作业：题目页的「提交本次实验」、报告页的「提交本次实验」。
+ * 以前这两条路各写各的表——从报告页交完，教师的任务完成情况里还显示"未提交"。
+ * 现在统一：只要产生了 submission，就把该实验对应任务的 open/submit 事件补上。
+ */
+function recordAssignmentDone(userId, problemId) {
+  try {
+    const a = db.sql.prepare('SELECT * FROM assignments WHERE problem_id=? AND published=1 ORDER BY id DESC LIMIT 1').get(String(problemId || ''));
+    if (!a) return;
+    const has = (kind) => db.sql.prepare('SELECT 1 FROM assignment_events WHERE assignment_id=? AND user_id=? AND kind=?').get(a.id, userId, kind);
+    if (!has('open')) db.sql.prepare('INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)').run(a.id, userId, 'open', nowLocal());
+    if (!has('submit')) db.sql.prepare('INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)').run(a.id, userId, 'submit', nowLocal());
+  } catch (e) {
+    console.warn('[assignment] 同步完成记录失败：' + e.message);
+  }
+}
 
 /** 学生：提交 / 更新 */
 route('POST', '/api/submissions/:problemId', async (req, res, params) => {
@@ -947,32 +992,20 @@ route('POST', '/api/submissions/:problemId', async (req, res, params) => {
   const pid = String(params.problemId || '');
   if (!db.sql.prepare('SELECT 1 FROM problems WHERE id=?').get(pid)) return sendJSON(res, 404, { error: '实验不存在' });
   const b = await readJSON(req);
-  const pol = submissionPolicy();
-  const exist = db.getSubmission(u.id, pid);
-  if (exist) {
-    const st = exist.status || 'submitted';
-    /*
-     * 打回（returned）优先于一切策略：教师明确要求改，就必须让学生交得上，
-     * 哪怕后台关掉了"允许修改"或把次数用完。
-     */
-    if (st === 'returned') {
-      // 放行
-    } else if (st === 'graded' || exist.graded_at) {
-      return sendJSON(res, 409, { error: '教师已批阅，本次提交已锁定。如需修改请联系教师打回。' });
-    } else if (!pol.allowResubmit) {
-      return sendJSON(res, 409, { error: '教师已关闭重复提交，本次提交不能再修改。如需重交请联系教师。' });
-    } else if (pol.maxResubmit > 0 && exist.revision > pol.maxResubmit) {
-      return sendJSON(res, 409, { error: `最多允许修改 ${pol.maxResubmit} 次，你已提交 ${exist.revision} 次，不能再改了。` });
-    }
-  }
+  const guard = checkCanSubmit(u.id, pid);
+  if (!guard.ok) return sendJSON(res, guard.code || 409, { error: guard.error });
+  const pol = guard.policy;
+  const exist = guard.exist;
   const code = String(b.code || '').slice(0, 200000);
   const report = String(b.report || '').slice(0, 200000);
   const files = typeof b.files === 'string' ? b.files.slice(0, 400000) : JSON.stringify(b.files || []);
   const schematic = typeof b.schematic === 'string' ? b.schematic.slice(0, 4 * 1024 * 1024) : JSON.stringify(b.schematic || '');
+  const evidence = typeof b.evidence === 'string' ? b.evidence.slice(0, 900 * 1024) : JSON.stringify(b.evidence || '');
   if (!code.trim() && !report.trim() && !String(schematic).trim()) {
     return sendJSON(res, 400, { error: '代码、报告、原理图至少要提交一项' });
   }
-  const r = db.saveSubmission({ userId: u.id, problemId: pid, code, files, schematic, report });
+  const r = db.saveSubmission({ userId: u.id, problemId: pid, code, files, schematic, report, evidence });
+  recordAssignmentDone(u.id, pid);   // 两个入口共用一份"完成"记录
   db.logEvent(u.id, exist ? 'submission_update' : 'submission_submit', { problemId: pid, revision: r.row.revision });
   sendJSON(res, 200, { ok: true, revision: r.row.revision, updatedAt: r.row.updated_at, canEdit: pol.allowResubmit && (pol.maxResubmit === 0 || r.row.revision <= pol.maxResubmit) });
 });
@@ -1005,8 +1038,9 @@ route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
     submission: {
       id: r.id, problemId: r.problem_id, username: r.username, name: r.name,
       className: r.class_name, studentNo: r.student_no, revision: r.revision,
-      code: r.code, files: r.files, schematic: r.schematic, report: r.report,
-      submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment
+      code: r.code, files: r.files, schematic: r.schematic, report: r.report, evidence: r.evidence || '',
+      submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment,
+      status: r.status, returnReason: r.return_reason || ''
     }
   });
 });
@@ -1525,6 +1559,36 @@ route('POST', '/api/assignments/:id/submit', async (req, res, params) => {
   const a = db.sql.prepare('SELECT * FROM assignments WHERE id=?').get(Number(params.id));
   if (!a) return sendJSON(res, 404, { error: '任务不存在' });
   if (!a.published) return sendJSON(res, 403, { error: '任务尚未发布' });
+
+  /*
+   * 题目页的「提交本次实验」现在也交作业本身（代码/工程/原理图/报告），
+   * 不只是记一个时间戳 —— 否则教师在新加的「提交批改」里看不到这份提交，
+   * 学生也会觉得"我明明交过了"。
+   * 没带内容时（例如学生什么都没写就点了提交）只记时间，不建空提交。
+   */
+  const b = await readJSON(req).catch(() => ({}));
+  let submission = null;
+  const hasWork = b && (
+    String(b.code || '').trim() || String(b.report || '').trim()
+    || (Array.isArray(b.files) && b.files.some(f => String(f?.content || '').trim()))
+    || String(b.schematic || '').trim()
+  );
+  if (hasWork && a.problem_id) {
+    const guard = checkCanSubmit(u.id, a.problem_id);
+    if (!guard.ok) return sendJSON(res, guard.code || 409, { error: guard.error });
+    const r = db.saveSubmission({
+      userId: u.id,
+      problemId: a.problem_id,
+      code: String(b.code || '').slice(0, 200000),
+      files: Array.isArray(b.files) ? JSON.stringify(b.files).slice(0, 400000) : String(b.files || ''),
+      schematic: typeof b.schematic === 'string' ? b.schematic.slice(0, 4 * 1024 * 1024) : JSON.stringify(b.schematic || ''),
+      report: String(b.report || '').slice(0, 200000),
+      evidence: typeof b.evidence === 'string' ? b.evidence.slice(0, 900 * 1024) : JSON.stringify(b.evidence || '')
+    });
+    submission = { revision: r.row.revision, status: r.row.status, updatedAt: r.row.updated_at };
+    db.logEvent(u.id, guard.exist ? 'submission_update' : 'submission_submit', { problemId: a.problem_id, revision: r.row.revision, via: 'assignment' });
+  }
+
   const open = db.sql.prepare("SELECT at FROM assignment_events WHERE assignment_id=? AND user_id=? AND kind='open' ORDER BY id LIMIT 1").get(a.id, u.id);
   if (!open) {
     db.sql.prepare("INSERT INTO assignment_events (assignment_id,user_id,kind,at) VALUES (?,?,?,?)").run(a.id, u.id, 'open', nowLocal());
@@ -1538,7 +1602,8 @@ route('POST', '/api/assignments/:id/submit', async (req, res, params) => {
   sendJSON(res, 200, {
     openedAt: o ? o.at : null,
     submittedAt: sm ? sm.at : null,
-    minutes: minutesBetween(o && o.at, sm && sm.at, a.start_at, a.end_at)
+    minutes: minutesBetween(o && o.at, sm && sm.at, a.start_at, a.end_at),
+    submission
   });
 });
 

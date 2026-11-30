@@ -36,15 +36,22 @@ function stamp() {
  * @returns {Promise<{dataUrl:string, width:number, height:number}>}
  */
 export async function svgToJpeg(svgEl, opts = {}) {
-  const scale = opts.scale || 2;
+  let scale = opts.scale || 2;
   const bg = opts.bg || '#ffffff';
   const pad = opts.padding == null ? 16 : opts.padding;
+  const quality = opts.quality == null ? 0.92 : opts.quality;
+  const maxWidth = opts.maxWidth || 0;
   const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
   let vw = vb && vb.width ? vb.width : svgEl.clientWidth;
   let vh = vb && vb.height ? vb.height : svgEl.clientHeight;
   let vx = vb && isFinite(vb.x) ? vb.x : 0;
   let vy = vb && isFinite(vb.y) ? vb.y : 0;
   if (!vw || !vh) throw new Error('画布还没有内容，无法导出');
+  // 只给上限不给倍数时（例如提交时抓仿真截图），按目标宽度反算
+  if (maxWidth) {
+    const target = (vw + pad * 2);
+    if (target * scale > maxWidth) scale = maxWidth / target;
+  }
 
   const w = Math.round((vw + pad * 2) * scale);
   const h = Math.round((vh + pad * 2) * scale);
@@ -73,7 +80,7 @@ export async function svgToJpeg(svgEl, opts = {}) {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
-    return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), width: w, height: h };
+    return { dataUrl: canvas.toDataURL('image/jpeg', quality), width: w, height: h };
   } finally {
     URL.revokeObjectURL(url);
   }

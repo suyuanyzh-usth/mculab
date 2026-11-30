@@ -11,7 +11,8 @@
  *   · 评分（0~100 + 评语）
  *   · 打回（必须写原因，学生端立刻看到并可继续修改）
  */
-import { $, el, api, state, toast, esc, md, modal } from './core.js';
+import { $, el, api, state, toast, esc, modal } from './core.js';
+import { submissionBodyHtml } from './submission-view.js';
 
 let subs = [], policy = { allowResubmit: true, maxResubmit: 0 };
 let filter = { problemId: '', status: 'all', kw: '' };
@@ -158,23 +159,13 @@ async function viewSubmission(id) {
   try {
     const r = await api('/api/teacher/submissions/' + id);
     const s = r.submission;
-    let files = [];
-    try { files = typeof s.files === 'string' ? JSON.parse(s.files || '[]') : (s.files || []); } catch { files = []; }
-    let sch = null;
-    try { sch = s.schematic ? JSON.parse(s.schematic) : null; } catch { sch = null; }
-    wrap.innerHTML = `
-      <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
-      <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
-      ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
-      ${s.comment ? `<div class="diag-item ok"><b>教师评语</b>${esc(s.comment)}</div>` : ''}
-      <h3>代码（${files.length || 1} 个文件）</h3>
-      ${(files.length ? files : [{ name: '主文件', content: s.code || '' }]).map(f => `
-        <div class="small"><b>${esc(f.name)}</b></div>
-        <pre class="code-preview">${esc(f.content || '')}</pre>`).join('')}
-      <h3>原理图</h3>
-      <p class="small muted">${sch && sch.parts ? '元件 ' + sch.parts.length + ' 个 · 导线 ' + (sch.wires || []).length + ' 条' : '未提交原理图'}</p>
-      <h3>实验报告</h3>
-      <div>${md(s.report || '（未提交报告）')}</div>`;
+    wrap.innerHTML = submissionBodyHtml(s, {
+      headHtml: `
+        <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
+        <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
+        ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
+        ${s.comment ? `<div class="diag-item ok"><b>教师评语</b>${esc(s.comment)}</div>` : ''}`
+    });
   } catch (e) {
     wrap.innerHTML = `<p class="muted">加载失败：${esc(e.message)}</p>`;
   }

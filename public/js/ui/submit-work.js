@@ -1,0 +1,112 @@
+/*
+ * submit-work.js — 组装"一次提交"的内容（两个入口共用）
+ *
+ * 学生有两条路交作业：题目页的实验任务卡、实验报告页的提交面板。
+ * 两边必须交同样的东西，否则教师看到的内容会不一样。这里统一收口：
+ *   代码工程 + 原理图 + 实验报告 + 仿真现象（端口状态 / LED 亮灭 / 截图）
+ *
+ * "仿真现象"是后来补的：教师反馈"只看元件数和导线数，看不到电路长什么样，
+ * 也看不到学生到底跑出了什么现象"，所以提交时顺手把当前仿真画面截一张图、
+ * 把端口和 LED 状态记下来。
+ */
+import { state } from './core.js';
+import { svgToJpeg } from './exports.js';
+
+/** 当前工程是否属于这个实验（避免把别的实验的代码交到这道题下） */
+function projectBelongsTo(pid) {
+  const projPid = state.project?.problemId || state.pendingProblem || null;
+  return !projPid || projPid === pid;
+}
+
+function currentFiles() {
+  if (Array.isArray(state.files) && state.files.length) {
+    return state.files.map(f => ({ name: f.name, content: f.content || '' }));
+  }
+  const code = state.cm ? state.cm.getValue() : (state.code || '');
+  return code ? [{ name: (state.problem?.id || 'main') + '.c', content: code }] : [];
+}
+
+/** 8 只 LED 的亮灭位图（按元件摆放顺序）+ 单片机端口值 */
+function captureRuntime() {
+  const out = { ports: null, leds: null, simRunning: false, cycles: 0 };
+  try {
+    const cpu = state.cpu;
+    if (cpu && typeof cpu.readPort === 'function') {
+      out.ports = { P0: cpu.readPort(0), P1: cpu.readPort(1), P2: cpu.readPort(2), P3: cpu.readPort(3) };
+      out.cycles = cpu.cycles || cpu.cycleCount || 0;
+    }
+    out.simRunning = !!state.running;
+    const parts = state.sch?.parts || [];
+    const leds = parts.filter(p => p.type === 'led_s' || p.type === 'led');
+    if (leds.length) {
+      out.leds = leds.map(p => (state.sim?.devices?.get(p.id)?.on ? 1 : 0));
+    }
+  } catch { /* 采集失败不影响提交 */ }
+  return out;
+}
+
+/** 抓一张仿真画面（没跑过仿真、或没有画布就跳过） */
+async function captureSimShot() {
+  try {
+    if (!state.sch || !state.sch.parts?.length) return '';
+    const svg = document.getElementById('simCanvas') || document.getElementById('schCanvas');
+    if (!svg) return '';
+    const { dataUrl } = await svgToJpeg(svg, { maxWidth: 900, scale: 1.4, quality: 0.72, padding: 10 });
+    // 单张图控制在 ~600KB 以内，避免 100 个学生把库撑爆
+    if (dataUrl.length > 600000) return '';
+    return dataUrl;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * @returns {Promise<{code,files,schematic,report,evidence}>}
+ */
+export async function buildSubmissionPayload(pid) {
+  const payload = { code: '', files: [], schematic: '', report: '', evidence: '' };
+  const belongs = projectBelongsTo(pid);
+
+  if (belongs) {
+    const files = currentFiles();
+    payload.files = files;
+    payload.code = files[0]?.content || (state.cm ? state.cm.getValue() : '');
+  }
+
+  // 原理图只在"当前画布确实属于这个实验"时提交
+  if (state.sch && state.sch.parts?.length && (!state.circuitProblem || state.circuitProblem === pid)) {
+    try { payload.schematic = JSON.stringify(state.sch.toJSON()); } catch { payload.schematic = ''; }
+  }
+
+  // 报告：报告页若停在这道题就带上
+  const rp = document.getElementById('reportProblem');
+  if (rp && (!rp.value || rp.value === pid)) {
+    payload.report = (document.getElementById('reportEditor')?.value || '').trim();
+  }
+
+  const rt = captureRuntime();
+  const shot = await captureSimShot();
+  const comp = {
+    ok: state.evidence?.compileOk === true,
+    size: state.evidence?.hexSize || 0,
+    at: state.evidence?.compileAt || 0,
+    via: state.lastCompile?.via || ''
+  };
+  payload.evidence = JSON.stringify({
+    compiled: comp,
+    ports: rt.ports,
+    leds: rt.leds,
+    simRunning: rt.simRunning,
+    cycles: rt.cycles,
+    shot,
+    capturedAt: new Date().toLocaleString('sv-SE').replace('T', ' ')
+  });
+  return payload;
+}
+
+/** 有没有"实质内容"（决定要不要建一条提交记录） */
+export function hasRealWork(p) {
+  return !!(String(p.code || '').trim() || String(p.report || '').trim()
+    || String(p.schematic || '').trim()
+    || (p.files || []).some(f => String(f.content || '').trim()));
+}

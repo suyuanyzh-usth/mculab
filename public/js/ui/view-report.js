@@ -4,6 +4,8 @@
  */
 import { $, el, api, state, toast, esc, fmtDur, md, setView, modal, closeModal, confirmBox } from './core.js';
 import { exportSchematicJpeg, exportSchematicPdf, exportCodeZip, exportReportDocx, exportText } from './exports.js';
+import { buildSubmissionPayload, hasRealWork } from './submit-work.js';
+import { submissionBodyHtml } from './submission-view.js';
 import { cloudConfigured } from './cloud-config.js';
 import { cloudChat, REPORT_SYSTEM, reportPrompt } from './cloud-llm.js';
 
@@ -243,14 +245,14 @@ function renderSubmission() {
 async function submitWork(btnEl) {
   const p = selectedProblem();
   if (!p) return toast('请先选择实验题目', 'warn');
-  const report = ($('#reportEditor')?.value || '').trim();
-  const files = (state.files || []).map(f => ({ name: f.name, content: f.content }));
-  const code = (state.cm ? state.cm.getValue() : state.code) || '';
-  const sch = state.sch;
-  const hasSch = !!(sch && sch.parts && sch.parts.length);
-  if (!report && !code.trim()) return toast('代码和报告都还是空的，没有可提交的内容', 'warn');
+  const payload = await buildSubmissionPayload(p.id);
+  const report = payload.report || '';
+  const hasWork = hasRealWork(payload);
+  if (!hasWork) return toast('代码和报告都还是空的，没有可提交的内容', 'warn');
+  const fileCount = (payload.files || []).length || (payload.code ? 1 : 0);
+  const partCount = payload.schematic ? (JSON.parse(payload.schematic).parts || []).length : 0;
   const ok = await confirmBox('提交本次实验',
-    `将提交：${files.length || 1} 个代码文件、${hasSch ? sch.parts.length + ' 个元件的原理图' : '（无原理图）'}、报告 ${report.length} 字。\n\n${subState.canEdit ? '提交后' + (subState.policy.allowResubmit ? '仍可修改' : '不能再修改') : '当前不可修改'}，确定提交吗？`,
+    `将提交：${fileCount} 个代码文件、${partCount ? partCount + ' 个元件的原理图' : '（无原理图）'}、报告 ${report.length} 字，并附上当前仿真现象截图。\n\n${subState.canEdit ? '提交后' + (subState.policy.allowResubmit ? '仍可修改' : '不能再修改') : '当前不可修改'}，确定提交吗？`,
     '提交');
   if (!ok) return;
   const btn = btnEl || null;
@@ -258,12 +260,7 @@ async function submitWork(btnEl) {
   try {
     const r = await api('/api/submissions/' + encodeURIComponent(p.id), {
       method: 'POST',
-      body: {
-        code,
-        files,
-        schematic: hasSch ? JSON.stringify(sch.toJSON()) : '',
-        report
-      }
+      body: payload
     });
     toast(`已提交（第 ${r.revision} 版）`, 'ok', 4000);
     await loadSubmission();
@@ -279,18 +276,12 @@ function viewSubmission() {
   const s = subState.submission;
   if (!s) return;
   const wrap = el('div', { class: 'md small' });
-  let files = [];
-  try { files = typeof s.files === 'string' ? JSON.parse(s.files || '[]') : (s.files || []); } catch { files = []; }
-  wrap.innerHTML = `
-    <div class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updated_at || s.submitted_at || '')}${s.graded_at ? ' · 已批阅' : ''}</div>
-    ${s.score != null ? `<p><b>得分：</b>${s.score}</p>` : ''}
-    ${s.comment ? `<p><b>教师评语：</b>${esc(s.comment)}</p>` : ''}
-    <h3>代码（${files.length || 1} 个文件）</h3>
-    ${(files.length ? files : [{ name: '主文件', content: s.code || '' }]).map(f => `
-      <div class="small"><b>${esc(f.name)}</b></div>
-      <pre class="code-preview">${esc(f.content || '')}</pre>`).join('')}
-    <h3>实验报告</h3>
-    <div>${md(s.report || '（未提交报告）')}</div>`;
+  wrap.innerHTML = submissionBodyHtml(s, {
+    headHtml: `<div class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updated_at || s.submitted_at || '')}${s.graded_at ? ' · 已批阅' : ''}</div>
+      ${s.score != null ? `<p><b>得分：</b>${s.score}</p>` : ''}
+      ${s.comment ? `<p><b>教师评语：</b>${esc(s.comment)}</p>` : ''}
+      ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}`
+  });
   modal('我的提交 · ' + (selectedProblem()?.title || ''), wrap, [{ label: '关闭', primary: true }]);
 }
 

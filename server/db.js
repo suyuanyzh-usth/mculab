@@ -261,6 +261,7 @@ export class DB {
       comment       TEXT DEFAULT '',
       graded_at     TEXT,
       graded_by     INTEGER,
+      evidence      TEXT DEFAULT '',            -- 仿真现象：端口/LED/截图(JSON)
       status        TEXT DEFAULT 'submitted',   -- submitted | graded | returned
       returned_at   TEXT,
       return_reason TEXT DEFAULT '',
@@ -276,6 +277,7 @@ export class DB {
     this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
+    this.ensureColumn('submissions', 'evidence', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'status', "TEXT DEFAULT 'submitted'");
     this.ensureColumn('submissions', 'returned_at', 'TEXT');
     this.ensureColumn('submissions', 'return_reason', "TEXT DEFAULT ''");
@@ -295,6 +297,64 @@ export class DB {
     }
   }
 
+  /**
+   * 把"历史提交"补进 submissions 表（幂等，可重复执行）。
+   *
+   * 背景：早期题目页的「提交本次实验」只往 assignment_events 记了一个时间戳，
+   * 没有作业内容。后来做了「提交批改」，教师会发现"学生明明交过，这里却是空的"。
+   * 这里按"有 submit 事件、但没有 submission 记录"的学生，用他最近一次编译的
+   * 代码补一条提交（时间取当时的提交时间），让历史提交也能被批改。
+   * 没有留下代码的（只点了提交就跑了）不补，避免生成一堆空记录。
+   */
+  backfillSubmissions() {
+    let n = 0;
+    try {
+      const rows = this.sql.prepare(`
+        SELECT e.user_id, e.at, a.problem_id
+        FROM assignment_events e
+        JOIN assignments a ON a.id = e.assignment_id
+        WHERE e.kind = 'submit' ORDER BY e.at`).all();
+      for (const r of rows) {
+        if (!r.problem_id) continue;
+        const has = this.sql.prepare('SELECT 1 FROM submissions WHERE user_id=? AND problem_id=?').get(r.user_id, r.problem_id);
+        if (has) continue;
+
+        /*
+         * 历史提交的"还原"策略（尽量把当年留过痕的东西找回来）：
+         *   代码  ← attempts 里最近一次编译的源码
+         *   原理图 ← sketches 里该学生为这道题保存过的作品（若有）
+         *   报告  ← reports 表里已提交的报告
+         * 仿真现象截图当年没有存，找不回来，用证据字段标注"历史提交"，
+         * 界面上会明确写一句"当时未记录仿真现象"，不假装有。
+         */
+        const at = this.sql.prepare(`SELECT code FROM attempts WHERE user_id=? AND problem_id=? AND COALESCE(code,'')<>'' ORDER BY id DESC LIMIT 1`)
+          .get(r.user_id, r.problem_id);
+        const code = at ? String(at.code || '') : '';
+        const sk = this.sql.prepare(`SELECT json FROM sketches WHERE user_id=? AND (problem_id=? OR problem_id='') ORDER BY updated_at DESC LIMIT 1`)
+          .get(r.user_id, r.problem_id);
+        const schematic = sk ? String(sk.json || '') : '';
+        const rp = this.sql.prepare(`SELECT content FROM reports WHERE user_id=? AND problem_id=? AND status IN ('submitted','reviewed') ORDER BY updated_at DESC LIMIT 1`)
+          .get(r.user_id, r.problem_id);
+        const report = rp ? String(rp.content || '') : '';
+
+        const evidence = JSON.stringify({
+          backfilled: true,
+          note: '历史提交：当时只记录了提交时间，代码/原理图/报告按平台留痕尽力还原，仿真现象截图当时未保存。',
+          compiled: { ok: !!code, size: 0, at: 0, via: '' },
+          ports: null, leds: null, simRunning: false, cycles: 0, shot: ''
+        });
+        this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,revision,submitted_at,updated_at,status)
+          VALUES (?,?,?,?,?,?,?,1,?,?,'submitted')`)
+          .run(r.user_id, r.problem_id, code, JSON.stringify(code ? [{ name: 'main.c', content: code }] : []),
+            schematic, report, evidence, r.at, r.at);
+        n++;
+      }
+    } catch (e) {
+      console.warn('[db] 历史提交补齐失败：' + e.message);
+    }
+    return n;
+  }
+
   /* ---------------------------------------------------------- 实验提交（普通实验） */
   getSubmission(userId, problemId) {
     return this.sql.prepare('SELECT * FROM submissions WHERE user_id=? AND problem_id=?').get(userId, String(problemId || ''));
@@ -304,18 +364,18 @@ export class DB {
    * revision 从 1 开始，每次覆盖 +1 —— 教师能看到"改了几次"，
    * 学生也能知道自己还剩几次修改机会。
    */
-  saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '' }) {
+  saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '', evidence = '' }) {
     const pid = String(problemId || '');
     const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
     const exist = this.getSubmission(userId, pid);
     if (exist) {
-      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?,
+      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, evidence=?,
         revision=revision+1, updated_at=?, status='submitted', returned_at=NULL WHERE id=?`)
-        .run(code, files, schematic, report, at, exist.id);
+        .run(code, files, schematic, report, evidence || '', at, exist.id);
       return { row: this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(exist.id), created: false };
     }
-    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,revision,submitted_at,updated_at)
-      VALUES (?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, at, at);
+    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,revision,submitted_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, evidence || '', at, at);
     return { row: this.getSubmission(userId, pid), created: true };
   }
   listSubmissions(problemId) {

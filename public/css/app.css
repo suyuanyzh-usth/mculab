@@ -748,3 +748,11 @@ body.has-netbar .auth-wrap { padding-top: 52px; }
 .tree-node .tree-act:hover { background: #e6ebf3; color: var(--primary-dark); }
 .tree-node .tree-act.danger:hover { background: #fdecea; color: var(--err); }
 .tree-node .sub + .tree-act { margin-left: 2px; }
+
+/* ---------------------------------------------------------------- 提交详情里的图 */
+.schematic-thumb, .sim-thumb {
+  display: block; max-width: 100%; height: auto; margin: 6px 0 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: #fff;
+}
+.schematic-thumb { min-height: 120px; }
+.sim-thumb { max-width: 620px; }

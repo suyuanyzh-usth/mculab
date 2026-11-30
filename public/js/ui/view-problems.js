@@ -3,6 +3,7 @@
  * 左侧题目列表（可搜索），右侧题目详情（实验目的/接线要求/现象/评分点）。
  */
 import { $, el, api, state, toast, md, bus, esc, setView, modal, closeModal, confirmBox } from './core.js';
+import { buildSubmissionPayload, hasRealWork } from './submit-work.js';
 
 let loaded = false;
 
@@ -33,7 +34,12 @@ export async function show() {
   if (!loaded) await reload();
   else renderList();
   await loadAssignments();
-  if (state.problem) renderAssignBanner(state.problem.id);
+  // 提交状态可能在「实验报告」页变过（提交/重交），进本页时重新拉一次
+  subStateCache.clear();
+  if (state.problem) {
+    await ensureSubState(state.problem.id);
+    renderAssignBanner(state.problem.id);
+  }
 }
 
 export async function reload() {
@@ -124,6 +130,8 @@ function selectProblem(id) {
     </div>` : ''}
   `;
   renderAssignBanner(p.id);
+  // 提交状态是异步的：先按"未知"渲染一次，拿到数据后再刷新这张卡
+  ensureSubState(p.id).then(() => { if (state.problem?.id === p.id) renderAssignBanner(p.id); });
 }
 
 /* ================================================================ 实验任务横幅
@@ -139,6 +147,44 @@ async function loadAssignments() {
   } catch { myAssignments = []; }
 }
 
+/** 每个实验的提交状态缓存：pid -> { submission, policy, canEdit, remain } */
+const subStateCache = new Map();
+
+async function ensureSubState(pid) {
+  if (subStateCache.has(pid)) return subStateCache.get(pid);
+  try {
+    const r = await api('/api/submissions/' + encodeURIComponent(pid));
+    subStateCache.set(pid, { submission: r.submission, policy: r.policy, canEdit: r.canEdit, remain: r.remain });
+    return subStateCache.get(pid);
+  } catch {
+    subStateCache.set(pid, { submission: null, policy: null, canEdit: true, remain: -1 });
+    return subStateCache.get(pid);
+  }
+}
+
+/**
+ * 收集"这次要交的东西"。
+ * 只在内容确实属于当前实验时才带上去 —— 否则会把上一个实验的代码交到这道题下。
+ */
+function collectWork(pid) {
+  const out = {};
+  const projPid = state.project?.problemId || state.pendingProblem || null;
+  if (!projPid || projPid === pid) {
+    if (Array.isArray(state.files) && state.files.length) {
+      out.files = state.files.map(f => ({ name: f.name, content: f.content || '' }));
+      out.code = out.files[0]?.content || '';
+    } else if (state.cm) {
+      out.code = state.cm.getValue();
+    }
+  }
+  if (state.sch && state.sch.parts && state.sch.parts.length && (!state.circuitProblem || state.circuitProblem === pid)) {
+    out.schematic = JSON.stringify(state.sch.toJSON());
+  }
+  const rp = $('#reportProblem');
+  if (rp && (!rp.value || rp.value === pid)) out.report = ($('#reportEditor')?.value || '').trim();
+  return out;
+}
+
 function renderAssignBanner(problemId) {
   const box = $('#assignBanner');
   if (!box) return;
@@ -148,6 +194,34 @@ function renderAssignBanner(problemId) {
   const now = Date.now();
   const inWindow = a.open;
   const status = a.submittedAt ? '已提交' : (a.openedAt ? '进行中' : '未开始');
+  const cache = subStateCache.get(problemId);
+  const sub = cache?.submission || null;
+  const st = sub?.status || (sub ? 'submitted' : '');
+  const canEdit = cache ? cache.canEdit : true;
+
+  /*
+   * 关键：把"交到哪儿、改在哪儿"写在这张卡上。
+   * 学生以前点完「提交本次实验」就再也找不到入口，只能干瞪眼。
+   */
+  let subLine = '';
+  let mainBtn = '';
+  if (!sub) {
+    subLine = '<span class="tag">尚未提交</span>';
+    mainBtn = `<button class="btn sm" id="btnAssignSubmit" ${a.openedAt ? '' : 'disabled'}>提交本次实验</button>`;
+  } else if (st === 'returned') {
+    subLine = `<span class="tag warn">已打回，待你修改</span>
+      <div class="small" style="color:#c0392b;margin-top:4px">教师打回原因：${esc(sub.returnReason || '（未填写）')}</div>`;
+    mainBtn = `<button class="btn primary sm" id="btnAssignSubmit">修改后重新提交</button>`;
+  } else if (st === 'graded') {
+    subLine = `<span class="tag basic">已批阅</span>${sub.score != null ? ' <b>' + sub.score + ' 分</b>' : ''}`;
+    mainBtn = `<button class="btn sm" id="btnAssignSubmit" disabled>已批阅锁定</button>`;
+  } else {
+    subLine = `<span class="tag basic">已提交（第 ${sub.revision} 版）</span><span class="small muted"> 教师待批</span>`;
+    mainBtn = canEdit
+      ? `<button class="btn primary sm" id="btnAssignSubmit">修改后重新提交</button>`
+      : `<button class="btn sm" id="btnAssignSubmit" disabled>已关闭修改</button>`;
+  }
+
   box.className = 'assign-banner' + (inWindow ? '' : ' closed');
   box.innerHTML = `
     <h4>📌 实验任务：${esc(a.title)}</h4>
@@ -157,12 +231,18 @@ function renderAssignBanner(problemId) {
       ${inWindow ? '' : '　<span style="color:#c0392b">（当前不在开放时间内）</span>'}
     </div>
     <div class="meta">
-      状态：${status}${a.openedAt ? '　开始 ' + esc(a.openedAt) : ''}${a.submittedAt ? '　提交 ' + esc(a.submittedAt) : ''}${a.minutes != null ? '　用时 ' + a.minutes + ' 分钟' : ''}
+      任务状态：${status}${a.openedAt ? '　开始 ' + esc(a.openedAt) : ''}${a.submittedAt ? '　提交 ' + esc(a.submittedAt) : ''}${a.minutes != null ? '　用时 ' + a.minutes + ' 分钟' : ''}
     </div>
+    <div class="meta">提交状态：${subLine}</div>
     <div class="row wrap">
       <button class="btn primary sm" id="btnAssignStart" ${inWindow ? '' : 'disabled'}>${a.openedAt ? '继续实验（进入 IDE）' : '开始实验'}</button>
-      <button class="btn sm" id="btnAssignSubmit" ${a.submittedAt || !a.openedAt ? 'disabled' : ''}>${a.submittedAt ? '已提交' : '提交本次实验'}</button>
-    </div>`;
+      ${mainBtn}
+      ${sub ? '<button class="btn sm" data-act="goReport">查看 / 修改提交</button>' : ''}
+    </div>
+    <p class="small muted" style="margin:6px 0 0">
+      提交内容 = 代码工程 + 原理图 + 实验报告。上面「提交本次实验」会把当前这三样一起交上去；
+      想单独改某一样，去「实验报告」页的「本次提交 / 导出」面板。
+    </p>`;
 
   const bs = $('#btnAssignStart');
   if (bs) bs.onclick = async () => {
@@ -176,14 +256,52 @@ function renderAssignBanner(problemId) {
   };
 
   const bb = $('#btnAssignSubmit');
-  if (bb) bb.onclick = async () => {
-    try {
-      const r = await api(`/api/assignments/${a.id}/submit`, { method: 'POST' });
-      await loadAssignments();
-      renderAssignBanner(problemId);
-      toast('已提交，本次用时 ' + (r.minutes != null ? r.minutes + ' 分钟' : '—'), 'ok', 5000);
-    } catch (e) { toast('提交失败：' + e.message, 'err'); }
+  if (bb) bb.onclick = () => submitAssignment(a, problemId, bb);
+
+  const gr = box.querySelector('[data-act="goReport"]');
+  if (gr) gr.onclick = () => {
+    // 报告页固定到当前实验，学生一进去就能看到"第几版 / 打回原因 / 导出"
+    setView('report');
+    const sel = $('#reportProblem');
+    if (sel) { sel.value = problemId; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    toast('在「本次提交 / 导出」面板里可以查看与修改', 'ok', 4000);
   };
+}
+
+/** 提交（任务 + 作业一起交） */
+async function submitAssignment(a, problemId, btn) {
+  const work = await buildSubmissionPayload(problemId);
+  const hasWork = hasRealWork(work);
+  const cache = subStateCache.get(problemId);
+  const again = !!cache?.submission;
+
+  if (!hasWork) {
+    const ok = await confirmBox('尚未编写内容',
+      '你的代码、原理图、报告都还是空的。\n\n继续只会把任务标记为"已提交"，教师那边看不到任何作业内容。确定吗？', '仅标记完成');
+    if (!ok) return;
+  } else if (again) {
+    const ok = await confirmBox('重新提交',
+      `将用当前内容覆盖第 ${cache.submission.revision} 版，版本号变为第 ${cache.submission.revision + 1} 版。\n\n确定重新提交吗？`, '重新提交');
+    if (!ok) return;
+  }
+
+  if (btn) btn.classList.add('busy');
+  try {
+    const r = await api(`/api/assignments/${a.id}/submit`, { method: 'POST', body: work });
+    subStateCache.delete(problemId);
+    await ensureSubState(problemId);
+    await loadAssignments();
+    renderAssignBanner(problemId);
+    if (r.submission) {
+      toast(`已提交（第 ${r.submission.revision} 版），教师可在「提交批改」里看到`, 'ok', 5000);
+    } else {
+      toast('已提交，本次用时 ' + (r.minutes != null ? r.minutes + ' 分钟' : '—'), 'ok', 5000);
+    }
+  } catch (e) {
+    toast('提交失败：' + e.message, 'err', 6000);
+  } finally {
+    if (btn) btn.classList.remove('busy');
+  }
 }
 
 async function onDetailClick(e) {
