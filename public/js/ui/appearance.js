@@ -9,11 +9,12 @@ import { $, el, toast, modal } from './core.js';
 
 const KEY = 'mculab.appearance';
 /*
- * 按教师要求只保留"科技蓝"一张内置背景（删掉"无"和"图纸"），
- * 想关掉背景把透明度拉到 0 即可；另保留自定义上传。
+ * 两张内置背景是"备选项"：科技蓝、图纸。
+ * 不再提供"无"，想关掉把透明度拉到 0 即可；另外保留自定义上传。
  */
 const PRESETS = [
-  { id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg' }
+  { id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg' },
+  { id: 'blueprint', name: '图纸', url: 'assets/bg-blueprint.jpg' }
 ];
 
 let cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 };
@@ -49,11 +50,35 @@ export function apply() {
     layer.style.backgroundImage = '';
     layer.style.opacity = '0';
     document.body.classList.remove('has-app-bg');
+    document.body.style.removeProperty('--app-bg-url');
     return;
   }
-  layer.style.backgroundImage = `url("${url}")`;
-  layer.style.opacity = String(Math.max(0, Math.min(1, cfg.opacity / 100)));
-  layer.style.filter = cfg.blur ? `blur(${cfg.blur}px)` : 'none';
+  /*
+   * 关键：背景层本身保持**不透明**，用一层白色纱（linear-gradient）来调"浓淡"。
+   * 早先用 layer.opacity 做透明度，Chromium 合成器在半透明固定层上会复用旧纹理，
+   * 表现为半透明面板下透出上一个页面的内容（切到 IDE 能看到实验题目页的鬼影）。
+   * 让这一层不透明，就逼着合成器重新绘制。
+   */
+  const veil = 1 - Math.max(0, Math.min(1, cfg.opacity / 100));
+  layer.style.backgroundColor = '#f7f9fc';
+  layer.style.backgroundImage = `linear-gradient(rgba(255,255,255,${veil.toFixed(3)}), rgba(255,255,255,${veil.toFixed(3)})), url("${url}")`;
+  layer.style.opacity = '1';
+  /*
+   * 同时把背景"贴"进每个面板（background-attachment: fixed 会让各面板共用同一张图，
+   * 视觉上仍是一整块全局背景）。这样面板自身是不透明的，不依赖合成器叠加，
+   * 也就不会再出现"半透明面板透出上一页"的怪象。
+   */
+  document.body.style.setProperty('--app-bg-url', `url("${url}")`);
+  document.body.style.setProperty('--app-bg-veil', veil.toFixed(3));
+  /*
+   * 这两张底图本身非常淡（均值 RGB≈234,237,244），直接铺在磨砂面板后面
+   * 看起来还是白的。这里压一点亮度、提对比与饱和度，纹路（校徽、电路）
+   * 才能透出来；模糊仍由滑块控制。
+   */
+  const blur = cfg.blur ? `blur(${cfg.blur}px) ` : '';
+  // 注意：contrast 会把"比中灰亮"的像素推得更亮（这张图整体 234 左右，加对比反而更白），
+  // 真正有效的是 brightness 压暗 + saturate 提色。
+  layer.style.filter = `${blur}brightness(0.88) saturate(1.6)`;
   document.body.classList.add('has-app-bg');
 }
 

@@ -63,16 +63,24 @@ async function recordPhenomenon(btn) {
   btn.textContent = '● 录制中…';
   if (hint) hint.textContent = '最多 6 秒，建议先让仿真跑起来';
   try {
-    // 40 帧 × 150ms ≈ 6s；每帧约 20~40KB，总量封顶 700KB
-    const frames = await captureSimFrames(40, 150);
+    /*
+     * 时长由学生自选（1~10 秒），按 150ms 一帧换算帧数。
+     * 1 秒 ≈ 7 帧、10 秒 ≈ 67 帧；帧率固定，播放速度才和真实现象一致。
+     */
+    const sec = Math.max(1, Math.min(10, Number($('#recordSec')?.value) || 4));
+    const gap = 150;
+    const count = Math.round((sec * 1000) / gap);
+    if (hint) hint.textContent = `录制 ${sec} 秒（${count} 帧）…`;
+    const frames = await captureSimFrames(count, gap);
     if (frames.length < 2) {
       toast('没抓到画面：请先载入原理图并点「运行」，再录制', 'warn', 5000);
       return;
     }
     state.recordedFrames = frames;
     state.recordedAt = Date.now();
-    toast(`已录制 ${frames.length} 帧（约 ${(frames.length * 0.15).toFixed(1)} 秒），提交时会一起上传`, 'ok', 5000);
-    if (hint) hint.textContent = `已录制 ${frames.length} 帧`;
+    state.recordedSeconds = sec;
+    toast(`已录制 ${sec} 秒（${frames.length} 帧），提交时会一起上传`, 'ok', 5000);
+    if (hint) hint.textContent = `已录制 ${sec} 秒 / ${frames.length} 帧`;
   } finally {
     recording = false;
     btn.classList.remove('busy');

@@ -69,7 +69,7 @@ function evidenceHtml(s) {
         <img class="sim-thumb js-frame" src="${frames[0]}" alt="仿真现象" />
         <div class="row" style="gap:6px;margin:6px 0 0">
           <button class="btn sm js-play" type="button">⏸ 暂停</button>
-          <span class="small muted js-info">第 1 / ${frames.length} 帧 · ${e.framesSource === 'manual' ? '学生手动录制' : '提交时自动抓取'}</span>
+          <span class="small muted js-info">第 1 / ${frames.length} 帧 · ${e.framesSource === 'manual' ? '学生手动录制' + (e.framesSeconds ? '（约 ' + e.framesSeconds + ' 秒）' : '') : '提交时自动抓取'}</span>
         </div>
       </div>`;
   } else if (e.shot) {

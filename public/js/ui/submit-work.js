@@ -117,9 +117,8 @@ export async function buildSubmissionPayload(pid) {
    * 优先用学生手动录的那一段（state.recordedFrames），没有就自动抓 10 帧。
    * 自动抓的这一段正好覆盖流水灯一个完整循环。
    */
-  const frames = (Array.isArray(state.recordedFrames) && state.recordedFrames.length > 1)
-    ? state.recordedFrames.slice(0, 40)
-    : await captureSimFrames(10, 160);
+  const manual = Array.isArray(state.recordedFrames) && state.recordedFrames.length > 1;
+  const frames = manual ? state.recordedFrames.slice(0, 80) : await captureSimFrames(10, 160);
   const comp = {
     ok: state.evidence?.compileOk === true,
     size: state.evidence?.hexSize || 0,
@@ -134,7 +133,8 @@ export async function buildSubmissionPayload(pid) {
     cycles: rt.cycles,
     shot,
     frames,
-    framesSource: (Array.isArray(state.recordedFrames) && state.recordedFrames.length > 1) ? 'manual' : 'auto',
+    framesSource: manual ? 'manual' : 'auto',
+    framesSeconds: manual ? (state.recordedSeconds || Math.round(frames.length * 0.15)) : Math.round(frames.length * 0.16),
     capturedAt: new Date().toLocaleString('sv-SE').replace('T', ' ')
   });
   return payload;

@@ -37,7 +37,7 @@
       <button class="tab-btn" data-auth="teacherReg">教师注册</button>
     </div>
     <form id="loginForm" class="auth-form">
-      <label>账号<input name="username" autocomplete="username" placeholder="教师 teacher / 学生学号" required></label>
+      <label>账号<input name="username" autocomplete="username" placeholder="教师 teacher / 学生自己的账号" required></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="初始密码见教师通知" required></label>
       <label class="inline pwd-show"><input type="checkbox" data-pwd-toggle> 显示密码</label>
       <div class="auth-error" id="authError" role="alert"></div>
@@ -50,7 +50,8 @@
         <label>学号<input name="studentNo" placeholder="教师导入名单中的学号" required></label>
       </div>
       <label>姓名<input name="name" placeholder="真实姓名"></label>
-      <label>登录账号<input name="username" placeholder="建议使用学号" required></label>
+      <label>登录账号<input name="username" placeholder="留空则自动使用学号"></label>
+      <p class="small muted" style="margin:-6px 0 4px">账号可以和学号不同，方便自己记；留空就用学号。</p>
       <label>设置密码<input name="password" type="password" placeholder="至少 6 位" required></label>
       <label class="inline pwd-show"><input type="checkbox" data-pwd-toggle> 显示密码</label>
       <div class="auth-error" id="authError2" role="alert"></div>
@@ -232,6 +233,18 @@
             <button class="btn sm" id="btnStep">单步</button>
             <button class="btn sm" id="btnResetSim">复位</button>
             <span class="sep"></span>
+            <label class="inline" title="录制时长">录制
+              <select id="recordSec" class="input sm">
+                <option value="1">1 秒</option>
+                <option value="2">2 秒</option>
+                <option value="3">3 秒</option>
+                <option value="4" selected>4 秒</option>
+                <option value="5">5 秒</option>
+                <option value="6">6 秒</option>
+                <option value="8">8 秒</option>
+                <option value="10">10 秒</option>
+              </select>
+            </label>
             <button class="btn sm" id="btnRecordSim" title="录制一段仿真现象，提交时随作业一起上传">● 录制现象</button>
             <span class="small muted" id="recordHint"></span>
             <span class="sep"></span>

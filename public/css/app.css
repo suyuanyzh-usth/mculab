@@ -793,14 +793,79 @@ body.has-netbar .auth-wrap { padding-top: 52px; }
 
 /* ---------------------------------------------------------------- 背景层与外观设置 */
 #appBg {
-  position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background-size: cover; background-position: center; background-repeat: no-repeat;
+  /*
+   * 用 z-index:0 + 应用层 z-index:1 的常规"背景层"写法，不用负 z-index。
+   * 负 z-index 的固定层在部分 Chromium 合成路径下会拿到"过期的背景纹理"，
+   * 表现为半透明面板下透出上一个页面的内容（无头截图里能稳定复现）。
+   */
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  /* 两层：第一层是白色纱（调浓淡），第二层是图；元素整体保持不透明 */
+  background-size: cover, cover; background-position: center, center; background-repeat: no-repeat, no-repeat;
+  background-color: #f7f9fc;
   opacity: 0; transition: opacity .2s, filter .2s;
 }
-body.has-app-bg { background: transparent; }
-/* 开背景时面板半透明，既能看到底图又不影响读代码 */
+body.has-app-bg #appView,
+body.has-app-bg #authView { position: relative; z-index: 1; }
+/*
+ * 开背景时：只让**最外层 .panel** 提供一层磨砂白，内部容器一律透明。
+ *
+ * 坑：如果面板、.ide-main、.CodeMirror 各自都设 0.6~0.74 的半透明白，
+ * 三层叠起来不透明度是 1-(0.4×0.4×0.26)≈0.96，看起来就是纯白 —— 背景照样被挡住。
+ * 所以只能有一层负责"磨砂"，其余透明。
+ */
 body.has-app-bg .panel,
-body.has-app-bg .topbar { background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(2px); }
+body.has-app-bg .topbar,
+body.has-app-bg .canvas-wrap,
+body.has-app-bg .report-preview,
+body.has-app-bg .table-wrap {
+  /*
+   * 只用半透明白，不用 backdrop-filter：
+   * ① 大面积 backdrop-filter 很吃性能（100 个学生同时开仿真时明显）；
+   * ② 无头截图里它会把"切换前的画面"当成背景采样，出现上一页的鬼影。
+   * 背景本身的模糊由外观设置里的"模糊"滑块控制，够用。
+   */
+  /*
+   * 白纱 + 背景图一起铺在容器上，background-attachment:fixed 让各容器共用同一个底，
+   * 看起来仍是一整张全局背景，但**容器自身不透明**，不依赖分层叠加。
+   */
+  background-image: linear-gradient(rgba(255,255,255,var(--app-bg-veil, .45)), rgba(255,255,255,var(--app-bg-veil, .45))), var(--app-bg-url, none) !important;
+  background-size: cover, cover !important;
+  background-position: center, center !important;
+  background-attachment: fixed, fixed !important;
+  background-repeat: no-repeat, no-repeat !important;
+}
+body.has-app-bg .ide-main,
+body.has-app-bg .ide-tree,
+body.has-app-bg .ide-side,
+body.has-app-bg .tree-body,
+body.has-app-bg .CodeMirror,
+body.has-app-bg .CodeMirror-gutters,
+body.has-app-bg .canvas-wrap,
+body.has-app-bg .sim-stage,
+body.has-app-bg .scope-wrap,
+body.has-app-bg .report-editor,
+body.has-app-bg .report-preview,
+body.has-app-bg .table-wrap,
+body.has-app-bg .data-table,
+body.has-app-bg .stat-card,
+body.has-app-bg .stat-cards,
+body.has-app-bg .teach-nav,
+body.has-app-bg .assign-banner,
+body.has-app-bg .empty-blue,
+body.has-app-bg .canvas-empty,
+body.has-app-bg .ide-empty {
+  background: transparent !important;
+}
+/* 控制台保持深色（代码错误需要高对比），但半透明让背景透一点点 */
+body.has-app-bg .console {
+  background: rgba(24, 28, 36, 0.82) !important;
+}
+/* 弹窗要保证可读性，只轻微透 */
+body.has-app-bg .modal-box {
+  background: rgba(255, 255, 255, 0.94) !important;
+}
+body.has-app-bg .canvas-wrap svg,
+body.has-app-bg .sim-stage svg { background: transparent; }
 .bg-picker { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 .bg-item {
   border: 2px solid var(--border); background: none; border-radius: 10px; padding: 4px;

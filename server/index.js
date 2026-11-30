@@ -300,13 +300,18 @@ route('POST', '/api/auth/change-password', async (req, res) => {
 /* 学生注册：仅当教师已导入其学号+班级时才允许 */
 route('POST', '/api/auth/register', async (req, res) => {
   const b = await readJSON(req);
-  const uname = normKey(b.username);
-  const no = normKey(b.studentNo);
-  const cls = normKey(b.className);
   const name = String(b.name || '').trim();
   const pwd = String(b.password || '');
+  const no = normKey(b.studentNo);
+  const cls = normKey(b.className);
+  /*
+   * 账号留空 → 直接用学号。学生很容易把"账号"和"学号"搞混，
+   * 与其在登录框里写"学生学号"造成误解，不如注册时默认账号=学号，
+   * 想自定义也可以填。
+   */
+  const uname = normKey(b.username) || no;
 
-  if (!uname) return sendJSON(res, 400, { error: '请填写登录账号' });
+  if (!uname) return sendJSON(res, 400, { error: '请填写登录账号（或填写学号，系统会用学号当账号）' });
   if (pwd.length < 6) return sendJSON(res, 400, { error: '密码至少 6 位' });
   if (!settingOn('allow_self_register', true)) {
     return sendJSON(res, 403, { error: '教师已关闭自助注册，请使用教师下发的账号密码登录。' });

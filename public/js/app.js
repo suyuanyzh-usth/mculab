@@ -176,7 +176,7 @@ function applySiteInfo(info) {
     }
     // 不要求学号时，"登录账号建议用学号"这句就不成立了，换个说法
     const unameInp = regForm.querySelector('input[name=username]');
-    if (unameInp) unameInp.placeholder = needNo ? '建议使用学号' : '自己设一个（如姓名拼音）';
+    if (unameInp) unameInp.placeholder = needNo ? '留空则自动使用学号' : '自己设一个（如姓名拼音）';
     const hint = regForm.querySelector('.hint');
     if (hint) {
       hint.innerHTML = !allow
