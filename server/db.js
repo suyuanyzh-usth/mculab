@@ -261,6 +261,9 @@ export class DB {
       comment       TEXT DEFAULT '',
       graded_at     TEXT,
       graded_by     INTEGER,
+      status        TEXT DEFAULT 'submitted',   -- submitted | graded | returned
+      returned_at   TEXT,
+      return_reason TEXT DEFAULT '',
       UNIQUE(user_id, problem_id)
     );
     CREATE INDEX IF NOT EXISTS idx_submissions_problem ON submissions(problem_id);
@@ -273,6 +276,9 @@ export class DB {
     this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
+    this.ensureColumn('submissions', 'status', "TEXT DEFAULT 'submitted'");
+    this.ensureColumn('submissions', 'returned_at', 'TEXT');
+    this.ensureColumn('submissions', 'return_reason', "TEXT DEFAULT ''");
   }
 
   /** 表里缺这一列就加上（幂等） */
@@ -303,7 +309,8 @@ export class DB {
     const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
     const exist = this.getSubmission(userId, pid);
     if (exist) {
-      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, revision=revision+1, updated_at=? WHERE id=?`)
+      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?,
+        revision=revision+1, updated_at=?, status='submitted', returned_at=NULL WHERE id=?`)
         .run(code, files, schematic, report, at, exist.id);
       return { row: this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(exist.id), created: false };
     }
@@ -320,9 +327,21 @@ export class DB {
       : this.sql.prepare(base + ' ORDER BY s.updated_at DESC').all();
   }
   gradeSubmission(id, { score, comment, teacherId }) {
-    this.sql.prepare('UPDATE submissions SET score=?, comment=?, graded_at=?, graded_by=? WHERE id=?')
+    this.sql.prepare("UPDATE submissions SET score=?, comment=?, graded_at=?, graded_by=?, status='graded' WHERE id=?")
       .run(score == null ? null : Number(score), String(comment || ''),
         new Date().toLocaleString('sv-SE').replace('T', ' '), teacherId, Number(id));
+    return this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(Number(id));
+  }
+
+  /**
+   * 教师打回：不清空学生提交的内容，只把状态改成 returned 并记下原因。
+   * 打回之后学生可以继续修改（即使教师已经关闭"重复提交"——
+   * 打回本身就是教师主动要求修改，不该被策略挡住）。
+   */
+  returnSubmission(id, { reason, teacherId }) {
+    this.sql.prepare(`UPDATE submissions SET status='returned', return_reason=?, returned_at=?, graded_by=?
+      WHERE id=?`)
+      .run(String(reason || ''), new Date().toLocaleString('sv-SE').replace('T', ' '), teacherId, Number(id));
     return this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(Number(id));
   }
 

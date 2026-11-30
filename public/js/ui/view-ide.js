@@ -11,6 +11,7 @@
  * 工程保存在 localStorage（按 实验id / scratch 分开），刷新页面不丢。
  */
 import { $, $$, el, api, state, toast, bus, esc, setView } from './core.js';
+import { exportCodeZip, exportText } from './exports.js';
 
 let cm = null;
 let lastErrors = [];
@@ -64,6 +65,16 @@ export function init() {
     applyCode(openedProblem.starter || '', openedProblem.id + '.c', openedProblem);
   });
   $('#btnLoadHexFile').addEventListener('click', () => $('#hexFileInput').click());
+  const bZip = $('#btnExportZip');
+  if (bZip) bZip.addEventListener('click', () => {
+    if (!PROJ) return;
+    const files = PROJ.files.filter(f => (f.content || '').trim() || f.name);
+    if (!files.length) return toast('工程里还没有文件', 'warn');
+    try {
+      exportCodeZip(files.map(f => ({ name: f.name, content: f.content || '' })), PROJ.name || 'project');
+      toast('已导出 ' + files.length + ' 个文件', 'ok');
+    } catch (e) { toast('导出失败：' + e.message, 'err'); }
+  });
   $('#hexFileInput').addEventListener('change', onHexFile);
 
   /* 右上角：选择实验项目 */
@@ -309,6 +320,9 @@ function fileRow(file, idx, level = 3) {
       class: 'tree-act', title: '重命名', dataset: { act: 'rename', idx: String(idx) }, text: '✎'
     }),
     el('span', {
+      class: 'tree-act', title: '下载这个文件（.c/.h）', dataset: { act: 'dl', idx: String(idx) }, text: '⭳'
+    }),
+    el('span', {
       class: 'tree-act danger', title: '删除文件', dataset: { act: 'del', idx: String(idx) }, text: '✕'
     })
   ]);
@@ -386,6 +400,7 @@ function onTreeClick(e) {
     const idx = Number(act.dataset.idx);
     if (act.dataset.act === 'rename') renameFile(idx);
     if (act.dataset.act === 'del') delFile(idx);
+    if (act.dataset.act === 'dl') downloadFile(idx);
     return;
   }
   const node = e.target.closest('.tree-node');
@@ -447,6 +462,16 @@ function addFile(ext) {
   state.files = PROJ.files;
   openFile(PROJ.files.length - 1);
   toast('已新建 ' + fname, 'ok');
+}
+
+/** 单独下载一个 .c / .h（学生常要把它贴进 Word 或交给老师） */
+function downloadFile(idx) {
+  const f = PROJ?.files[idx];
+  if (!f) return;
+  const content = (idx === PROJ.active) ? cm.getValue() : (f.content || '');
+  const mime = /\.h$/i.test(f.name) ? 'text/x-chdr;charset=utf-8' : 'text/x-csrc;charset=utf-8';
+  exportText(f.name, content, mime);
+  toast('已下载 ' + f.name, 'ok');
 }
 
 function renameFile(idx) {

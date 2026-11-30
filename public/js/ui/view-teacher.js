@@ -184,23 +184,57 @@ function renderSubmissions() {
       <span class="small muted">${subPolicy.allowResubmit ? (subPolicy.maxResubmit > 0 ? `允许修改，最多 ${subPolicy.maxResubmit} 次` : '允许无限次修改') : '已关闭修改'}</span>
     </div>
     <table class="data-table">
-      <thead><tr><th>学生</th><th>班级</th><th>实验</th><th>版本</th><th>更新时间</th><th>分数</th><th>操作</th></tr></thead>
+      <thead><tr><th>学生</th><th>班级</th><th>实验</th><th>版本</th><th>状态</th><th>更新时间</th><th>分数</th><th>操作</th></tr></thead>
       <tbody>${subs.map(s => `
         <tr>
           <td>${esc(s.name || s.username)}${s.studentNo ? '<span class="muted small"> · ' + esc(s.studentNo) + '</span>' : ''}</td>
           <td class="small">${esc(s.className || '')}</td>
           <td class="small">${esc(problemTitle(s.problemId))}</td>
           <td class="num">第 ${s.revision} 版</td>
+          <td class="small">${subStatusTag(s)}</td>
           <td class="small">${esc(s.updatedAt || s.submittedAt || '')}</td>
           <td class="num">${s.score != null ? s.score : '<span class="muted">—</span>'}</td>
           <td>
             <button class="btn sm" data-subview="${s.id}">查看</button>
-            <button class="btn sm" data-subgrade="${s.id}">${s.gradedAt ? '重新评分' : '评分'}</button>
+            <button class="btn sm" data-subgrade="${s.id}">${s.gradedAt ? '改分' : '评分'}</button>
+            <button class="btn sm ghost" data-subreturn="${s.id}">打回</button>
           </td>
         </tr>`).join('')}</tbody>
     </table>`;
   box.querySelectorAll('[data-subview]').forEach(b => b.addEventListener('click', () => viewSubmission(Number(b.dataset.subview))));
   box.querySelectorAll('[data-subgrade]').forEach(b => b.addEventListener('click', () => gradeSubmission(Number(b.dataset.subgrade))));
+  box.querySelectorAll('[data-subreturn]').forEach(b => b.addEventListener('click', () => returnSubmission(Number(b.dataset.subreturn))));
+}
+
+function subStatusTag(s) {
+  const st = s.status || (s.gradedAt ? 'graded' : 'submitted');
+  if (st === 'returned') return '<span class="tag warn" title="已打回，等待学生修改">已打回</span>';
+  if (st === 'graded') return '<span class="tag basic">已批阅</span>';
+  return '<span class="tag">待批</span>';
+}
+
+/** 打回：不删内容，只记原因，学生端立刻看到并可改 */
+async function returnSubmission(id) {
+  const wrap = el('div', { class: 'props-form' });
+  const ta = el('textarea', { class: 'code-edit', rows: 4, placeholder: '例如：延时太短看不出流动，请把 delay_ms(200) 调大并说明原因' });
+  wrap.append(
+    el('p', { class: 'small muted', text: '打回后学生可以继续修改并重新提交（不受"修改次数"限制）。请写清楚要改什么。' }),
+    ta
+  );
+  modal('打回给学生修改', wrap, [
+    { label: '取消' },
+    {
+      label: '确定打回', primary: true, onClick: async () => {
+        const reason = ta.value.trim();
+        if (!reason) { toast('请填写打回原因', 'warn'); return false; }
+        try {
+          await api(`/api/teacher/submissions/${id}/return`, { method: 'POST', body: { reason } });
+          toast('已打回，学生端可见', 'ok');
+          await loadSubmissions();
+        } catch (e) { toast(e.message, 'err'); return false; }
+      }
+    }
+  ]);
 }
 
 function problemTitle(id) {
@@ -220,7 +254,8 @@ async function viewSubmission(id) {
     try { sch = s.schematic ? JSON.parse(s.schematic) : null; } catch { sch = null; }
     wrap.innerHTML = `
       <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
-      <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.gradedAt ? ' · 已批阅' : ''}</p>
+      <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
+      ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
       <h3>代码（${files.length || 1} 个文件）</h3>
       ${(files.length ? files : [{ name: '主文件', content: s.code || '' }]).map(f => `
         <div class="small"><b>${esc(f.name)}</b></div>

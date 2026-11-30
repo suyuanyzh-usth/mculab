@@ -196,23 +196,28 @@ function renderSubmission() {
   const p = selectedProblem();
   if (!box || !p) return;
   const s = subState.submission, pol = subState.policy;
+  const st = s?.status || (s ? 'submitted' : '');
   const revText = !s ? '<span class="tag">尚未提交</span>'
-    : s.graded_at ? `<span class="tag basic">已批阅${s.score != null ? ' · ' + s.score + ' 分' : ''}</span>`
-      : `<span class="tag basic">已提交（第 ${s.revision} 版）</span>`;
+    : st === 'returned' ? '<span class="tag warn">已打回，待修改</span>'
+      : st === 'graded' ? `<span class="tag basic">已批阅${s.score != null ? ' · ' + s.score + ' 分' : ''}</span>`
+        : `<span class="tag basic">已提交（第 ${s.revision} 版）</span>`;
   const time = s ? `<div class="muted">最后提交：${esc(s.updated_at || s.submitted_at || '')}</div>` : '';
   let policyText = '';
-  if (!pol.allowResubmit) policyText = '教师已关闭重复提交：提交后不能再改。';
+  if (st === 'returned') policyText = '教师已打回，修改后重新提交即可（打回不受次数限制）。';
+  else if (st === 'graded') policyText = '已批阅，提交已锁定。如需修改请联系教师打回。';
+  else if (!pol.allowResubmit) policyText = '教师已关闭重复提交：提交后不能再改。';
   else if (pol.maxResubmit > 0) policyText = `最多可修改 ${pol.maxResubmit} 次` + (s ? `，还剩 ${Math.max(0, pol.maxResubmit - (s.revision - 1))} 次` : '');
   else policyText = '允许修改，次数不限';
 
   box.innerHTML = `
     <div class="row wrap" style="gap:6px;align-items:center">${revText}</div>
     ${time}
+    ${st === 'returned' && s.returnReason ? `<div class="diag-item err" style="margin-top:6px"><b>教师打回原因</b>${esc(s.returnReason)}</div>` : ''}
     ${s && s.comment ? `<div class="diag-item ok" style="margin-top:6px"><b>教师评语</b>${esc(s.comment)}</div>` : ''}
     <div class="small muted" style="margin-top:6px">${esc(policyText)}</div>
     <div class="row wrap" style="gap:6px;margin-top:8px">
       <button class="btn primary sm" data-sub="submit" ${subState.canEdit ? '' : 'disabled'}>
-        ${s ? '更新提交' : '提交本次实验'}
+        ${st === 'returned' ? '修改后重新提交' : s ? '更新提交' : '提交本次实验'}
       </button>
       ${s ? '<button class="btn sm" data-sub="view">查看已提交内容</button>' : ''}
     </div>

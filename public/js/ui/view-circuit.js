@@ -120,8 +120,11 @@ export function init() {
     presetEdit = { problemId, title: p.title };
     state.circuitProblem = problemId;
     focusPreset(problemId, p.preset);
-    const ok = p.presetData ? loadPresetData(p.presetData) : (PRESETS[p.preset] ? loadPreset(p.preset, true) : false);
-    if (!ok) showEmptyCanvas();
+    const loaded = p.presetData
+      ? loadPresetData(p.presetData)
+      : (PRESETS[p.preset] ? loadPreset(p.preset, true) : false);
+    // 用"画布上到底有没有元件"兜底判断，别只信返回值
+    if (!loaded || !sch.parts.length) showEmptyCanvas();
     const bar = $('#presetEditBar');
     if (bar) {
       bar.classList.remove('hidden');
@@ -1104,7 +1107,7 @@ function onKey(e) {
 /* ================================================================ 预设 / 存取 */
 function loadPreset(name, silent = false) {
   const s = PRESETS[name]?.();
-  if (!s) return;
+  if (!s) return false;
   sch.parts = s.parts; sch.wires = s.wires;
   sch.sel.clear(); sch.pendingWire = null;
   sch.refresh();
@@ -1114,6 +1117,7 @@ function loadPreset(name, silent = false) {
   if (sel) sel.disabled = false;
   hint('点击元件可选中（蓝色虚线框），拖动可移动；按住鼠标滚轮拖拽可平移画布；在空白处拖出方框可框选多个元件。');
   if (!silent) toast('已载入预设电路：' + ($('#presetSelect option[value="' + name + '"]')?.textContent || name), 'ok');
+  return true;   // 调用方要靠它判断成败（曾经漏写，导致"刚载入就被当成失败清空"）
 }
 
 async function saveSketch() {

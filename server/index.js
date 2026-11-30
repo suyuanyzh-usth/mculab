@@ -916,13 +916,25 @@ route('GET', '/api/submissions/:problemId', async (req, res, params) => {
     ? null
     : db.getSubmission(u.id, pid);
   const revisions = row ? row.revision : 0;
-  const canEdit = !row ? true : (pol.allowResubmit && (pol.maxResubmit === 0 || revisions <= pol.maxResubmit));
+  /*
+   * 能不能改，按优先级判定：
+   *   · 没交过 → 当然能交；
+   *   · 教师打回 → 能改（打回就是让学生改的，不受"关闭修改/次数上限"限制）；
+   *   · 已批阅   → 不能改（要改得教师先打回）；
+   *   · 其余     → 看策略（允许修改 + 次数上限）。
+   */
+  const st = row ? (row.status || 'submitted') : '';
+  const canEdit = !row ? true
+    : st === 'returned' ? true
+      : st === 'graded' ? false
+        : (pol.allowResubmit && (pol.maxResubmit === 0 || revisions <= pol.maxResubmit));
   const remain = pol.maxResubmit === 0 ? -1 : Math.max(0, pol.maxResubmit - Math.max(0, revisions - 1));
   sendJSON(res, 200, {
     submission: row ? {
       id: row.id, revision: row.revision, code: row.code, files: row.files, schematic: row.schematic,
       report: row.report, submittedAt: row.submitted_at, updatedAt: row.updated_at,
-      score: row.score, comment: row.comment, gradedAt: row.graded_at
+      score: row.score, comment: row.comment, gradedAt: row.graded_at,
+      status: st, returnedAt: row.returned_at, returnReason: row.return_reason || ''
     } : null,
     policy: pol, canEdit, remain
   });
@@ -938,11 +950,20 @@ route('POST', '/api/submissions/:problemId', async (req, res, params) => {
   const pol = submissionPolicy();
   const exist = db.getSubmission(u.id, pid);
   if (exist) {
-    if (!pol.allowResubmit) return sendJSON(res, 409, { error: '教师已关闭重复提交，本次提交不能再修改。如需重交请联系教师。' });
-    if (pol.maxResubmit > 0 && exist.revision > pol.maxResubmit) {
+    const st = exist.status || 'submitted';
+    /*
+     * 打回（returned）优先于一切策略：教师明确要求改，就必须让学生交得上，
+     * 哪怕后台关掉了"允许修改"或把次数用完。
+     */
+    if (st === 'returned') {
+      // 放行
+    } else if (st === 'graded' || exist.graded_at) {
+      return sendJSON(res, 409, { error: '教师已批阅，本次提交已锁定。如需修改请联系教师打回。' });
+    } else if (!pol.allowResubmit) {
+      return sendJSON(res, 409, { error: '教师已关闭重复提交，本次提交不能再修改。如需重交请联系教师。' });
+    } else if (pol.maxResubmit > 0 && exist.revision > pol.maxResubmit) {
       return sendJSON(res, 409, { error: `最多允许修改 ${pol.maxResubmit} 次，你已提交 ${exist.revision} 次，不能再改了。` });
     }
-    if (exist.graded_at) return sendJSON(res, 409, { error: '教师已批阅，本次提交锁定。' });
   }
   const code = String(b.code || '').slice(0, 200000);
   const report = String(b.report || '').slice(0, 200000);
@@ -966,6 +987,7 @@ route('GET', '/api/teacher/submissions', async (req, res) => {
       username: r.username, name: r.name, className: r.class_name, studentNo: r.student_no,
       revision: r.revision, submittedAt: r.submitted_at, updatedAt: r.updated_at,
       score: r.score, comment: r.comment, gradedAt: r.graded_at,
+      status: r.status || 'submitted', returnReason: r.return_reason || '', returnedAt: r.returned_at,
       hasCode: !!String(r.code || '').trim(), hasReport: !!String(r.report || '').trim(),
       hasSchematic: !!String(r.schematic || '').trim()
     })),
@@ -987,6 +1009,19 @@ route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
       submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment
     }
   });
+});
+
+/** 教师：打回给学生修改（可写原因，学生端会看到） */
+route('POST', '/api/teacher/submissions/:id/return', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const row = db.sql.prepare('SELECT * FROM submissions WHERE id=?').get(Number(params.id));
+  if (!row) return sendJSON(res, 404, { error: '提交不存在' });
+  const reason = String(b.reason || '').slice(0, 1000);
+  if (!reason.trim()) return sendJSON(res, 400, { error: '请填写打回原因，学生需要知道要改什么' });
+  const r = db.returnSubmission(params.id, { reason, teacherId: u.id });
+  db.logEvent(u.id, 'submission_return', { id: params.id, reason: reason.slice(0, 200) });
+  sendJSON(res, 200, { ok: true, submission: { id: r.id, status: r.status, returnReason: r.return_reason, returnedAt: r.returned_at } });
 });
 
 /** 教师：评分 / 评语 */
