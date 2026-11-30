@@ -19,9 +19,24 @@ const KEY = 'mculab.appearance';
  * 文件名带版本后缀是有意的：之前同名的图片被浏览器/SW 缓存住，
  * 换成新图后缩略图仍显示旧图（"图纸"一直是张深色截图，就是这么来的）。
  */
+/*
+ * 两张内置背景（用户指定）。它们本身都很淡（均值都在 234~242），
+ * 单靠原图在缩略图或加了模糊之后几乎分不出来，所以这里给每张配一个
+ * 渲染滤镜，把各自的调性拉开：科技蓝更蓝、高级灰更中性。
+ */
 const PRESETS = [
-  { id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg' },
-  { id: 'gray', name: '高级灰', url: 'assets/bg-gray.jpg' }
+  {
+    id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg', accent: '#2f6fdb',
+    filter: 'saturate(2.3) brightness(.95)',
+    // 半透明覆盖层用"淡蓝"而不是白：这样即使把模糊拉到 14px、只看得到一片色块，
+    // 科技蓝也还是蓝的，不会和高级灰混淆。
+    veil: [208, 224, 250]
+  },
+  {
+    id: 'gray', name: '高级灰', url: 'assets/bg-gray.jpg', accent: '#7a838f',
+    filter: 'saturate(.55) brightness(1.02)',
+    veil: [232, 232, 230]
+  }
 ];
 
 let cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 };
@@ -70,8 +85,10 @@ export function apply() {
    * 让这一层不透明，就逼着合成器重新绘制。
    */
   const veil = 1 - Math.max(0, Math.min(1, cfg.opacity / 100));
+  const preset = PRESETS.find(p => p.id === cfg.bg);
+  const [vr, vg, vb] = preset?.veil || [255, 255, 255];
   layer.style.backgroundColor = '#f7f9fc';
-  layer.style.backgroundImage = `linear-gradient(rgba(255,255,255,${veil.toFixed(3)}), rgba(255,255,255,${veil.toFixed(3)})), url("${url}")`;
+  layer.style.backgroundImage = `linear-gradient(rgba(${vr},${vg},${vb},${veil.toFixed(3)}), rgba(${vr},${vg},${vb},${veil.toFixed(3)})), url("${url}")`;
   layer.style.opacity = '1';
   /*
    * 同时把背景"贴"进每个面板（background-attachment: fixed 会让各面板共用同一张图，
@@ -86,9 +103,13 @@ export function apply() {
    * 才能透出来；模糊仍由滑块控制。
    */
   const blur = cfg.blur ? `blur(${cfg.blur}px) ` : '';
-  // 注意：contrast 会把"比中灰亮"的像素推得更亮（这张图整体 234 左右，加对比反而更白），
-  // 真正有效的是 brightness 压暗 + saturate 提色。
-  layer.style.filter = `${blur}brightness(0.88) saturate(1.6)`;
+  /*
+   * 注意：contrast 会把"比中灰亮"的像素推得更亮（底图均值 234 左右，加对比反而更白），
+   * 有效的是 brightness 压暗 + saturate 提色。
+   * 每张图用各自的滤镜：科技蓝提饱和到 2.3（否则就是一盘灰白），
+   * 高级灰反而降饱和，保持"图纸"的中性感 —— 这样两张一眼能分开。
+   */
+  layer.style.filter = `${blur}${preset?.filter || 'brightness(0.92) saturate(1.2)'}`;
   document.body.classList.add('has-app-bg');
 }
 
@@ -105,11 +126,11 @@ export function openAppearance() {
         type: 'button',
         dataset: { bg: p.id }
       }, [
-        el('span', {
-          class: 'bg-thumb',
-          style: p.url ? `background-image:url("${p.url}");background-size:118%;background-position:8% 92%` : '',
-          text: p.url ? '' : '无'
-        }),
+        el('span', { class: 'bg-thumb', style: p.accent ? `--accent:${p.accent}` : '' }, [
+          // 用 <img> 而不是 background：background 的 cover 会把整幅图裁成一条，
+          // 两张图的区别恰好都在边缘（图框 / 走线），一裁就看不出来了。
+          p.url ? el('img', { src: p.url, alt: p.name, loading: 'lazy' }) : el('span', { class: 'bg-none', text: '无' })
+        ]),
         el('span', { class: 'bg-name', text: p.name })
       ]);
       item.addEventListener('click', () => { cfg.bg = p.id; renderPicker(); live(); });

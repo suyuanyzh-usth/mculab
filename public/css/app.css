@@ -870,15 +870,17 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 .bg-item.active { border-color: var(--primary); }
 .bg-thumb {
   /*
-   * 缩略图必须能看出两张图的区别：
-   * 原来的 center/cover 只截到中间的校徽，科技蓝和高级灰看起来一模一样。
-   * 改成"整幅缩进 + 居左下"，左下角正是两者差异最大的地方
-   * （科技蓝是蓝色走线，高级灰是图框 + 芯片插画）。
+   * 缩略图整幅显示（object-fit: contain），并加一条预设主色条。
+   * 之前用 background cover 只截到中间的校徽，两张图看起来一模一样；
+   * 现在缩略图里能看到：科技蓝的走线 / 高级灰的图框，加上底部色条区分。
    */
-  width: 128px; height: 78px; border-radius: 6px; background: #eef1f6 center/cover no-repeat;
+  width: 128px; height: 78px; border-radius: 6px; background: #eef1f6;
   display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
-  box-shadow: inset 0 0 0 1px rgba(0,0,0,.06);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); overflow: hidden; position: relative;
+  border-bottom: 3px solid var(--accent, transparent);
 }
+.bg-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.bg-thumb .bg-none { font-size: 12px; color: var(--muted); }
 .bg-name { font-size: 12px; color: var(--text); }
 .range { flex: 1; }
 
