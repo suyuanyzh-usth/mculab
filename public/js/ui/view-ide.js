@@ -10,7 +10,7 @@
  *
  * 工程保存在 localStorage（按 实验id / scratch 分开），刷新页面不丢。
  */
-import { $, $$, el, api, state, toast, bus, esc, setView } from './core.js';
+import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox } from './core.js';
 import { exportCodeZip, exportText } from './exports.js';
 
 let cm = null;
@@ -53,15 +53,18 @@ export function init() {
     state.code = f.content;
     state.dirty = true;
     schedulePersist();
-    // 函数列表来自当前文件，代码一改行号就变
-    renderTree();
+    // 函数列表来自当前文件，代码一改行号就变；但每敲一个字就重建整棵树太重，
+    // 这里做个短防抖（打字停下来才重排）
+    scheduleTreeRefresh();
   });
 
   $('#btnCompile').addEventListener('click', doCompile);
   $('#btnDownloadHex').addEventListener('click', downloadHex);
-  $('#btnNewFromStarter').addEventListener('click', () => {
+  $('#btnNewFromStarter').addEventListener('click', async () => {
     if (!openedProblem) return toast('当前是自由练习工程；如需起始代码，请先在右上角选择实验项目', 'warn');
-    if (!confirm('用「' + openedProblem.title + '」的起始代码重建工程？当前工程里的文件会被替换。')) return;
+    const ok = await confirmBox('载入起始代码',
+      `用「${openedProblem.title}」的起始代码重建工程？当前工程里的文件会被替换。`, '重建工程');
+    if (!ok) return;
     applyCode(openedProblem.starter || '', openedProblem.id + '.c', openedProblem);
   });
   $('#btnLoadHexFile').addEventListener('click', () => $('#hexFileInput').click());
@@ -80,14 +83,15 @@ export function init() {
   /* 右上角：选择实验项目 */
   const psel = $('#ideProblemSelect');
   if (psel) {
-    psel.addEventListener('change', (e) => {
+    psel.addEventListener('change', async (e) => {
       const id = e.target.value;
       if (!id) return;
       const p = state.problems.find(x => x.id === id);
       if (!p) return;
-      if (state.dirty && !confirm('当前工程有未保存的改动，切换实验会换成该实验的起始代码。继续？')) {
-        e.target.value = openedProblem?.id || '';
-        return;
+      if (state.dirty) {
+        const ok = await confirmBox('切换实验项目',
+          `当前工程还有未保存的改动。切换会载入「${p.title}」的起始代码，当前这份工程仍保存在本地（切回来就能看到）。继续？`, '切换');
+        if (!ok) { e.target.value = openedProblem?.id || ''; return; }
       }
       state.problem = p;
       applyCode(p.starter || '', p.id + '.c', p);
@@ -136,7 +140,17 @@ export function init() {
 }
 
 export function show() {
-  setTimeout(() => { if (cm) cm.refresh(); }, 20);
+  /*
+   * CodeMirror 在 display:none 的容器里量不到尺寸，切回来时必须重排，
+   * 而且一次不一定够（页面刚导航过来、字体还没加载完时仍会是空白）。
+   * 连排三次：立刻 / 下一帧 / 60ms 后，代价可忽略。
+   */
+  if (cm) {
+    cm.refresh();
+    requestAnimationFrame(() => cm.refresh());
+    setTimeout(() => cm.refresh(), 60);
+    setTimeout(() => cm.refresh(), 220);
+  }
   fillProblemSelect();
   renderTree();
 }
@@ -196,6 +210,12 @@ function persist() {
     if (pid) localStorage.setItem('mculab.code.' + pid, PROJ.files[PROJ.active]?.content || '');
   } catch { /* 忽略配额错误 */ }
 }
+let treeTimer = 0;
+function scheduleTreeRefresh() {
+  clearTimeout(treeTimer);
+  treeTimer = setTimeout(() => { if (PROJ) renderTree(); }, 180);
+}
+
 function schedulePersist() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(persist, 700);
@@ -234,13 +254,15 @@ function safeName(name, ext) {
  * 工程级缓存已经存在（mculab.proj.*），这里只处理"上一版单文件草稿"的迁移，
  * 避免学生升级后以为代码丢了。
  */
-function offerDraft(p) {
+async function offerDraft(p) {
   let draft = '';
   try { draft = localStorage.getItem('mculab.code.' + p.id) || ''; } catch { }
   if (!draft.trim() || draft === (p.starter || '')) return;
   const cur = PROJ.files[PROJ.active]?.content || '';
   if (draft === cur) return;
-  if (!confirm('本地存有「' + p.title + '」上次的代码草稿，要恢复吗？\n（取消则保留刚载入的起始代码）')) return;
+  const ok = await confirmBox('发现本地草稿',
+    `本地存有「${p.title}」上次的代码草稿，要恢复吗？取消则保留刚载入的起始代码。`, '恢复草稿');
+  if (!ok) return;
   PROJ.files[PROJ.active].content = draft;
   cm.setValue(draft);
   persist();
@@ -250,6 +272,20 @@ function offerDraft(p) {
 /* ================================================================ 项目树 */
 function parseSource(code) {
   const lines = code.split('\n');
+  // 一次扫描算好每行起始处的大括号深度（原来对每一行都从头数一遍，是 O(n²)）
+  const depth = new Array(lines.length);
+  {
+    let d = 0, inC = false;
+    for (let i = 0; i < lines.length; i++) {
+      depth[i] = d;
+      let line = lines[i];
+      if (inC) { const e = line.indexOf('*/'); if (e < 0) continue; line = line.slice(e + 2); inC = false; }
+      line = line.replace(/\/\*.*?\*\//g, '');
+      if (line.includes('/*')) { inC = true; line = line.slice(0, line.indexOf('/*')); }
+      line = line.replace(/\/\/.*$/, '');
+      for (const ch of line) { if (ch === '{') d++; else if (ch === '}') d--; }
+    }
+  }
   const funcs = [], incs = [], macros = [], globals = [];
   const fnRe = /^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*\(([^;{}]*)\)\s*\{?\s*$/;
   const kw = /^(if|for|while|switch|return|else|do|sizeof|case)\b/;
@@ -271,22 +307,12 @@ function parseSource(code) {
     if ((m = t.match(/^#\s*define\s+([A-Za-z_]\w*)/))) { macros.push({ name: m[1], line: i + 1 }); return; }
     if (t.startsWith('#')) return;
     if ((m = t.match(fnRe)) && !kw.test(m[1])) { funcs.push({ name: m[1], line: i + 1, args: (m[2] || '').trim() }); return; }
-    if (/;$/.test(t) && !/[{}]/.test(t.slice(0, -1)) && depthAt(lines, i) === 0) {
+    if (/;$/.test(t) && !/[{}]/.test(t.slice(0, -1)) && depth[i] === 0) {
       const g = t.match(/^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=.*)?;$/);
       if (g && !kw.test(g[1])) globals.push({ name: g[1], line: i + 1, arr: !!g[2] });
     }
   });
   return { lines: lines.length, funcs, incs, macros, globals };
-}
-function depthAt(lines, n) {
-  let d = 0;
-  for (let i = 0; i < n; i++) {
-    for (const ch of lines[i].replace(/\/\/.*$/, '')) {
-      if (ch === '{') d++;
-      else if (ch === '}') d--;
-    }
-  }
-  return d;
 }
 function shortArgs(a) {
   if (!a || a === 'void') return '';
@@ -398,8 +424,8 @@ function onTreeClick(e) {
   if (act) {
     e.stopPropagation();
     const idx = Number(act.dataset.idx);
-    if (act.dataset.act === 'rename') renameFile(idx);
-    if (act.dataset.act === 'del') delFile(idx);
+    if (act.dataset.act === 'rename') { renameFile(idx); return; }
+    if (act.dataset.act === 'del') { delFile(idx); return; }
     if (act.dataset.act === 'dl') downloadFile(idx);
     return;
   }
@@ -446,13 +472,19 @@ function openFile(idx) {
   setTimeout(() => cm.refresh(), 10);
 }
 
-function addFile(ext) {
+async function addFile(ext) {
   const base = ext === '.h' ? 'myheader' : 'module';
   let name = base + ext, n = 1;
   while (PROJ.files.some(f => f.name === name)) name = base + (++n) + ext;
-  const ask = prompt('新建' + (ext === '.h' ? '头文件' : '源文件') + '（文件名，含扩展名）', name);
-  if (ask == null) return;
-  const fname = safeName(ask.trim(), ext);
+  /*
+   * 用平台自己的弹窗而不是原生 prompt()：
+   * 原生 prompt 会被部分浏览器/内嵌环境拦截，样式也无法统一。
+   */
+  const r = await promptBox('新建' + (ext === '.h' ? '头文件' : '源文件'), [
+    { name: 'fname', label: '文件名（含扩展名）', value: name, placeholder: '如 ' + name }
+  ]);
+  if (!r) return;
+  const fname = safeName(String(r.fname || '').trim(), ext);
   if (!FILE_RE.test(fname)) return toast('文件名只能用字母/数字/下划线/中文，且必须以 .c 或 .h 结尾', 'warn');
   if (PROJ.files.some(f => f.name.toLowerCase() === fname.toLowerCase())) return toast('同名文件已存在', 'warn');
   const tpl = ext === '.h'
@@ -474,12 +506,12 @@ function downloadFile(idx) {
   toast('已下载 ' + f.name, 'ok');
 }
 
-function renameFile(idx) {
+async function renameFile(idx) {
   const f = PROJ.files[idx];
   if (!f) return;
-  const ask = prompt('重命名为', f.name);
-  if (ask == null) return;
-  const fname = safeName(ask.trim(), /\.h$/i.test(f.name) ? '.h' : '.c');
+  const r = await promptBox('重命名文件', [{ name: 'fname', label: '新文件名', value: f.name }]);
+  if (!r) return;
+  const fname = safeName(String(r.fname || '').trim(), /\.h$/i.test(f.name) ? '.h' : '.c');
   if (!FILE_RE.test(fname)) return toast('文件名不合法（需以 .c / .h 结尾）', 'warn');
   if (PROJ.files.some((x, i) => i !== idx && x.name.toLowerCase() === fname.toLowerCase())) return toast('同名文件已存在', 'warn');
   f.name = fname;
@@ -489,11 +521,12 @@ function renameFile(idx) {
   toast('已重命名为 ' + fname, 'ok');
 }
 
-function delFile(idx) {
+async function delFile(idx) {
   const f = PROJ.files[idx];
   if (!f) return;
   if (PROJ.files.length === 1) return toast('工程里至少要保留一个文件', 'warn');
-  if (!confirm(`删除文件「${f.name}」？内容将无法恢复（可先复制出来）。`)) return;
+  const ok = await confirmBox('删除文件', `删除「${f.name}」？内容将无法恢复（可先复制出来）。`, '删除');
+  if (!ok) return;
   PROJ.files.splice(idx, 1);
   state.files = PROJ.files;
   if (PROJ.active >= PROJ.files.length) PROJ.active = PROJ.files.length - 1;
