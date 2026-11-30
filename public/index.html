@@ -395,6 +395,9 @@
         <div class="panel-head">
           <h2>班级与学情</h2>
           <div class="row wrap">
+            <button class="tool-btn active" data-sview="accounts" title="已建账号的学生">已注册账号</button>
+            <button class="tool-btn" data-sview="roster" title="教师导入的名单，含尚未注册的人">导入名单</button>
+            <span class="sep"></span>
             <select id="classFilter" class="input sm"></select>
             <button class="btn sm" id="btnRefreshStats">刷新</button>
             <button class="btn sm" id="btnExportCsv">导出 CSV</button>
@@ -402,8 +405,25 @@
           </div>
         </div>
         <div id="statsCards" class="stat-cards"></div>
-        <div class="table-wrap"><table id="studentTable" class="data-table"></table></div>
-        <div id="studentPager" class="pager"></div>
+        <div id="accWrap">
+          <div class="table-wrap"><table id="studentTable" class="data-table"></table></div>
+          <div id="studentPager" class="pager"></div>
+        </div>
+        <div id="rosterWrap" class="hidden">
+          <div class="row wrap" style="margin:2px 0 8px">
+            <span id="rosterSummary" class="small muted"></span>
+            <span class="sep"></span>
+            <button class="tool-btn active" data-rfilter="all">全部</button>
+            <button class="tool-btn" data-rfilter="pending">未注册</button>
+            <button class="tool-btn" data-rfilter="registered">已注册</button>
+            <input id="rosterSearch" class="input sm" style="width:150px" placeholder="搜索姓名/学号/班级" autocomplete="off">
+          </div>
+          <div class="table-wrap"><table id="rosterTable" class="data-table"></table></div>
+          <p class="small muted" style="margin-top:6px">
+            这张表来自「批量导入学生」写入的名单快照，<b>不依赖账号</b>，所以尚未注册的人也会在这里显示。
+            学生用「班级 + 姓名」自助注册后，状态会自动变成"已注册"。
+          </p>
+        </div>
         <div class="panel-head"><h2>AI 知识库</h2>
           <div class="row">
             <button class="btn sm" id="btnKbPaste">粘贴录入</button>

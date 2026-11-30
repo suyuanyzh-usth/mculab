@@ -809,6 +809,79 @@ route('GET', '/api/teacher/students', async (req, res) => {
   sendJSON(res, 200, { students: db.listStudents(), classes: db.classes() });
 });
 
+/*
+ * 导入名单 + 注册状态。
+ *
+ * 为什么需要这个接口：/api/teacher/students 只返回**已建账号**的学生，
+ * 而"班级+姓名"这类名单本来就是不建账号的（没有学号可当账号名），
+ * 教师在界面上就看不到自己刚导进去的名单，更无从知道谁还没注册。
+ * 这里把 roster 快照与 users 表按「班级+姓名 / 学号」对齐，逐条给出状态。
+ */
+route('GET', '/api/teacher/roster', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const roster = db.getJSON('roster', []);
+  const students = db.listStudents();
+
+  // 建两个索引：学号 → 账号；班级+姓名 → 账号
+  const byNo = new Map(), byName = new Map();
+  for (const s of students) {
+    const no = normKey(s.student_no);
+    if (no) byNo.set(no, s);
+    const key = normKey(s.class_name) + '\u0001' + normKey(s.name);
+    if (!byName.has(key)) byName.set(key, s);
+  }
+
+  const rows = roster.map(r => {
+    const no = normKey(r.studentNo);
+    const key = normKey(r.className) + '\u0001' + normKey(r.name);
+    const acct = (no && byNo.get(no)) || byName.get(key) || null;
+    return {
+      studentNo: r.studentNo || '',
+      className: r.className || '',
+      name: r.name || '',
+      registered: !!acct,
+      userId: acct ? acct.id : null,
+      username: acct ? acct.username : '',
+      active: acct ? !!acct.active : false,
+      lastLogin: acct ? acct.last_login : null,
+      // 名单里有学号、但账号的学号与之不同 —— 说明学生注册时自己填的学号，
+      // 或者教师改了名单，值得提醒但不算错误
+      studentNoMismatch: !!(acct && no && normKey(acct.student_no) !== no)
+    };
+  }).sort((a, b) => (a.className || '').localeCompare(b.className || '', 'zh') || (a.name || '').localeCompare(b.name || '', 'zh'));
+
+  const registered = rows.filter(r => r.registered).length;
+  sendJSON(res, 200, {
+    rows,
+    summary: {
+      total: rows.length,
+      registered,
+      pending: rows.length - registered,
+      classes: [...new Set(rows.map(r => r.className).filter(Boolean))],
+      // 有账号但不在名单里的学生（自建号/试听），提示教师注意
+      extraAccounts: students.filter(s => {
+        const key = normKey(s.class_name) + '\u0001' + normKey(s.name);
+        const no = normKey(s.student_no);
+        return !(no && byNo.get(no)) && !byName.has(key);
+      }).length
+    },
+    rosterMatch: rosterMatchMode()
+  });
+});
+
+/* 从名单里移除一条（导错了名字/班级时用；不影响已注册的账号） */
+route('POST', '/api/teacher/roster/delete', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const no = normKey(b.studentNo), cls = normKey(b.className), name = normKey(b.name);
+  const roster = db.getJSON('roster', []);
+  const kept = roster.filter(r => !(normKey(r.studentNo) === no && normKey(r.className) === cls && normKey(r.name) === name));
+  if (kept.length === roster.length) return sendJSON(res, 404, { error: '名单里没有找到这一条' });
+  db.setSetting('roster', kept);
+  db.logEvent(u.id, 'roster_delete', { studentNo: no, className: cls, name });
+  sendJSON(res, 200, { ok: true, removed: roster.length - kept.length, total: kept.length });
+});
+
 route('POST', '/api/teacher/students/import', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);

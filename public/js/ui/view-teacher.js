@@ -12,10 +12,34 @@ const PAGE_SIZE = 20;
 // 跨页选中集合（勾选状态必须在翻页后仍然保留）
 let selected = new Set();
 let tq = [];
+/*
+ * 「导入名单」视图的状态。与 students（已建账号）分开维护：
+ * 名单里可能有一百多人还没注册，这些人根本不在 users 表里，
+ * 用同一张表渲染会互相干扰（分页、勾选、批量删除都只对账号有意义）。
+ */
+let rosterRows = [], rosterSummary = null, rosterFilter = 'all', rosterKw = '', stuView = 'accounts';
+// 是否已经替教师自动切过视图（只自动切一次，之后尊重他手动选的位置）
+let autoSwitched = false;
 
 export function init() {
-  $('#btnRefreshStats').addEventListener('click', () => loadStats(true));
+  $('#btnRefreshStats').addEventListener('click', () => { loadStats(true); if (stuView === 'roster') loadRoster(); });
   $('#classFilter').addEventListener('change', () => { classFilter = $('#classFilter').value; page = 1; renderTable(); });
+
+  /* 两个视图切换：已注册账号 / 导入名单 */
+  $$('[data-sview]').forEach(b => b.addEventListener('click', () => {
+    // 班级筛选只对账号视图有意义，名单视图用自己的搜索框
+    if (b.dataset.sview === 'roster') { loadRoster(); switchStuView('roster'); }
+    else switchStuView('accounts');
+  }));
+  $$('[data-rfilter]').forEach(b => b.addEventListener('click', () => {
+    rosterFilter = b.dataset.rfilter;
+    $$('[data-rfilter]').forEach(x => x.classList.toggle('active', x === b));
+    renderRoster();
+  }));
+  const rs = $('#rosterSearch');
+  if (rs) rs.addEventListener('input', () => { rosterKw = rs.value.trim().toLowerCase(); renderRoster(); });
+  const rt = $('#rosterTable');
+  if (rt) rt.addEventListener('click', onRosterClick);
   const pager = $('#studentPager');
   if (pager) pager.addEventListener('click', (e) => {
     const b = e.target.closest('[data-page]');
@@ -74,6 +98,26 @@ export function init() {
 
 export async function show() {
   await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA()]);
+  // 名单一起拉：默认停"已注册账号"，但教师切过去时不能再等一次网络
+  await loadRoster();
+  /*
+   * 如果名单里一个人都还没注册，说明教师刚导完名单、最想确认"人进来了没有"，
+   * 这时直接把视图切到「导入名单」，省掉"我导的人在哪儿"的困惑。
+   * 有已注册的人之后不再自动切，免得每次进来都打乱教师的工作位置。
+   */
+  if (!autoSwitched && rosterSummary && rosterSummary.pending > 0 && rosterSummary.registered === 0) {
+    autoSwitched = true;
+    switchStuView('roster');
+  }
+}
+
+/** 切换「已注册账号 / 导入名单」两个视图（按钮点击与自动切换共用） */
+function switchStuView(view) {
+  stuView = view;
+  $$('[data-sview]').forEach(x => x.classList.toggle('active', x.dataset.sview === view));
+  $('#accWrap')?.classList.toggle('hidden', view !== 'accounts');
+  $('#rosterWrap')?.classList.toggle('hidden', view !== 'roster');
+  if (view === 'roster') renderRoster(); else renderTable();
 }
 
 /* ================================================================ 数据 */
@@ -92,6 +136,87 @@ async function loadStats(announce = false) {
     renderTable();
     if (announce) toast('已刷新', 'ok');
   } catch (e) { toast('统计加载失败：' + e.message, 'err'); }
+}
+
+/* ================================================================ 导入名单视图
+ * 与"已注册账号"表的分工：
+ *   · 账号表（students）只含已建账号的人，用于改密/停用/删除/看学情；
+ *   · 名单表（roster）是教师导入的原始名单，含尚未注册的人，
+ *     用来回答"我导进去的人在哪、谁还没注册"。
+ */
+async function loadRoster() {
+  try {
+    const r = await api('/api/teacher/roster');
+    rosterRows = r.rows || [];
+    rosterSummary = r.summary || null;
+    renderRoster();
+  } catch (e) {
+    const box = $('#rosterTable');
+    if (box) box.innerHTML = `<tbody><tr><td class="empty">名单加载失败：${esc(e.message)}</td></tr></tbody>`;
+  }
+}
+
+function renderRoster() {
+  const tb = $('#rosterTable');
+  const sum = $('#rosterSummary');
+  if (!tb) return;
+  const s = rosterSummary || { total: 0, registered: 0, pending: 0, extraAccounts: 0 };
+  if (sum) {
+    sum.innerHTML = s.total
+      ? `名单共 <b>${s.total}</b> 人 · 已注册 <b style="color:var(--ok)">${s.registered}</b> · 未注册 <b style="color:var(--warn)">${s.pending}</b>`
+        + (s.extraAccounts ? `　·　另有 ${s.extraAccounts} 个账号不在名单内` : '')
+      : '名单还是空的：请在下方「批量导入学生」里粘贴名单并导入。';
+  }
+  const kw = rosterKw;
+  const view = rosterRows.filter(r => {
+    if (rosterFilter === 'pending' && r.registered) return false;
+    if (rosterFilter === 'registered' && !r.registered) return false;
+    if (!kw) return true;
+    return `${r.name} ${r.studentNo} ${r.className} ${r.username}`.toLowerCase().includes(kw);
+  });
+  if (!rosterRows.length) {
+    tb.innerHTML = '<tbody><tr><td class="empty">还没有导入名单。导入后这里会逐条列出，并标出谁已注册、谁还没注册。</td></tr></tbody>';
+    return;
+  }
+  if (!view.length) {
+    tb.innerHTML = `<tbody><tr><td class="empty">没有符合条件的记录（当前筛选：${rosterFilter === 'all' ? '全部' : rosterFilter === 'pending' ? '未注册' : '已注册'}${kw ? '，搜索：' + esc(kw) : ''}）。</td></tr></tbody>`;
+    return;
+  }
+  tb.innerHTML = `<thead><tr>
+      <th>班级</th><th>姓名</th><th>学号</th><th>状态</th><th>登录账号</th><th>最后登录</th><th>操作</th>
+    </tr></thead><tbody>${view.map(r => `
+      <tr>
+        <td>${esc(r.className || '')}</td>
+        <td>${esc(r.name || '')}</td>
+        <td>${esc(r.studentNo || '—')}</td>
+        <td>${r.registered
+      ? `<span class="tag basic">已注册</span>${r.active ? '' : ' <span class="tag">已停用</span>'}${r.studentNoMismatch ? ' <span class="tag" title="学生注册时填的学号与名单不同">学号不一致</span>' : ''}`
+      : '<span class="tag">未注册</span>'}</td>
+        <td class="small">${r.registered ? esc(r.username) : '<span class="muted">—</span>'}</td>
+        <td class="small">${r.lastLogin ? fmtShort(r.lastLogin) : '<span class="muted">—</span>'}</td>
+        <td class="small">
+          ${r.registered
+      ? `<button class="btn sm" data-ruser="${r.userId}">看学情</button>`
+      : '<span class="muted">等待学生自行注册</span>'}
+          <button class="btn sm" data-rdel="1" data-cls="${esc(r.className || '')}" data-name="${esc(r.name || '')}" data-no="${esc(r.studentNo || '')}" title="从名单里移除这一条（不影响已注册账号）">移除</button>
+        </td>
+      </tr>`).join('')}</tbody>`;
+}
+
+async function onRosterClick(e) {
+  const view = e.target.closest('[data-ruser]');
+  if (view) { showStudentActivity(Number(view.dataset.ruser)); return; }
+  const del = e.target.closest('[data-rdel]');
+  if (!del) return;
+  const name = del.dataset.name, cls = del.dataset.cls, no = del.dataset.no;
+  const ok = await confirmBox('从名单中移除',
+    `确定把 ${cls ? cls + ' ' : ''}${name || no} 从导入名单里移除吗？\n\n只删名单快照，已注册的账号与学习记录不受影响。`);
+  if (!ok) return;
+  try {
+    await api('/api/teacher/roster/delete', { method: 'POST', body: { className: cls, name, studentNo: no } });
+    toast('已从名单中移除', 'ok');
+    await loadRoster();
+  } catch (err) { toast(err.message, 'err'); }
 }
 
 async function loadSettings() {
@@ -286,6 +411,7 @@ async function onTableClick(e) {
     try {
       await api(`/api/teacher/students/${id}/toggle`, { method: 'POST', body: { active: !stu.active } });
       await loadStudents();
+      try { await loadRoster(); } catch { /* 名单视图刷新失败不影响启停 */ }
       toast(stu.active ? '已停用' : '已启用', 'ok');
     } catch (err) { toast(err.message, 'err'); }
   }
@@ -312,6 +438,7 @@ async function onTableClick(e) {
       // 其他选项卡（成绩册、任务、统计）都据此重新拉数据，保证处处都找不到该生
       await loadStudents();
       try { await loadStats(); } catch { /* 统计刷新失败不影响主流程 */ }
+      try { await loadRoster(); } catch { /* 名单视图刷新失败不影响删除结果 */ }
       toast(`已删除 ${stu.name || stu.username}`, 'ok');
     } catch (err) {
       toast('删除失败：' + err.message, 'err');
@@ -359,6 +486,9 @@ async function doImport() {
     toast(`导入完成：新建 ${x.created} 人，仅入名单 ${x.rosterOnly || 0} 人`, 'ok');
     await loadStudents(); await loadStats();
     try { await loadSettings(); } catch { /* 刷新设置失败不影响导入结果 */ }
+    // 导入后立刻刷新名单视图，并自动切过去——教师导完最想确认的就是"人进来了没有"
+    await loadRoster();
+    if (rosterRows.length) { autoSwitched = true; switchStuView('roster'); }
   } catch (e) { toast(e.message, 'err'); }
   finally { btn.classList.remove('busy'); }
 }
@@ -376,6 +506,13 @@ async function analyze() {
 }
 
 function exportCsv() {
+  /*
+   * 导出的内容跟着当前视图走：
+   *   · 账号视图 → 学情（练习/通过/提问…），用于成绩分析；
+   *   · 名单视图 → 名单 + 注册状态，用于点名、催注册、发通知。
+   * 只导一份"学情"会让教师没法快速拿到"谁还没注册"这张表。
+   */
+  if (stuView === 'roster') return exportRosterCsv();
   const stMap = new Map((stats?.students || []).map(s => [s.id, s]));
   const rows = [['学号', '姓名', '班级', '练习次数', '通过次数', '完成实验数', '提问数', '最近活动', '状态']];
   for (const s of students.filter(s => !classFilter || s.class_name === classFilter)) {
@@ -388,6 +525,28 @@ function exportCsv() {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   toast('已导出 CSV（Excel 可直接打开）', 'ok');
+}
+
+function exportRosterCsv() {
+  const rows = [['班级', '姓名', '学号', '注册状态', '登录账号', '是否停用', '最后登录']];
+  for (const r of rosterRows) {
+    rows.push([
+      r.className || '', r.name || '', r.studentNo || '',
+      r.registered ? '已注册' : '未注册',
+      r.username || '', r.registered ? (r.active ? '否' : '是') : '',
+      r.lastLogin || ''
+    ]);
+  }
+  downloadCsv(rows, `名单_注册情况_${new Date().toISOString().slice(0, 10)}.csv`);
+  toast(`已导出 ${rosterRows.length} 条名单记录`, 'ok');
+}
+
+function downloadCsv(rows, filename) {
+  const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 
 async function answerQuestion(qid) {
