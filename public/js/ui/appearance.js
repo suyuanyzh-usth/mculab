@@ -8,13 +8,15 @@
 import { $, el, toast, modal } from './core.js';
 
 const KEY = 'mculab.appearance';
+/*
+ * 按教师要求只保留"科技蓝"一张内置背景（删掉"无"和"图纸"），
+ * 想关掉背景把透明度拉到 0 即可；另保留自定义上传。
+ */
 const PRESETS = [
-  { id: 'none', name: '无背景', url: '' },
-  { id: 'blueprint', name: '图纸', url: 'assets/bg-blueprint.jpg' },
   { id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg' }
 ];
 
-let cfg = { bg: 'none', custom: '', opacity: 70, blur: 2 };
+let cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 };
 
 export function init() {
   load();
@@ -118,7 +120,7 @@ export function openAppearance() {
   );
 
   modal('界面外观', wrap, [
-    { label: '恢复默认', onClick: () => { cfg = { bg: 'none', custom: '', opacity: 70, blur: 2 }; save(); apply(); return false; } },
+    { label: '恢复默认', onClick: () => { cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 }; save(); apply(); return false; } },
     { label: '取消' },
     { label: '保存', primary: true, onClick: () => { save(); apply(); toast('外观已保存', 'ok'); } }
   ]);

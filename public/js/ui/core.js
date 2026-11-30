@@ -85,6 +85,16 @@ export function md(src) {
     return `\u0000B${blocks.length - 1}\u0000`;
   });
   s = esc(s);
+  /*
+   * 图片：必须在 esc() 之后处理（否则 <img> 会被转义掉），
+   * 且只允许 data:image 与 http(s)，避免 markdown 里塞 javascript: 之类。
+   * 报告里的截图就是 data URL，这条是学生插图能显示的唯一通道。
+   */
+  const imgTokens = [];
+  s = s.replace(/!\[([^\]\n]*)\]\((data:image\/[a-z+]+;base64,[A-Za-z0-9+/=]+|https?:\/\/[^\s)]+)\)/g, (_, alt, url) => {
+    imgTokens.push(`<img src="${url}" alt="${alt}" loading="lazy">`);
+    return `\u0000I${imgTokens.length - 1}\u0000`;
+  });
   // 行内代码
   s = s.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
   // 标题
@@ -124,11 +134,13 @@ export function md(src) {
     const t = p.trim();
     if (!t) return '';
     if (/^<(h[1-3]|ul|ol|pre|blockquote|table|hr)/.test(t)) return t;
-    if (/^\u0000B\d+\u0000$/.test(t)) return t;
+    if (/^\u0000[BI]\d+\u0000$/.test(t)) return t;   // 代码块/图片占位符，别包 <p>
     return `<p>${t.replace(/\n/g, '<br>')}</p>`;
   }).join('\n');
   // 还原代码块
   s = s.replace(/\u0000B(\d+)\u0000/g, (_, i) => `<p>${blocks[+i]}</p>`).replace(/<p><pre>/g, '<pre>').replace(/<\/pre><\/p>/g, '</pre>');
+  // 还原图片（同样要包一层 <p>，否则独占一行时会被段落逻辑吞掉）
+  s = s.replace(/\u0000I(\d+)\u0000/g, (_, i) => `<p>${imgTokens[+i]}</p>`);
   return s;
 }
 

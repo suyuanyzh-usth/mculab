@@ -18,6 +18,13 @@ export function init() {
   $('#btnSaveReport').addEventListener('click', () => save(false));
   $('#btnSubmitReport').addEventListener('click', () => save(true));
   $('#btnExportReport').addEventListener('click', exportMd);
+  $('#btnReportPreview').addEventListener('click', togglePreview);
+  $('#btnPrintPdf').addEventListener('click', printReport);
+  const imgInp = $('#reportImageInput');
+  if (imgInp) imgInp.addEventListener('change', () => { insertImages([...imgInp.files]); imgInp.value = ''; });
+  // 直接 Ctrl+V 粘贴截图 —— 学生最常用的方式
+  const ed = $('#reportEditor');
+  if (ed) ed.addEventListener('paste', onPasteImage);
 
   $('#reportProblem').addEventListener('change', () => {
     current = null;
@@ -332,6 +339,121 @@ async function doExport(kind) {
   } catch (e) {
     toast('导出失败：' + e.message, 'err', 6000);
   }
+}
+
+/* ================================================================ 插图与预览
+ * 报告正文是 Markdown，图片以 data URL 内嵌（![说明](data:image/jpeg;base64,...)）。
+ * 这样存库、导出 docx、打印 PDF 都只需要处理一种形式，不依赖任何图床。
+ */
+function onPasteImage(e) {
+  const items = [...(e.clipboardData?.items || [])];
+  const files = items.filter(it => it.type.startsWith('image/')).map(it => it.getAsFile()).filter(Boolean);
+  if (!files.length) return;           // 纯文字粘贴走默认行为
+  e.preventDefault();
+  insertImages(files);
+}
+
+/** 压缩后插入：长边 900px、JPEG 0.8，一张截图约 60~120KB */
+async function insertImages(files) {
+  if (!files.length) return;
+  const ed = $('#reportEditor');
+  let added = 0;
+  for (const f of files) {
+    try {
+      const dataUrl = await shrinkImage(f);
+      const md = `\n![实验截图](${dataUrl})\n`;
+      const pos = ed.selectionStart ?? ed.value.length;
+      ed.value = ed.value.slice(0, pos) + md + ed.value.slice(ed.selectionEnd ?? pos);
+      ed.selectionStart = ed.selectionEnd = pos + md.length;
+      added++;
+    } catch (err) {
+      toast('图片处理失败：' + err.message, 'err');
+    }
+  }
+  if (added) {
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    const hint = $('#reportImgHint');
+    if (hint) hint.textContent = `已插入 ${added} 张图片`;
+    toast(`已插入 ${added} 张图片（自动压缩到长边 900px）`, 'ok');
+  }
+}
+
+function shrinkImage(file, maxSide = 900, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取文件失败'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('不是有效的图片'));
+      img.onload = () => {
+        const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * k));
+        const h = Math.max(1, Math.round(img.height * k));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+        resolve(cv.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 预览 / 编辑切换（预览时渲染 Markdown，图片直接显示） */
+function togglePreview() {
+  const ed = $('#reportEditor');
+  const pv = $('#reportPreview');
+  const btn = $('#btnReportPreview');
+  if (!ed || !pv) return;
+  const showPreview = pv.classList.contains('hidden');
+  if (showPreview) {
+    pv.innerHTML = md(ed.value || '（还没有内容）');
+    pv.classList.remove('hidden');
+    ed.classList.add('hidden');
+    btn.textContent = '回到编辑';
+  } else {
+    pv.classList.add('hidden');
+    ed.classList.remove('hidden');
+    btn.textContent = '预览 / 编辑';
+  }
+}
+
+/**
+ * 导出 PDF：打开一个排版好的打印窗口，由浏览器"另存为 PDF"。
+ * 为什么不用自研 PDF：中文字体必须嵌入字体子集，自研不现实；
+ * 而浏览器打印出来的 PDF 中文、图片、分页都是对的，学生也不需要装任何东西。
+ */
+function printReport() {
+  const p = selectedProblem();
+  const content = $('#reportEditor').value.trim();
+  if (!content) return toast('报告还是空的', 'warn');
+  const w = window.open('', '_blank');
+  if (!w) return toast('浏览器拦截了弹窗，请允许本站弹出窗口后重试', 'warn', 5000);
+  const user = state.user || {};
+  /*
+   * 直接把渲染好的 HTML 写进去，不在新窗口里再跑脚本：
+   * 少一层转义、也不会被弹窗的脚本策略挡住。图片已加载完再触发打印。
+   */
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8">
+    <title>${esc(p ? p.title : '实验报告')}</title>
+    <style>
+      body { font-family: "PingFang SC","Microsoft YaHei",serif; color:#1f2430; line-height:1.75; margin:32px; }
+      h1 { font-size:20px; text-align:center; margin:0 0 6px; }
+      .meta { text-align:center; color:#66707f; font-size:13px; margin-bottom:18px; }
+      h2,h3 { margin:18px 0 8px; }
+      img { max-width:100%; page-break-inside:avoid; margin:8px 0; border:1px solid #ddd; border-radius:4px; }
+      pre, code { background:#f5f7fa; border-radius:4px; padding:2px 4px; font-family:Consolas,monospace; font-size:12.5px; }
+      pre { padding:10px; overflow:auto; white-space:pre-wrap; }
+      table { border-collapse:collapse; } td,th { border:1px solid #ccc; padding:4px 8px; }
+      @media print { body { margin:12mm; } }
+    </style></head><body>
+    <h1>${esc(p ? p.title : '实验报告')}</h1>
+    <div class="meta">${esc(user.className || '')} ${esc(user.name || user.username || '')}${user.studentNo ? ' · ' + esc(user.studentNo) : ''} · ${new Date().toLocaleDateString('zh-CN')}</div>
+    ${md(content)}
+    </body></html>`);
+  w.document.close();
+  w.onload = () => setTimeout(() => { try { w.focus(); w.print(); } catch { /* 用户可手动 Ctrl+P */ } }, 400);
 }
 
 function exportMd() {

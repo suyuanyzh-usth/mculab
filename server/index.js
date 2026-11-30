@@ -665,8 +665,13 @@ route('GET', '/api/compiler/status', async (req, res) => {
 
 /* ============ 题库 ============ */
 route('GET', '/api/problems', async (req, res) => {
-  const list = db.sql.prepare('SELECT * FROM problems ORDER BY order_no').all();
+  const all = db.sql.prepare('SELECT * FROM problems ORDER BY order_no').all();
   const u = currentUser(req);
+  /*
+   * 学生只看到教师"已发布"的实验；教师看全部（并在界面上标出未发布的）。
+   * 默认 published=1，所以老题库升级后不会突然消失。
+   */
+  const list = (u && u.role === 'teacher') ? all : all.filter(p => p.published !== 0);
   const solved = u ? db.sql.prepare("SELECT DISTINCT problem_id FROM attempts WHERE user_id=? AND ok=1").all(u.id).map(r => r.problem_id) : [];
   sendJSON(res, 200, {
     problems: list.map(p => ({
@@ -676,6 +681,7 @@ route('GET', '/api/problems', async (req, res) => {
       // 教师改过的原理图（JSON 字符串）；学生端载入预设时优先用它
       presetData: p.preset_data || '',
       updatedAt: p.updated_at || '',
+      published: p.published !== 0,
       edited: !!p.edited && u?.role === 'teacher'   // 只有教师需要知道"这条被改过"
     }))
   });
@@ -704,6 +710,7 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     if (s.length > 4 * 1024 * 1024) return sendJSON(res, 400, { error: '原理图数据过大（上限 4MB）' });
     patch.presetData = s;
   }
+  if (b.published != null) patch.published = !!b.published;
   if (!Object.keys(patch).length) return sendJSON(res, 400, { error: '没有要保存的内容' });
   const saved = db.saveProblemContent(id, patch);
   db.logEvent(u.id, 'problem_content_save', { problemId: id, fields: Object.keys(patch) });
@@ -711,7 +718,8 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     ok: true,
     updatedAt: saved.updated_at,
     starter: saved.starter,
-    presetData: saved.preset_data
+    presetData: saved.preset_data,
+    published: saved.published !== 0
   });
 });
 

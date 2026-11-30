@@ -354,6 +354,39 @@ function buildTable(rows) {
  * 支持：# 标题、- / 1. 列表、| 表格 |、``` 代码块、**粗体**（去星号）、> 引用。
  * 目标不是完整的 Markdown 渲染器，而是让教师的报告/指导书在 Word 里排版正常。
  */
+/**
+ * 把 data URL 解成 { bytes, name, w, h }。
+ * 尺寸按图片原始像素估：JPEG 里没有直接可用的宽高，用 4:3 兜底（Word 会按比例缩放到页宽）。
+ */
+function dataUrlToImage(url) {
+  try {
+    const m = /^data:image\/(png|jpeg|jpg);base64,(.+)$/.exec(url);
+    if (!m) return null;
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ext = m[1] === 'png' ? 'png' : 'jpeg';
+    return { bytes, name: '', ext, w: 0, h: 0 };
+  } catch { return null; }
+}
+
+/** 生成一张内联图片的 drawing XML（宽 14cm，按原图比例算高） */
+function docxImageRun(index, img) {
+  const maxW = 5400000;                       // 14cm ≈ 5400000 EMU
+  const ratio = (img.w && img.h) ? img.h / img.w : 0.62;
+  const cx = Math.round(maxW);
+  const cy = Math.round(cx * ratio);
+  return `<w:p><w:pPr><w:spacing w:before="120" w:after="120"/><w:jc w:val="center"/></w:pPr><w:r><w:drawing>`
+    + `<wp:inline distT="0" distB="0" distL="0" distR="0">`
+    + `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${index + 1}" name="Picture ${index + 1}"/>`
+    + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">`
+    + `<pic:pic><pic:nvPicPr><pic:cNvPr id="${index + 1}" name="image${index + 1}.${img.ext}"/><pic:cNvPicPr/></pic:nvPicPr>`
+    + `<pic:blipFill><a:blip r:embed="rIdImg${index + 1}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+    + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>`
+    + `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`
+    + `</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
 function mdToParagraphs(md) {
   const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
@@ -365,6 +398,8 @@ function mdToParagraphs(md) {
     const t = line.trim();
     if (!t) { out.push(para('', { spaceAfter: 80 })); continue; }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) continue;   // --- 分隔线：不输出文字
+    const im = /^\[\[IMG(\d+)\]\]$/.exec(t);
+    if (im) { out.push('@@IMG' + im[1] + '@@'); continue; }   // 图片占位，稍后替换
 
     // 表格：连续的 |...| 行
     if (/^\|.*\|$/.test(t)) {
@@ -410,7 +445,19 @@ export function exportReportDocx(opt = {}) {
 
 /** 只构建 Blob，不触发下载（便于测试） */
 export function buildDocxBlob(opt = {}) {
-  const { title = '实验报告', meta = [], body = '' } = opt;
+  const { title = '实验报告', meta = [] } = opt;
+  /*
+   * 图片：先把 markdown 里的 data URL 抽出来，换成 [[IMG0]] 这样的占位符。
+   * 这样排版函数只需要"插入一张图"，具体二进制、关系表、drawing XML 都在这里统一处理。
+   */
+  const images = [];
+  const body = String(opt.body || '').replace(/!\[[^\]\n]*\]\((data:image\/(?:png|jpeg|jpg);base64,[^)\s]+)\)/g, (m, url) => {
+    const info = dataUrlToImage(url);
+    if (!info) return '';
+    info.name = 'image' + (images.length + 1) + '.' + info.ext;
+    const idx = images.push(info) - 1;
+    return `[[IMG${idx}]]`;
+  });
   const paras = [];
   paras.push(para(title, { heading: 1, align: 'center', spaceAfter: 160 }));
   for (const m of meta) {
@@ -421,14 +468,21 @@ export function buildDocxBlob(opt = {}) {
   paras.push(mdToParagraphs(body));
 
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-<w:body>${paras.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+  xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+  xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
+<w:body>${paras.join('').replace(/@@IMG(\d+)@@/g, (m, i) => docxImageRun(Number(i), images[Number(i)] || { ext: 'jpeg' }))}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body>
 </w:document>`;
 
+  const hasImg = images.length > 0;
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="jpeg" ContentType="image/jpeg"/>
+<Default Extension="png" ContentType="image/png"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
 </Types>`;
 
@@ -437,11 +491,24 @@ export function buildDocxBlob(opt = {}) {
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>`;
 
-  return makeZip([
+  // 图片关系表：document.xml.rels 指向 media/imageN
+  const docRels = hasImg
+    ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${images.map((im, i) => `<Relationship Id="rIdImg${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${im.name}"/>`).join('')}
+</Relationships>`
+    : '';
+
+  const entries = [
     { name: '[Content_Types].xml', data: contentTypes },
     { name: '_rels/.rels', data: rels },
     { name: 'word/document.xml', data: document }
-  ]);
+  ];
+  if (hasImg) {
+    entries.push({ name: 'word/_rels/document.xml.rels', data: docRels });
+    for (const im of images) entries.push({ name: 'word/media/' + im.name, data: im.bytes });
+  }
+  return makeZip(entries);
 }
 
 /** 原始 Markdown 也留一个（教师可能想再编辑） */

@@ -1252,6 +1252,12 @@ export function renderPart(part, sim, sch) {
         <line x1="${X + 15}" y1="${py - 3.6}" x2="${X + 15}" y2="${py + 3.6}" stroke="#3a4250" stroke-width="1.4"/>
         <line x1="${X + 15}" y1="${py}" x2="${X + 24}" y2="${py}" stroke="#5a6474" stroke-width="1.2"/>
         <line x1="${X}" y1="${py}" x2="${X + 7}" y2="${py}" stroke="#5a6474" stroke-width="1.2"/>
+        <g stroke="${on ? col : '#9aa4b2'}" stroke-width="0.9" fill="none" opacity="0.8">
+          <path d="M${X + 6},${py - 4.4} L${X + 10},${py - 7.4}"/>
+          <path d="M${X + 10},${py - 7.4} L${X + 10},${py - 5.2}"/>
+          <path d="M${X + 11},${py - 4.4} L${X + 15},${py - 7.4}"/>
+          <path d="M${X + 15},${py - 7.4} L${X + 15},${py - 5.2}"/>
+        </g>
       </g>`;
       break;
     }
@@ -1280,7 +1286,16 @@ export function renderPart(part, sim, sch) {
           <line x1="${X + 28}" y1="${pinY - 8}" x2="${X + 28}" y2="${pinY + 8}" stroke="#3a4250" stroke-width="2"/>
           <line x1="${X + 28}" y1="${pinY}" x2="${X + 36}" y2="${pinY}" stroke="#5a6474" stroke-width="1.6"/>
           ${on ? `<circle cx="${X + 21}" cy="${pinY}" r="11" fill="${col}" opacity="0.18"/>` : ''}
-          ${on ? `<path d="M${X + 6},${pinY - 14} L${X + 16},${pinY - 24} M${X + 12},${pinY - 14} L${X + 22},${pinY - 24}" stroke="${col}" stroke-width="1.4" opacity="0.7"/>` : ''}
+          ${/*
+            * 两只发射箭头是 LED 与普通二极管的唯一外观区别，必须常驻。
+            * 以前只在点亮时画，熄灭状态就和 diode 一模一样，学生分不出来。
+            */ ''}
+          <g stroke="${on ? col : '#9aa4b2'}" stroke-width="1.3" fill="none" opacity="${on ? 0.95 : 0.75}">
+            <path d="M${X + 8},${pinY - 12} L${X + 17},${pinY - 20}"/>
+            <path d="M${X + 13},${pinY - 20} L${X + 17},${pinY - 20} L${X + 17},${pinY - 16}"/>
+            <path d="M${X + 15},${pinY - 12} L${X + 24},${pinY - 20}"/>
+            <path d="M${X + 20},${pinY - 20} L${X + 24},${pinY - 20} L${X + 24},${pinY - 16}"/>
+          </g>
         </g>`;
       break;
     }

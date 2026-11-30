@@ -120,7 +120,7 @@
       <div class="panel" id="problemDetailPanel">
         <div class="panel-head"><h2>题目详情</h2></div>
         <div id="assignBanner" class="assign-banner hidden"></div>
-        <div id="problemDetail" class="md"><p class="muted">从左侧选择一个实验题目。</p></div>
+        <div id="problemDetail" class="md empty-blue"><p class="muted">从左侧选择一个实验题目。</p></div>
       </div>
     </section>
 
@@ -376,7 +376,18 @@
           </div>
         </div>
         <div class="report-meta small" id="reportMeta"></div>
+        <div class="row wrap report-tools">
+          <label class="btn sm" style="margin:0;cursor:pointer">插入图片
+            <input type="file" id="reportImageInput" accept="image/*" multiple style="display:none">
+          </label>
+          <span class="small muted">也可以直接 Ctrl+V 粘贴截图</span>
+          <span class="sep"></span>
+          <button class="btn sm" id="btnReportPreview">预览 / 编辑</button>
+          <button class="btn sm" id="btnPrintPdf" title="打开打印窗口，目标选「另存为 PDF」">打印 / 导出 PDF</button>
+          <span class="small muted" id="reportImgHint"></span>
+        </div>
         <textarea id="reportEditor" class="report-editor" placeholder="点击「AI 生成草稿」自动根据你的代码、原理图、仿真波形与调试记录生成报告初稿，然后补充你的心得体会。"></textarea>
+        <div id="reportPreview" class="report-preview md hidden"></div>
       </div>
       <div class="panel">
         <div class="panel-head"><h2>本次提交 / 导出</h2></div>
@@ -414,6 +425,7 @@
             <button class="tool-btn" data-sview="roster" title="教师导入的名单，含尚未注册的人">导入名单</button>
             <span class="sep"></span>
             <select id="classFilter" class="input sm"></select>
+            <input id="studentSearch" class="input sm" style="width:150px" placeholder="搜索学号/姓名" autocomplete="off">
             <button class="btn sm" id="btnRefreshStats">刷新</button>
             <button class="btn sm" id="btnExportCsv">导出 CSV</button>
             <button class="btn sm" id="btnDeleteSelected">删除选中</button>
@@ -668,7 +680,7 @@
           <h2 id="openTitle">命题详情</h2>
           <span class="small muted" id="openMeta"></span>
         </div>
-        <div id="openDetail" class="md"><p class="muted">从左侧选择一道开放题。</p></div>
+        <div id="openDetail" class="md empty-blue"><p class="muted">从左侧选择一道开放题。</p></div>
       </div>
     </section>
   </main>

@@ -5,7 +5,7 @@
  */
 import { $, $$, el, api, state, toast, esc, md, modal, closeModal, confirmBox, promptBox } from './core.js';
 
-let students = [], classes = [], stats = null, classFilter = '';
+let students = [], classes = [], stats = null, classFilter = '', stuKw = '';
 // 学生名单分页：默认每页 20 人，避免一次性渲染上百行把页面撑爆
 let page = 1;
 const PAGE_SIZE = 20;
@@ -24,6 +24,8 @@ let autoSwitched = false;
 export function init() {
   $('#btnRefreshStats').addEventListener('click', () => { loadStats(true); if (stuView === 'roster') loadRoster(); });
   $('#classFilter').addEventListener('change', () => { classFilter = $('#classFilter').value; page = 1; renderTable(); });
+  const ss = $('#studentSearch');
+  if (ss) ss.addEventListener('input', () => { stuKw = ss.value.trim().toLowerCase(); page = 1; renderTable(); });
 
   /* 两个视图切换：已注册账号 / 导入名单 */
   $$('[data-sview]').forEach(b => b.addEventListener('click', () => {
@@ -45,7 +47,7 @@ export function init() {
     const b = e.target.closest('[data-page]');
     if (!b) return;
     const to = b.dataset.page;
-    const rows = students.filter(s => !classFilter || s.class_name === classFilter);
+    const rows = filteredStudents();
     const max = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     page = to === 'prev' ? Math.max(1, page - 1) : Math.min(max, page + 1);
     renderTable();
@@ -57,7 +59,7 @@ export function init() {
   $('#studentTable').addEventListener('change', (e) => {
     if (e.target.id === 'chkAllStudents') {
       // 全选作用于"当前筛选下的全部学生"，不只是本页——否则 80 人要翻 4 页才能选完
-      const rows = students.filter(x => !classFilter || x.class_name === classFilter);
+      const rows = filteredStudents();
       if (e.target.checked) rows.forEach(x => selected.add(x.id));
       else rows.forEach(x => selected.delete(x.id));
       renderTable();
@@ -105,9 +107,14 @@ export function init() {
 function buildPanelNav() {
   const view = $('#view-teacher');
   if (!view) return;
-  const panels = [...view.querySelectorAll(':scope > .panel')]
-    .filter(p => (p.querySelector('.panel-head h2')?.innerText || '').trim());
-  if (!panels.length) return;
+  /*
+   * 按 .panel-head 扫描，而不是只看顶层 .panel：
+   * 教师后台里"班级与学情 / AI 知识库 / 联网搜索 / 高频错误 / 学情分析"是同一个
+   * 大面板里的五段，只扫顶层就只剩两三个导航项（真实反馈过）。
+   */
+  const heads = [...view.querySelectorAll('.panel-head')]
+    .filter(h => (h.querySelector('h2')?.innerText || '').trim());
+  if (!heads.length) return;
 
   let bar = view.querySelector('.teach-nav');
   if (!bar) {
@@ -115,27 +122,28 @@ function buildPanelNav() {
     view.prepend(bar);
   }
   bar.innerHTML = '';
-  panels.forEach((p, i) => {
-    if (!p.id) p.id = 'tpanel-' + i;
-    const title = (p.querySelector('.panel-head h2').innerText || '').trim();
-    const b = el('button', { class: 'teach-nav-btn', dataset: { target: p.id }, text: title });
+  const N = heads.length;
+  heads.forEach((h, i) => {
+    const title = h.querySelector('h2').innerText.trim();
+    if (!h.id) h.id = 'thead-' + i;
+    // 彩虹配色：每个模块一个色相，靠 CSS 变量传递
+    const hue = Math.round((360 / N) * i);
+    const b = el('button', { class: 'teach-nav-btn', dataset: { target: h.id }, text: title });
+    b.style.setProperty('--h', hue);
     b.addEventListener('click', () => {
-      p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      h.scrollIntoView({ behavior: 'smooth', block: 'start' });
       [...bar.children].forEach(x => x.classList.toggle('active', x === b));
     });
     bar.append(b);
   });
 
-  // 滚动高亮：取"当前视口里最靠上的那个面板"
   if (bar._hooked) return;
   bar._hooked = true;
   view.addEventListener('scroll', () => {
-    const top = view.getBoundingClientRect().top + 60;
+    const top = view.getBoundingClientRect().top + 70;
     let cur = null;
-    for (const p of panels) {
-      if (p.getBoundingClientRect().top <= top) cur = p;
-    }
-    [...bar.children].forEach(b => b.classList.toggle('active', cur && b.dataset.target === cur.id));
+    for (const h of heads) if (h.getBoundingClientRect().top <= top) cur = h;
+    [...bar.children].forEach(b => b.classList.toggle('active', !!cur && b.dataset.target === cur.id));
   }, { passive: true });
 }
 
@@ -366,9 +374,19 @@ function shortTitle(pid) {
   return p ? p.title.replace(/^实验[一二三四五六七八九十]+ /, '') : pid;
 }
 
+/** 当前筛选（班级 + 搜索词）命中的学生，工具栏/全选/分页都按它算 */
+function filteredStudents() {
+  const kw = stuKw;
+  return students.filter(s => {
+    if (classFilter && s.class_name !== classFilter) return false;
+    if (!kw) return true;
+    return `${s.student_no || ''} ${s.name || ''} ${s.username || ''} ${s.class_name || ''}`.toLowerCase().includes(kw);
+  });
+}
+
 function renderTable() {
   const tb = $('#studentTable');
-  const rows = students.filter(s => !classFilter || s.class_name === classFilter);
+  const rows = filteredStudents();
   const stMap = new Map((stats?.students || []).map(s => [s.id, s]));
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
@@ -563,7 +581,7 @@ function exportCsv() {
   if (stuView === 'roster') return exportRosterCsv();
   const stMap = new Map((stats?.students || []).map(s => [s.id, s]));
   const rows = [['学号', '姓名', '班级', '练习次数', '通过次数', '完成实验数', '提问数', '最近活动', '状态']];
-  for (const s of students.filter(s => !classFilter || s.class_name === classFilter)) {
+  for (const s of filteredStudents()) {
     const x = stMap.get(s.id) || {};
     rows.push([s.student_no || s.username, s.name || '', s.class_name || '', x.attempts || 0, x.ok_count || 0, x.solved || 0, x.questions || 0, x.last_attempt || s.last_login || '', s.active ? '正常' : '停用']);
   }

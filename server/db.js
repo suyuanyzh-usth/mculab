@@ -277,6 +277,8 @@ export class DB {
     this.ensureColumn('problems', 'preset_data', "TEXT DEFAULT ''");   // 教师改过的原理图（JSON）
     this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
+    // 是否对学生发布：默认全部发布（1），教师可在题目详情里逐个关闭
+    this.ensureColumn('problems', 'published', 'INTEGER DEFAULT 1');
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
     this.ensureColumn('submissions', 'evidence', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'summary', "TEXT DEFAULT ''");
@@ -433,8 +435,9 @@ export class DB {
     const starter = patch.starter != null ? String(patch.starter) : row.starter;
     const presetData = patch.presetData != null ? String(patch.presetData) : (row.preset_data || '');
     const preset = patch.preset != null ? String(patch.preset) : row.preset;
-    this.sql.prepare(`UPDATE problems SET starter=?, preset_data=?, preset=?, edited=1, updated_at=? WHERE id=?`)
-      .run(starter, presetData, preset, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+    const published = patch.published != null ? (patch.published ? 1 : 0) : (row.published ?? 1);
+    this.sql.prepare(`UPDATE problems SET starter=?, preset_data=?, preset=?, published=?, edited=1, updated_at=? WHERE id=?`)
+      .run(starter, presetData, preset, published, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
     return this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
   }
 

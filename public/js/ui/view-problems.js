@@ -86,7 +86,8 @@ function renderList() {
       ]),
       el('div', { class: 'pi-meta' }, [
         el('span', { class: 'tag ' + diffClass(p.difficulty), text: p.difficulty || '—' }),
-        el('span', { text: p.chapter || '' })
+        el('span', { text: p.chapter || '' }),
+        p.published === false ? el('span', { class: 'tag warn', text: '未发布' }) : null
       ])
     ]);
     node.addEventListener('click', () => selectProblem(p.id));
@@ -102,6 +103,7 @@ function selectProblem(id) {
 
   const tests = Array.isArray(p.tests) ? p.tests : [];
   const box = $('#problemDetail');
+  box.classList.remove('empty-blue');   // 选中题目后去掉空白态的淡蓝底
   box.innerHTML = `
     <h3 style="font-size:15px;margin-bottom:2px">${esc(p.title)}</h3>
     <div class="small muted" style="margin-bottom:10px">${esc(p.chapter || '')} · 难度 ${esc(p.difficulty || '')}</div>
@@ -120,6 +122,9 @@ function selectProblem(id) {
         <b>教师：维护本实验的预设</b>
         ${p.edited ? '<span class="tag basic">已修改过</span>' : '<span class="tag">仓库默认版</span>'}
         <span class="small muted">${p.updatedAt ? '更新于 ' + esc(p.updatedAt) : ''}</span>
+        <label class="inline" style="margin-left:auto">
+          <input type="checkbox" id="pdPublished" ${p.published !== false ? 'checked' : ''}> 对学生发布
+        </label>
       </div>
       <div class="row wrap" style="gap:8px;margin-top:6px">
         <button class="btn sm" id="pdEditStarter">编辑起始代码…</button>
@@ -326,6 +331,16 @@ async function onDetailClick(e) {
   if (t.id === 'pdOpenSim') {
     setView('sim');
     bus.emit('sim-focus', { problemId: p.id });
+  }
+  if (t.id === 'pdPublished') {
+    const on = t.checked;
+    if (!confirm(on ? '把本实验发布给学生？' : '取消发布后学生将看不到这个实验（已提交的记录保留）。继续？')) {
+      t.checked = !on; return;
+    }
+    api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body: { published: on } })
+      .then(() => { p.published = on; toast(on ? '已发布' : '已取消发布，学生端不再显示', 'ok'); selectProblem(p.id); })
+      .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
+    return;
   }
   if (t.id === 'pdEditStarter') { editStarter(p); return; }
   if (t.id === 'pdEditPreset') {
