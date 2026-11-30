@@ -1605,23 +1605,24 @@ export function renderPart(part, sim, sch) {
           : pd.kind === 'gnd' ? '#a8c6ff'
             : pd.kind === 'io' ? '#b7ecc4' : '#ffd9a8';
         pins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
-          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
-               font-size="7.2" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.4}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="6.8" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${esc(pd.name)}</text>`
           + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
                font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
-      const model = def.label.replace(/\s*\(.*/, '').replace(/\s*实时时钟$/, '');
-      const baseY = Y + g2p(def.h) - 14;
+      // 机身只有 84px 宽，型号去掉后缀只留器件名（AT24C02 / DS1302）
+      const model = def.label.replace(/\s*\(.*/, '').replace(/\s*(实时时钟|EEPROM)$/, '').trim();
+      const baseY = Y + g2p(def.h) - 12;
       const screen = isOled
-        ? `<rect x="${X + 14}" y="${Y + 26}" width="${W - 28}" height="${H - 62}" rx="2" fill="#0b1220" stroke="#11151a"/>
-           <text x="${X + W / 2}" y="${Y + 26 + (H - 62) / 2 + 4}" text-anchor="middle" font-size="8"
+        ? `<rect x="${X + 12}" y="${Y + 22}" width="${W - 24}" height="${H - 52}" rx="2" fill="#0b1220" stroke="#11151a"/>
+           <text x="${X + W / 2}" y="${Y + 22 + (H - 52) / 2 + 4}" text-anchor="middle" font-size="7.4"
                  fill="#5fb4ff" font-family="ui-monospace,monospace">OLED 128×64</text>`
-        : `<circle cx="${X + W / 2}" cy="${Y + 30}" r="3.2" fill="#4a525e"/>`;
+        : `<circle cx="${X + W / 2}" cy="${Y + 26}" r="2.8" fill="#4a525e"/>`;
       body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
         <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
         ${screen}
-        <text x="${X + W / 2}" y="${baseY + 10}" text-anchor="middle" font-size="8.6" font-weight="700"
+        <text x="${X + W / 2}" y="${baseY + 9}" text-anchor="middle" font-size="8" font-weight="700"
               fill="#e6e9ef" font-family="ui-monospace,monospace">${esc(model)}</text>
         ${st?.i2c ? `<text x="${X + W / 2}" y="${baseY + 22}" text-anchor="middle" font-size="7.4"
               fill="#7fb0ff" font-family="ui-monospace,monospace">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}
