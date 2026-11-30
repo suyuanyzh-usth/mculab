@@ -83,6 +83,21 @@ export function init() {
   });
   const bw = $('#btnSaveWebSearch'); if (bw) bw.addEventListener('click', saveWebSearch);
   $('#btnImport').addEventListener('click', doImport);
+  const bindBtn = (id, fn) => { const b = $(id); if (b) b.addEventListener('click', fn); };
+  bindBtn('#btnPubAll', () => publishProblems(null, true));
+  bindBtn('#btnUnpubAll', () => publishProblems(null, false));
+  bindBtn('#btnPubSelected', () => publishProblems(selectedProblems(), true));
+  bindBtn('#btnUnpubSelected', () => publishProblems(selectedProblems(), false));
+  const pal = $('#problemAdminList');
+  if (pal) pal.addEventListener('change', (e) => {
+    if (e.target.id === 'chkAllProblems') {
+      const on = e.target.checked;
+      pal.querySelectorAll('input[data-pid]').forEach(x => { x.checked = on; });
+      renderProblemAdminSelection();
+      return;
+    }
+    if (e.target.matches('input[data-pid]')) renderProblemAdminSelection();
+  });
   $('#btnSaveLLM').addEventListener('click', saveLLM);
   const preset = $('#llmPreset');
   if (preset) preset.addEventListener('change', () => applyLlmPreset(preset.value));
@@ -149,7 +164,7 @@ function buildPanelNav() {
 
 export async function show() {
   buildPanelNav();
-  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA()]);
+  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA(), loadProblemAdmin()]);
   // 名单一起拉：默认停"已注册账号"，但教师切过去时不能再等一次网络
   await loadRoster();
   /*
@@ -188,6 +203,87 @@ async function loadStats(announce = false) {
     renderTable();
     if (announce) toast('已刷新', 'ok');
   } catch (e) { toast('统计加载失败：' + e.message, 'err'); }
+}
+
+/* ================================================================ 实验管理
+ * 教师后台的"实验管理"：一眼看到哪些实验对学生可见，并可批量发布/取消。
+ * 与题目详情里那个单个"对学生发布"勾选框是同一份数据（problems.published）。
+ */
+let adminProblems = [];
+
+async function loadProblemAdmin() {
+  const box = $('#problemAdminList');
+  if (!box) return;
+  try {
+    const r = await api('/api/teacher/problems');
+    adminProblems = r.problems || [];
+    renderProblemAdmin();
+  } catch (e) {
+    box.innerHTML = `<p class="muted small">实验列表加载失败：${esc(e.message)}</p>`;
+  }
+}
+
+function renderProblemAdmin() {
+  const box = $('#problemAdminList');
+  if (!box) return;
+  if (!adminProblems.length) { box.innerHTML = '<p class="muted small">题库为空。</p>'; return; }
+  const pub = adminProblems.filter(p => p.published).length;
+  box.innerHTML = `
+    <div class="row wrap" style="gap:10px;margin-bottom:6px">
+      <span class="small muted">共 <b>${adminProblems.length}</b> 个实验 · 已发布 <b style="color:var(--ok)">${pub}</b> · 未发布 <b style="color:var(--warn)">${adminProblems.length - pub}</b></span>
+      <span class="small muted" data-role="selCount">已选 0 项</span>
+    </div>
+    <table class="data-table">
+      <thead><tr>
+        <th style="width:28px"><input type="checkbox" id="chkAllProblems" title="全选/全不选"></th>
+        <th>实验</th><th>章节</th><th>难度</th><th>状态</th><th>最近修改</th>
+      </tr></thead>
+      <tbody>${adminProblems.map(p => `
+        <tr>
+          <td><input type="checkbox" data-pid="${esc(p.id)}"></td>
+          <td>${esc(p.title)}${p.edited ? ' <span class="tag basic" title="教师改过预设">已修改</span>' : ''}</td>
+          <td class="small">${esc(p.chapter || '')}</td>
+          <td class="small">${esc(p.difficulty || '')}</td>
+          <td class="small">${p.published ? '<span class="tag basic">已发布</span>' : '<span class="tag warn">未发布</span>'}</td>
+          <td class="small">${esc(p.updatedAt || '—')}</td>
+        </tr>`).join('')}</tbody>
+    </table>`;
+  renderProblemAdminSelection();
+}
+
+/** 已勾选的实验 id */
+function selectedProblems() {
+  const box = $('#problemAdminList');
+  if (!box) return [];
+  return [...box.querySelectorAll('input[data-pid]')].filter(x => x.checked).map(x => x.dataset.pid);
+}
+
+function renderProblemAdminSelection() {
+  const box = $('#problemAdminList');
+  const el2 = box && box.querySelector('[data-role="selCount"]');
+  if (el2) el2.textContent = `已选 ${selectedProblems().length} 项`;
+}
+
+/** ids 为 null 表示"全部" */
+async function publishProblems(ids, published) {
+  const list = ids === null ? adminProblems.map(p => p.id) : ids;
+  if (!list.length) return toast('先勾选要操作的实验', 'warn');
+  const verb = published ? '发布' : '取消发布';
+  const ok = await confirmBox(`${verb}实验`,
+    published
+      ? `将把 ${list.length} 个实验设为"对学生可见"。确定吗？`
+      : `将把 ${list.length} 个实验设为"不对学生可见"，学生端会立刻看不到它们（已有提交记录保留）。确定吗？`,
+    verb);
+  if (!ok) return;
+  try {
+    const r = await api('/api/teacher/problems/publish', { method: 'POST', body: { ids: list, published } });
+    toast(`${verb}完成：${r.updated} 个`, 'ok');
+    // 同步内存里的题目列表，学生端下次刷新即可见
+    for (const p of state.problems || []) if (list.includes(p.id)) p.published = published;
+    await loadProblemAdmin();
+  } catch (e) {
+    toast(e.message, 'err');
+  }
 }
 
 /* ================================================================ 导入名单视图

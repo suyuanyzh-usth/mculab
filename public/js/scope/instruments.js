@@ -82,6 +82,25 @@ export class LogicAnalyzer {
     this.viewStart = this.t0;
   }
 
+  /**
+   * 直接从"采样帧"导入（用于非 CPU 器件管脚：电平由网表决定，没有 CPU 事件流）。
+   * frames: [{t, v}]，t 为机器周期数，v 为各通道位图
+   */
+  importFrames(frames) {
+    this.clear();
+    if (!frames || !frames.length) return;
+    for (const f of frames) {
+      this.samples.push({ t: f.t, v: f.v });
+      if (this.samples.length > this.capacity) this.samples.shift();
+    }
+    this.t0 = this.samples.length ? this.samples[0].t : 0;
+    this.t1 = this.samples.length ? this.samples[this.samples.length - 1].t : 0;
+    this.armed = true;
+    this.detectTrigger();
+    this.viewSpan = Math.max(1, this.t1 - this.t0);
+    this.viewStart = this.t0;
+  }
+
   /** 通道当前电平（在时间 t） */
   valueAt(t, ch) {
     let v = this.lastValues[ch] ?? 1;

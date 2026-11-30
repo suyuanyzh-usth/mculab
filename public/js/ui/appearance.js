@@ -12,9 +12,16 @@ const KEY = 'mculab.appearance';
  * 两张内置背景是"备选项"：科技蓝、图纸。
  * 不再提供"无"，想关掉把透明度拉到 0 即可；另外保留自定义上传。
  */
+/*
+ * 两张内置背景（用户指定）：
+ *   科技蓝  = 蓝色电路 + 校徽
+ *   高级灰  = 网格图纸 + 校徽 + 芯片插画
+ * 文件名带版本后缀是有意的：之前同名的图片被浏览器/SW 缓存住，
+ * 换成新图后缩略图仍显示旧图（"图纸"一直是张深色截图，就是这么来的）。
+ */
 const PRESETS = [
   { id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg' },
-  { id: 'blueprint', name: '图纸', url: 'assets/bg-blueprint.jpg' }
+  { id: 'gray', name: '高级灰', url: 'assets/bg-gray.jpg' }
 ];
 
 let cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 };
@@ -30,6 +37,9 @@ function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (s && typeof s === 'object') cfg = { ...cfg, ...s };
+    // 旧版本存的是 blueprint / none，统一迁到新的两项上
+    if (cfg.bg === 'blueprint') cfg.bg = 'gray';
+    if (cfg.bg === 'none') cfg.bg = 'tech';
   } catch { /* 坏数据就用默认 */ }
 }
 

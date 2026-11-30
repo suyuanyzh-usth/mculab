@@ -25,6 +25,17 @@ const VIEWS = {
   open: vOpen, manage: vManage, grade: vGrade, subs: vSubs, teacher: vTeacher
 };
 
+/*
+ * 视图切换时通知上一个视图"你被切走了"（可选实现 hide()）。
+ * 目前用于仪器页：切走后停掉器件管脚采样，避免一直挂在仿真刷新里。
+ */
+let lastView = 'problems';
+bus.on('view', (v) => {
+  if (lastView === v) return;
+  try { VIEWS[lastView]?.hide?.(); } catch { /* 单个视图的清理失败不影响切换 */ }
+  lastView = v;
+});
+
 /* ================================================================ 启动 */
 boot();
 appearance.init();   // 背景图/透明度：与登录状态无关，进页面就生效

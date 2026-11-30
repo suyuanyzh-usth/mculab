@@ -895,3 +895,8 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 }
 .report-preview img { max-width: 100%; height: auto; border-radius: 6px; margin: 6px 0; }
 .report-editor img { max-width: 100%; }
+
+/* 仪器：8 个通道下拉在窄屏上要能换行，否则第 8 个会被挤掉 */
+#laChannels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+#laChannels .la-ch { gap: 3px; }
+#laChannels select { max-width: 150px; }

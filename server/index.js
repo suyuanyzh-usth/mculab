@@ -1170,6 +1170,32 @@ route('GET', '/api/teacher/roster', async (req, res) => {
   });
 });
 
+/* ---------------- 教师：实验管理（批量发布/取消发布） ---------------- */
+route('GET', '/api/teacher/problems', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const rows = db.sql.prepare('SELECT id,title,chapter,difficulty,published,edited,updated_at,order_no FROM problems ORDER BY order_no').all();
+  sendJSON(res, 200, {
+    problems: rows.map(r => ({
+      id: r.id, title: r.title, chapter: r.chapter || '', difficulty: r.difficulty || '',
+      published: r.published !== 0, edited: !!r.edited, updatedAt: r.updated_at || ''
+    }))
+  });
+});
+
+route('POST', '/api/teacher/problems/publish', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const ids = Array.isArray(b.ids) ? b.ids.map(String).filter(Boolean) : [];
+  if (!ids.length) return sendJSON(res, 400, { error: '没有选中任何实验' });
+  const on = b.published !== false;
+  const st = db.sql.prepare('UPDATE problems SET published=?, updated_at=? WHERE id=?');
+  const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
+  let n = 0;
+  for (const id of ids) { const r = st.run(on ? 1 : 0, at, id); n += r.changes || 0; }
+  db.logEvent(u.id, 'problems_publish', { count: n, published: on });
+  sendJSON(res, 200, { ok: true, updated: n, published: on });
+});
+
 /* 从名单里移除一条（导错了名字/班级时用；不影响已注册的账号） */
 route('POST', '/api/teacher/roster/delete', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;

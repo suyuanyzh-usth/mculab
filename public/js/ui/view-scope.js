@@ -10,6 +10,7 @@ import {
   ensureSim, setView, modal
 } from './core.js';
 import { WebSerialBackend, StcIspProgrammer } from '../scope/instruments.js';
+import { DEVICE_DEFS } from '../core/circuit.js';
 
 let la = null, serial = null;
 let hw = null, isp = null;
@@ -51,69 +52,292 @@ export function init() {
 export function show() {
   buildChannelControls();
   buildTriggerChannels();
+  startSampling();
   draw();
   renderSerial();
 }
 
-/* ================================================================ 通道 */
+/** 切走时停掉采样钩子，避免长时间挂着拖慢仿真 */
+export function hide() {
+  stopSampling();
+}
+
+/* ================================================================ 通道
+ *
+ * 通道来源分两类：
+ *   · 单片机引脚（P0.0~P3.7）—— 直接用 CPU 事件流，分辨率最高；
+ *   · 任意器件管脚（74HC595 的 Q0、数码管的 COM、LCD 的 RS…）—— 电平由网表决定，
+ *     用仿真的 refresh 钩子按 ≈20µs 采样。
+ *
+ * 以前的通道只有 P0~P3 四组，学生想看"595 的 SHCP 到底有没有输出"是看不到的。
+ */
+
+/** 8 个通道槽位：{kind:'mcu', pin:number} 或 {kind:'dev', comp, pin, label} */
+let slots = [];
+/** 当前"整组填充"用的器件（'mcu' | 器件 id） */
+let groupDevice = 'mcu';
+/** 器件管脚采样缓存 */
+let frames = [];
+let sampling = false;
+
+const SHORT_NAME = {
+  mcu: 'MCU', hc595: '595', lcd1602: 'LCD', seg7: '数码管', seg7x4: '数码管4',
+  matrix: '点阵', matrix8x8: '点阵', at24c02: '24C02', keypad4x4: '键盘', dipswitch: '拨码',
+  led: 'LED', led_s: 'LED', resistor: 'R', resistor_s: 'R', resistor_net: 'RN',
+  vcc: '5V', gnd: 'GND', crystal: '晶振', npn: '三极管', buzzer: '蜂鸣器', key: '按键'
+};
+/** 通道标签用的短名：595#1.Q0（同类器件多于一个时才带序号） */
+function partLabel(p, idx) {
+  const short = SHORT_NAME[p.type] || (p.def?.label || p.type).slice(0, 6);
+  return idx >= 0 ? `${short}#${idx + 1}` : short;
+}
+
+/** 可选的器件列表（按类型聚合，同类型编号） */
+function deviceGroups() {
+  const parts = state.sch?.parts || [];
+  const byType = new Map();
+  const out = [];
+  parts.forEach((p) => {
+    if (!p.def || !p.def.pins || !p.def.pins.length) return;
+    if (!byType.has(p.type)) byType.set(p.type, []);
+    byType.get(p.type).push(p);
+  });
+  const passive = /^(led|led_s|resistor|resistor_s|resistor_net|vcc|gnd|inductor|diode|crystal|npb|npn)$/;
+  const order = [...byType.entries()].sort((a, b) => {
+    const rank = ([t]) => (DEVICE_DEFS[t]?.isMcu ? 0 : passive.test(t) ? 2 : 1);
+    return rank(a) - rank(b);
+  });
+  for (const [t, list] of order) {
+    list.forEach((p, i) => {
+      out.push({ id: p.id, type: t, label: partLabel(p, i < 0 ? -1 : (list.length > 1 ? i : -1)), part: p });
+    });
+  }
+  return out;
+}
+
+function emptySlots() {
+  return Array.from({ length: 8 }, (_, i) => ({ kind: 'mcu', pin: i + (portGroup << 3) }));
+}
+
+function pinsOf(slot) {
+  if (!slot || slot.kind === 'mcu') return [];
+  const p = (state.sch?.parts || []).find(x => x.id === slot.comp);
+  if (!p) return [];
+  return p.def.pins.map((pin, i) => ({ i, name: pin.name }));
+}
+
+function fillSlotsFromDevice(key) {
+  if (key === 'mcu') { groupDevice = 'mcu'; slots = emptySlots(); return; }
+  const g = deviceGroups().find(d => d.id === key);
+  if (!g) return;
+  groupDevice = key;
+  const pins = g.part.def.pins
+    .map((pin, i) => ({ i, name: pin.name }))
+    .filter(x => !/^(VCC|GND)$/i.test(x.name))     // 电源脚没人想看波形
+    .slice(0, 8);
+  slots = Array.from({ length: 8 }, (_, i) => pins[i]
+    ? { kind: 'dev', comp: g.id, pin: pins[i].i, label: g.label + '.' + pins[i].name }
+    : null);
+}
+
 function buildChannelControls() {
   const box = $('#laChannels');
+  if (!box) return;
+  if (!slots.length) slots = emptySlots();
   box.innerHTML = '';
-  const sel = el('select', { class: 'input sm' });
-  [0, 1, 2, 3].forEach(p => sel.append(el('option', { value: p, text: 'P' + p + ' 口', selected: p === portGroup })));
-  sel.value = String(portGroup);
-  sel.addEventListener('change', () => { portGroup = Number(sel.value); buildChannelControls(); buildTriggerChannels(); draw(); });
-  box.append(sel);
 
-  const list = [];
+  /* ① 整组选择：选一个器件，8 个通道自动填成它的前 8 个脚 */
+  const devSel = el('select', { class: 'input sm', title: '按器件整组选择通道' });
+  devSel.append(el('option', { value: 'mcu', text: '单片机引脚' }));
+  const og = {};
+  for (const g of deviceGroups()) {
+    const key = g.type;
+    if (!og[key]) { og[key] = el('optgroup', { label: g.part.def.label || g.type }); devSel.append(og[key]); }
+    og[key].append(el('option', { value: g.id, text: g.label }));
+  }
+  devSel.value = groupDevice;
+  devSel.addEventListener('change', () => {
+    fillSlotsFromDevice(devSel.value);
+    buildChannelControls();
+    buildTriggerChannels();
+    draw();
+  });
+  box.append(devSel);
+
+  /* ② 逐个通道：每个通道一个下拉，按器件分组列出所有可观测管脚 */
   for (let i = 0; i < 8; i++) {
-    const pin = (portGroup << 3) | i;
-    const label = 'P' + portGroup + '.' + i;
-    const wrap = el('label', { class: 'la-ch' }, []);
-    const cb = el('input', { type: 'checkbox', checked: i < 8 });
-    cb.dataset.pin = pin;
+    const slot = slots[i];
+    const wrap = el('label', { class: 'la-ch' });
+    const cb = el('input', { type: 'checkbox', checked: !!slot });
+    cb.dataset.ch = String(i);
     cb.addEventListener('change', () => { applyChannels(); draw(); });
     const dot = el('span', { style: `width:8px;height:8px;border-radius:2px;background:${COLORS[i]};display:inline-block` });
-    wrap.append(cb, dot, document.createTextNode(label));
+    const sel = el('select', { class: 'input sm', style: 'max-width:190px' });
+    sel.dataset.ch = String(i);
+    sel.addEventListener('change', () => {
+      const v = sel.value;
+      if (!v) { slots[i] = null; cb.checked = false; applyChannels(); draw(); return; }
+      if (v.startsWith('mcu:')) {
+        slots[i] = { kind: 'mcu', pin: Number(v.slice(4)) };
+      } else {
+        const [, comp, pin] = v.split(':');
+        const g = deviceGroups().find(d => d.id === comp);
+        const pn = g?.part.def.pins[Number(pin)]?.name || ('pin' + pin);
+        slots[i] = { kind: 'dev', comp, pin: Number(pin), label: (g?.label || comp) + '.' + pn };
+      }
+      cb.checked = true;
+      applyChannels(); draw();
+    });
+    fillChannelSelect(sel, slot);
+    wrap.append(cb, dot, sel);
     box.append(wrap);
-    list.push({ pin, label });
   }
   applyChannels();
 }
 
-function activePins() {
-  return $$('#laChannels input[type=checkbox]').filter(c => c.checked).map(c => Number(c.dataset.pin));
+/** 一个通道下拉：optgroup = 器件，option = 管脚 */
+function fillChannelSelect(sel, slot) {
+  sel.innerHTML = '<option value="">（不采集）</option>';
+  const mcu = el('optgroup', { label: '单片机' });
+  for (let p = 0; p < 4; p++) {
+    for (let b = 0; b < 8; b++) {
+      const pin = (p << 3) | b;
+      const o = el('option', { value: 'mcu:' + pin, text: 'P' + p + '.' + b });
+      if (slot && slot.kind === 'mcu' && slot.pin === pin) o.selected = true;
+      mcu.append(o);
+    }
+  }
+  sel.append(mcu);
+  for (const g of deviceGroups()) {
+    const og = el('optgroup', { label: g.label });
+    g.part.def.pins.forEach((pin, i) => {
+      const o = el('option', { value: 'dev:' + g.id + ':' + i, text: pin.name || ('脚' + (i + 1)) });
+      if (slot && slot.kind === 'dev' && slot.comp === g.id && slot.pin === i) o.selected = true;
+      og.append(o);
+    });
+    sel.append(og);
+  }
+  if (slot) {
+    sel.value = slot.kind === 'mcu' ? ('mcu:' + slot.pin) : ('dev:' + slot.comp + ':' + slot.pin);
+  }
 }
 
+/** 当前选中的通道（按槽位顺序） */
+function activeSlots() {
+  const out = [];
+  for (let i = 0; i < 8; i++) {
+    const cb = document.querySelector(`#laChannels input[data-ch="${i}"]`);
+    if (cb && cb.checked && slots[i]) out.push({ idx: i, slot: slots[i] });
+  }
+  return out;
+}
+
+function slotLabel(slot) {
+  if (!slot) return '—';
+  if (slot.kind === 'mcu') return 'P' + ((slot.pin >> 3) & 7) + '.' + (slot.pin & 7);
+  return slot.label;
+}
+
+let curSlots = [];   // 采样热路径用的缓存（每 20µs 调一次，不能查 DOM）
+
 function applyChannels() {
-  const pins = activePins();
-  const labels = pins.map(p => 'P' + ((p >> 3) & 7) + '.' + (p & 7));
-  la.setChannels(pins.map((p, i) => ({ pin: p, label: labels[i] })));
-  // 重新导入现有波形以匹配新通道
-  if (state.cpu && state.cpu.events.length) la.importEvents(state.cpu.events.slice());
+  const act = activeSlots();
+  curSlots = act.map(({ idx, slot }) => {
+    if (slot.kind === 'mcu') return { idx, kind: 'mcu', pin: slot.pin };
+    const part = (state.sch?.parts || []).find(p => p.id === slot.comp);
+    return { idx, kind: 'dev', comp: slot.comp, pin: slot.pin, part };
+  });
+  la.setChannels(act.map(({ slot }) => ({
+    pin: slot.kind === 'mcu' ? slot.pin : ('d' + slot.comp + '_' + slot.pin),
+    label: slotLabel(slot)
+  })));
+  // CPU 通道还能从事件流重放；含器件脚时只能靠采样
+  if (state.cpu && state.cpu.events.length && act.every(a => a.slot.kind === 'mcu')) {
+    la.importEvents(state.cpu.events.slice());
+  }
 }
 
 function buildTriggerChannels() {
   const sel = $('#laTrigCh');
+  if (!sel) return;
   const cur = sel.value;
   sel.innerHTML = '<option value="">不触发</option>';
-  $$('#laChannels input[type=checkbox]').forEach((c, i) => {
-    const p = Number(c.dataset.pin);
-    sel.append(el('option', { value: i, text: 'P' + ((p >> 3) & 7) + '.' + (p & 7) }));
+  activeSlots().forEach(({ slot }, i) => {
+    sel.append(el('option', { value: i, text: slotLabel(slot) }));
   });
   if (cur) sel.value = cur;
+}
+
+/* ---------------------------------------------------------------- 器件管脚采样
+ * 依赖 CircuitSim 的 onRefresh 钩子：每次器件状态刷新后（≈20µs）读一遍电平，
+ * 只在位图变化时记一帧，容量封顶，避免长时间运行把内存吃光。
+ */
+const MAX_FRAMES = 120000;
+
+function levelOf(slot) {
+  const sim = state.sim;
+  if (!sim) return 1;
+  if (slot.kind === 'mcu') {
+    try { return sim.cpu ? (sim.cpu.readPin(slot.pin) ? 1 : 0) : 1; } catch { return 1; }
+  }
+  const part = (state.sch?.parts || []).find(p => p.id === slot.comp);
+  if (!part) return 1;
+  try { return sim.pinLevel(part, slot.pin) ? 1 : 0; } catch { return 1; }
+}
+
+function sampleFrame(sim) {
+  if (!sampling || !curSlots.length) return;
+  if (curSlots.every(a => a.kind === 'mcu')) return;   // 全 CPU 通道走事件流，不重复采样
+  let mask = 0;
+  for (const c of curSlots) {
+    let lv = 1;
+    try {
+      lv = c.kind === 'mcu'
+        ? (sim.cpu && sim.cpu.readPin(c.pin) ? 1 : 0)
+        : (c.part ? (sim.pinLevel(c.part, c.pin) ? 1 : 0) : 1);
+    } catch { lv = 1; }
+    if (lv) mask |= (1 << c.idx);
+  }
+  const t = sim.time || 0;
+  const last = frames[frames.length - 1];
+  if (last && last.v === mask) return;
+  frames.push({ t, v: mask });
+  if (frames.length > MAX_FRAMES) frames.shift();
+}
+
+function startSampling() {
+  sampling = true;
+  frames = [];
+  if (state.sim) state.sim.onRefresh = (sim) => sampleFrame(sim);
+}
+
+function stopSampling() {
+  sampling = false;
+  if (state.sim) state.sim.onRefresh = null;
 }
 
 /* ================================================================ 工具栏 */
 function bindToolbar() {
   $('#btnLaCapture').addEventListener('click', async () => {
     const cpu = state.cpu;
-    if (!cpu || !cpu.events.length) {
-      toast('还没有波形。请先在「仿真运行」中运行程序，再回来采集。', 'warn');
-      return;
-    }
+    const act = activeSlots();
+    if (!act.length) return toast('先勾选至少一个通道', 'warn');
+
+    /*
+     * 全 CPU 通道 → 用 CPU 事件流重放（分辨率最高）；
+     * 含器件管脚 → 用 refresh 钩子采到的帧（≈20µs 一个采样点）。
+     */
+    const allMcu = act.every(a => a.slot.kind === 'mcu');
     applyChannels();
-    la.importEvents(cpu.events.slice());
+    if (allMcu) {
+      if (!cpu || !cpu.events.length) return toast('还没有波形。请先在「仿真运行」中运行程序，再回来采集。', 'warn');
+      la.importEvents(cpu.events.slice());
+    } else {
+      if (frames.length < 2) {
+        return toast('还没采到器件管脚的跳变：请先在「仿真运行」里运行程序（仪器会在后台按 20µs 采样）', 'warn', 6000);
+      }
+      la.importFrames(frames.slice());
+    }
     applyTrigger();
     applyTimebase();
     decoded = runDecode();

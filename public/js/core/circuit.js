@@ -865,6 +865,12 @@ export class CircuitSim {
       }
     }
     this.emit('deviceChange');
+    /*
+     * 采样钩子：虚拟仪器的"器件管脚通道"要按网表电平连续采样，
+     * 放在本轮刷新**之后**，拿到的是这一时刻真实的引脚电平，
+     * 采样分辨率等于仿真刷新周期（≈20µs），比用定时器采准得多。
+     */
+    if (this.onRefresh) { try { this.onRefresh(this); } catch { /* 采样异常不能影响仿真 */ } }
   }
 
   markNetLow(c, pinIdx) {

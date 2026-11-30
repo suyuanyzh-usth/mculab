@@ -507,6 +507,21 @@
         <div id="analysisOut" class="md small"></div>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>实验管理</h2>
+          <div class="row wrap">
+            <button class="btn sm" id="btnPubAll">全部发布</button>
+            <button class="btn sm ghost" id="btnUnpubAll">全部取消发布</button>
+            <button class="btn sm" id="btnPubSelected">发布所选</button>
+            <button class="btn sm ghost" id="btnUnpubSelected">取消发布所选</button>
+          </div>
+        </div>
+        <div class="small muted">
+          只有"已发布"的实验，学生端「实验题目」和 IDE 的实验下拉里才看得到；
+          取消发布不影响已有提交记录。改完预设（IDE / 原理图里的保存按钮）这里会显示"已修改"。
+        </div>
+        <div id="problemAdminList" class="table-wrap"><p class="muted small">加载中…</p></div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>批量导入学生</h2></div>
         <div class="small muted">
           支持 <b>CSV / TSV / TXT</b> 文件，也可直接粘贴。列名可用：学号,姓名,班级,初始密码（密码列可省略，默认 123456）。<br>
