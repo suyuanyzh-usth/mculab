@@ -96,7 +96,51 @@ export function init() {
   $('#studentTable').addEventListener('click', onTableClick);
 }
 
+/**
+ * 教师后台的模块导航。
+ *
+ * 以前十来个面板从上往下排，找"批量导入"要滚三屏。这里自动扫描顶层 .panel，
+ * 按标题生成一条吸顶导航；滚动时高亮当前所在模块。
+ */
+function buildPanelNav() {
+  const view = $('#view-teacher');
+  if (!view) return;
+  const panels = [...view.querySelectorAll(':scope > .panel')]
+    .filter(p => (p.querySelector('.panel-head h2')?.innerText || '').trim());
+  if (!panels.length) return;
+
+  let bar = view.querySelector('.teach-nav');
+  if (!bar) {
+    bar = el('nav', { class: 'teach-nav' });
+    view.prepend(bar);
+  }
+  bar.innerHTML = '';
+  panels.forEach((p, i) => {
+    if (!p.id) p.id = 'tpanel-' + i;
+    const title = (p.querySelector('.panel-head h2').innerText || '').trim();
+    const b = el('button', { class: 'teach-nav-btn', dataset: { target: p.id }, text: title });
+    b.addEventListener('click', () => {
+      p.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      [...bar.children].forEach(x => x.classList.toggle('active', x === b));
+    });
+    bar.append(b);
+  });
+
+  // 滚动高亮：取"当前视口里最靠上的那个面板"
+  if (bar._hooked) return;
+  bar._hooked = true;
+  view.addEventListener('scroll', () => {
+    const top = view.getBoundingClientRect().top + 60;
+    let cur = null;
+    for (const p of panels) {
+      if (p.getBoundingClientRect().top <= top) cur = p;
+    }
+    [...bar.children].forEach(b => b.classList.toggle('active', cur && b.dataset.target === cur.id));
+  }, { passive: true });
+}
+
 export async function show() {
+  buildPanelNav();
   await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA()]);
   // 名单一起拉：默认停"已注册账号"，但教师切过去时不能再等一次网络
   await loadRoster();

@@ -12,10 +12,15 @@
 import { state } from './core.js';
 import { svgToJpeg } from './exports.js';
 
-/** 当前工程是否属于这个实验（避免把别的实验的代码交到这道题下） */
-function projectBelongsTo(pid) {
-  const projPid = state.project?.problemId || state.pendingProblem || null;
-  return !projPid || projPid === pid;
+/**
+ * 当前工程属于哪个实验（null = 自由练习）。
+ *
+ * 以前这里拿它当"要不要提交代码"的开关：工程属于别的实验就整份丢掉，
+ * 结果学生明明在 IDE 里写着代码，提交确认框却显示"0 个代码文件"。
+ * 现在改成：始终提交当前工程，只把这个 id 带回去给调用方做提醒。
+ */
+function projectProblemId() {
+  return state.project?.problemId || state.pendingProblem || null;
 }
 
 function currentFiles() {
@@ -45,6 +50,29 @@ function captureRuntime() {
   return out;
 }
 
+/**
+ * 连续抓若干帧，形成"一段动画"。
+ * 单张截图看不出流水灯在动，抓 10 帧（约 1.6s，正好一个 200ms×8 的循环）
+ * 教师端就能循环播放看到完整一圈。
+ */
+export async function captureSimFrames(count = 10, gap = 160) {
+  const svg = document.getElementById('simCanvas');
+  if (!svg || !state.sch || !state.sch.parts?.length) return [];
+  const frames = [];
+  let bytes = 0;
+  for (let i = 0; i < count; i++) {
+    try {
+      const { dataUrl } = await svgToJpeg(svg, { maxWidth: 620, scale: 1, quality: 0.6, padding: 6 });
+      // 总量封顶 700KB，超了就停下（宁可少几帧，也不要把库撑爆）
+      if (bytes + dataUrl.length > 700000) break;
+      bytes += dataUrl.length;
+      frames.push(dataUrl);
+    } catch { break; }
+    if (i < count - 1) await new Promise(r => setTimeout(r, gap));
+  }
+  return frames;
+}
+
 /** 抓一张仿真画面（没跑过仿真、或没有画布就跳过） */
 async function captureSimShot() {
   try {
@@ -64,14 +92,13 @@ async function captureSimShot() {
  * @returns {Promise<{code,files,schematic,report,evidence}>}
  */
 export async function buildSubmissionPayload(pid) {
-  const payload = { code: '', files: [], schematic: '', report: '', evidence: '' };
-  const belongs = projectBelongsTo(pid);
+  const payload = { code: '', files: [], schematic: '', report: '', evidence: '', projectPid: '' };
+  payload.projectPid = projectProblemId() || '';
 
-  if (belongs) {
-    const files = currentFiles();
-    payload.files = files;
-    payload.code = files[0]?.content || (state.cm ? state.cm.getValue() : '');
-  }
+  // 无论工程属不属于这道题，都交当前编辑器里的内容（学生看到什么就交什么）
+  const files = currentFiles();
+  payload.files = files;
+  payload.code = files[0]?.content || (state.cm ? state.cm.getValue() : '');
 
   // 原理图只在"当前画布确实属于这个实验"时提交
   if (state.sch && state.sch.parts?.length && (!state.circuitProblem || state.circuitProblem === pid)) {
@@ -86,6 +113,13 @@ export async function buildSubmissionPayload(pid) {
 
   const rt = captureRuntime();
   const shot = await captureSimShot();
+  /*
+   * 优先用学生手动录的那一段（state.recordedFrames），没有就自动抓 10 帧。
+   * 自动抓的这一段正好覆盖流水灯一个完整循环。
+   */
+  const frames = (Array.isArray(state.recordedFrames) && state.recordedFrames.length > 1)
+    ? state.recordedFrames.slice(0, 40)
+    : await captureSimFrames(10, 160);
   const comp = {
     ok: state.evidence?.compileOk === true,
     size: state.evidence?.hexSize || 0,
@@ -99,6 +133,8 @@ export async function buildSubmissionPayload(pid) {
     simRunning: rt.simRunning,
     cycles: rt.cycles,
     shot,
+    frames,
+    framesSource: (Array.isArray(state.recordedFrames) && state.recordedFrames.length > 1) ? 'manual' : 'auto',
     capturedAt: new Date().toLocaleString('sv-SE').replace('T', ' ')
   });
   return payload;

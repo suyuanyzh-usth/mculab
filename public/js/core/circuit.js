@@ -191,21 +191,27 @@ export const DEVICE_DEFS = {
     sim: 'key'
   },
   keypad4x4: {
-    label: '4×4 矩阵键盘', category: 'input', w: 10, h: 10,
+    /*
+     * 尺寸从 10×10 改为 12×10，引脚行号对齐到按键行的实际中心（2/4/6/8）。
+     * 旧版引脚固定在 dy=0..3（最上面挤成四条线），而 R1..R4 的名字画在
+     * 第 4 行附近，肉眼看到的就是"管脚和名字对不上、C1 还压在按键 A 上"。
+     */
+    label: '4×4 矩阵键盘', category: 'input', w: 12, h: 10,
     pins: [
-      p('R1', 1, 0, 0, 'left'), p('R2', 2, 0, 1, 'left'), p('R3', 3, 0, 2, 'left'), p('R4', 4, 0, 3, 'left'),
-      p('C1', 5, 10, 0, 'right'), p('C2', 6, 10, 1, 'right'), p('C3', 7, 10, 2, 'right'), p('C4', 8, 10, 3, 'right')
+      p('R1', 1, 0, 2, 'left'), p('R2', 2, 0, 4, 'left'), p('R3', 3, 0, 6, 'left'), p('R4', 4, 0, 8, 'left'),
+      p('C1', 5, 12, 2, 'right'), p('C2', 6, 12, 4, 'right'), p('C3', 7, 12, 6, 'right'), p('C4', 8, 12, 8, 'right')
     ],
     props: { keys: '123A456B789C*0#D' },
     sim: 'keypad'
   },
   dipswitch: {
-    label: '拨码开关(8位)', category: 'input', w: 8, h: 6,
+    // 高度 6→7：6 个开关按 12px 间距排，原来最下面一个会顶出外框
+    label: '拨码开关(8位)', category: 'input', w: 8, h: 7,
     pins: [
-      p('1', 1, 0, 0, 'left'), p('2', 2, 0, 1, 'left'), p('3', 3, 0, 2, 'left'), p('4', 4, 0, 3, 'left'),
-      p('5', 5, 0, 4, 'left'), p('6', 6, 0, 5, 'left'),
-      p('1b', 7, 8, 0, 'right'), p('2b', 8, 8, 1, 'right'), p('3b', 9, 8, 2, 'right'), p('4b', 10, 8, 3, 'right'),
-      p('5b', 11, 8, 4, 'right'), p('6b', 12, 8, 5, 'right')
+      p('1', 1, 0, 1, 'left'), p('2', 2, 0, 2, 'left'), p('3', 3, 0, 3, 'left'), p('4', 4, 0, 4, 'left'),
+      p('5', 5, 0, 5, 'left'), p('6', 6, 0, 6, 'left'),
+      p('1b', 7, 8, 1, 'right'), p('2b', 8, 8, 2, 'right'), p('3b', 9, 8, 3, 'right'), p('4b', 10, 8, 4, 'right'),
+      p('5b', 11, 8, 5, 'right'), p('6b', 12, 8, 6, 'right')
     ],
     props: { value: 0 },
     sim: 'dipswitch'

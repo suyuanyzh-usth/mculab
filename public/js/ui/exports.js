@@ -46,6 +46,14 @@ export async function svgToJpeg(svgEl, opts = {}) {
   let vh = vb && vb.height ? vb.height : svgEl.clientHeight;
   let vx = vb && isFinite(vb.x) ? vb.x : 0;
   let vy = vb && isFinite(vb.y) ? vb.y : 0;
+  /*
+   * 关键：画布的 viewBox 会随"缩放/平移"变化，直接拿它导出会把图裁掉。
+   * 调用方可以传 bounds（按元件实际覆盖的范围算出来的框），以它为准。
+   */
+  if (opts.bounds) {
+    vx = opts.bounds.x; vy = opts.bounds.y;
+    vw = Math.max(1, opts.bounds.w); vh = Math.max(1, opts.bounds.h);
+  }
   if (!vw || !vh) throw new Error('画布还没有内容，无法导出');
   // 只给上限不给倍数时（例如提交时抓仿真截图），按目标宽度反算
   if (maxWidth) {
@@ -86,8 +94,8 @@ export async function svgToJpeg(svgEl, opts = {}) {
   }
 }
 
-export async function exportSchematicJpeg(svgEl, filename = '原理图') {
-  const { dataUrl } = await svgToJpeg(svgEl, { scale: 2 });
+export async function exportSchematicJpeg(svgEl, filename = '原理图', opts = {}) {
+  const { dataUrl } = await svgToJpeg(svgEl, { scale: 2, bounds: opts.bounds, padding: opts.padding == null ? 24 : opts.padding });
   download(dataUrlToBlob(dataUrl), `${filename}_${stamp()}.jpg`);
 }
 
@@ -163,8 +171,8 @@ export function buildPdfFromJpeg(dataUrl, imgW, imgH, opts = {}) {
   return new Blob(chunks, { type: 'application/pdf' });
 }
 
-export async function exportSchematicPdf(svgEl, filename = '原理图') {
-  const { dataUrl, width, height } = await svgToJpeg(svgEl, { scale: 2 });
+export async function exportSchematicPdf(svgEl, filename = '原理图', opts = {}) {
+  const { dataUrl, width, height } = await svgToJpeg(svgEl, { scale: 2, bounds: opts.bounds, padding: opts.padding == null ? 24 : opts.padding });
   // PDF 里用的是像素尺寸，按 1pt = 1px 写，A4 横向约 842×595，过大就缩一下
   const maxSide = 1400;
   let w = width, h = height;

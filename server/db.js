@@ -262,6 +262,7 @@ export class DB {
       graded_at     TEXT,
       graded_by     INTEGER,
       evidence      TEXT DEFAULT '',            -- 仿真现象：端口/LED/截图(JSON)
+      summary       TEXT DEFAULT '',            -- 轻量摘要（列表用，避免解析大字段）
       status        TEXT DEFAULT 'submitted',   -- submitted | graded | returned
       returned_at   TEXT,
       return_reason TEXT DEFAULT '',
@@ -278,6 +279,7 @@ export class DB {
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
     this.ensureColumn('submissions', 'evidence', "TEXT DEFAULT ''");
+    this.ensureColumn('submissions', 'summary', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'status', "TEXT DEFAULT 'submitted'");
     this.ensureColumn('submissions', 'returned_at', 'TEXT');
     this.ensureColumn('submissions', 'return_reason', "TEXT DEFAULT ''");
@@ -366,16 +368,28 @@ export class DB {
    */
   saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '', evidence = '' }) {
     const pid = String(problemId || '');
+    /*
+     * 存一份轻量摘要：教师列表要显示"交了什么"（几个文件、几个元件、多少字、
+     * 几帧现象），但列表不可能去 JSON.parse 每条几百 KB 的 files/schematic。
+     */
+    const count = (txt, pick) => { try { const v = JSON.parse(txt || '[]'); return pick(v); } catch { return 0; } };
+    const summary = JSON.stringify({
+      files: count(files, v => Array.isArray(v) ? v.filter(f => String(f?.content || '').trim()).length : 0),
+      parts: count(schematic, v => Array.isArray(v?.parts) ? v.parts.length : 0),
+      reportLen: String(report || '').trim().length,
+      frames: count(evidence, v => Array.isArray(v?.frames) ? v.frames.length : 0),
+      compiled: !!(evidence && /"compiled":\{"ok":true/.test(evidence))
+    });
     const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
     const exist = this.getSubmission(userId, pid);
     if (exist) {
-      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, evidence=?,
+      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, evidence=?, summary=?,
         revision=revision+1, updated_at=?, status='submitted', returned_at=NULL WHERE id=?`)
-        .run(code, files, schematic, report, evidence || '', at, exist.id);
+        .run(code, files, schematic, report, evidence || '', summary, at, exist.id);
       return { row: this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(exist.id), created: false };
     }
-    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,revision,submitted_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, evidence || '', at, at);
+    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,summary,revision,submitted_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, evidence || '', summary, at, at);
     return { row: this.getSubmission(userId, pid), created: true };
   }
   listSubmissions(problemId) {

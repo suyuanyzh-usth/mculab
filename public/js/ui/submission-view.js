@@ -55,9 +55,28 @@ function evidenceHtml(s) {
   const comp = e.compiled
     ? `<span style="color:var(--ok)">编译通过</span>${e.compiled.size ? ' · ' + bytes(e.compiled.size) : ''}`
     : '<span class="muted">本次未编译</span>';
-  const shot = e.shot
-    ? `<img class="sim-thumb" src="${e.shot}" alt="提交时的仿真画面" />`
-    : '<p class="small muted">提交时没有可用的仿真画面（可能还没点过「运行」）。</p>';
+  /*
+   * 有多帧就做成"循环播放"：单张图看不出流水灯在动，
+   * 10 帧循环播放正好是一个完整周期。教师可暂停定格看某一刻。
+   */
+  const frames = Array.isArray(e.frames) ? e.frames.filter(Boolean) : [];
+  let shot = '';
+  if (frames.length > 1) {
+    const key = 'anim' + (++animSeq);
+    pendingAnim.set(key, frames);
+    shot = `
+      <div class="sim-anim" data-anim="${key}">
+        <img class="sim-thumb js-frame" src="${frames[0]}" alt="仿真现象" />
+        <div class="row" style="gap:6px;margin:6px 0 0">
+          <button class="btn sm js-play" type="button">⏸ 暂停</button>
+          <span class="small muted js-info">第 1 / ${frames.length} 帧 · ${e.framesSource === 'manual' ? '学生手动录制' : '提交时自动抓取'}</span>
+        </div>
+      </div>`;
+  } else if (e.shot) {
+    shot = `<img class="sim-thumb" src="${e.shot}" alt="提交时的仿真画面" />`;
+  } else {
+    shot = '<p class="small muted">提交时没有可用的仿真画面（可能还没点过「运行」）。</p>';
+  }
   return `
     <div class="small" style="margin-bottom:6px">
       ${comp}${ports ? '　·　' + esc(ports) : ''}${leds ? '　·　' + esc(leds) : ''}
@@ -68,6 +87,37 @@ function evidenceHtml(s) {
 }
 
 const hex = (v) => (v == null ? '--' : '0x' + (v & 0xFF).toString(16).toUpperCase().padStart(2, '0'));
+
+/* 帧序列按 key 暂存：innerHTML 里塞 <script> 是不会执行的，只能渲染后由 JS 绑 */
+let animSeq = 0;
+const pendingAnim = new Map();
+
+/**
+ * 渲染完详情后调用：把"仿真现象"的帧序列做成循环播放。
+ * 单张截图看不出流水灯在动，10 帧循环正好一个完整周期，教师也能暂停定格。
+ */
+export function bindSimPlayback(root) {
+  if (!root) return;
+  root.querySelectorAll('[data-anim]').forEach(box => {
+    const frames = pendingAnim.get(box.dataset.anim);
+    if (!frames || frames.length < 2) return;
+    pendingAnim.delete(box.dataset.anim);
+    const img = box.querySelector('.js-frame');
+    const btn = box.querySelector('.js-play');
+    const info = box.querySelector('.js-info');
+    let i = 0, timer = 0, playing = true;
+    const tick = () => {
+      i = (i + 1) % frames.length;
+      img.src = frames[i];
+      if (info) info.textContent = `第 ${i + 1} / ${frames.length} 帧 · ` + (info.dataset.src || '');
+    };
+    const start = () => { if (!timer) timer = setInterval(tick, 160); playing = true; if (btn) btn.textContent = '⏸ 暂停'; };
+    const stop = () => { clearInterval(timer); timer = 0; playing = false; if (btn) btn.textContent = '▶ 播放'; };
+    if (info) info.dataset.src = info.textContent.split('· ').pop();
+    if (btn) btn.addEventListener('click', () => (playing ? stop() : start()));
+    start();
+  });
+}
 
 /**
  * @param {object} s 提交对象（含 code/files/schematic/report/evidence/...）

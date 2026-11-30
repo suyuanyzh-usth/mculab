@@ -12,7 +12,7 @@
  *   · 打回（必须写原因，学生端立刻看到并可继续修改）
  */
 import { $, el, api, state, toast, esc, modal } from './core.js';
-import { submissionBodyHtml } from './submission-view.js';
+import { submissionBodyHtml, bindSimPlayback } from './submission-view.js';
 
 let subs = [], policy = { allowResubmit: true, maxResubmit: 0 };
 let filter = { problemId: '', status: 'all', kw: '' };
@@ -106,7 +106,7 @@ function render() {
 
   box.innerHTML = `<table class="data-table">
     <thead><tr>
-      <th>学生</th><th>班级</th><th>实验</th><th>版本</th><th>状态</th><th>更新时间</th><th>分数</th><th style="width:200px">操作</th>
+      <th>学生</th><th>班级</th><th>实验</th><th>版本</th><th>状态</th><th>提交内容</th><th>更新时间</th><th>分数</th><th style="width:200px">操作</th>
     </tr></thead>
     <tbody>${view.map(s => `
       <tr>
@@ -115,6 +115,7 @@ function render() {
         <td class="small">${esc(problemTitle(s.problemId))}</td>
         <td class="num">第 ${s.revision} 版</td>
         <td class="small">${statusTag(s)}</td>
+        <td class="small">${contentChips(s)}</td>
         <td class="small">${esc(s.updatedAt || s.submittedAt || '')}</td>
         <td class="num">${s.score != null ? s.score : '<span class="muted">—</span>'}</td>
         <td>
@@ -133,6 +134,18 @@ function statusTag(s) {
   return '<span class="tag">待批</span>';
 }
 
+/** 把"交了什么"压成几个小标签，列表里一眼能看到，不用点开预览 */
+function contentChips(s) {
+  const m = s.summary || {};
+  const chips = [];
+  if (s.hasCode || m.files) chips.push(`代码${m.files ? ' ' + m.files + ' 件' : ''}`);
+  if (s.hasSchematic || m.parts) chips.push(`原理图${m.parts ? ' ' + m.parts + ' 元件' : ''}`);
+  if (s.hasReport || m.reportLen) chips.push(`报告${m.reportLen ? ' ' + m.reportLen + ' 字' : ''}`);
+  if (m.frames > 1) chips.push(`现象 ${m.frames} 帧`);
+  if (!chips.length) return '<span class="muted">仅提交了任务</span>';
+  return chips.map(c => `<span class="tag">${esc(c)}</span>`).join(' ');
+}
+
 function problemTitle(id) {
   return (state.problems || []).find(p => p.id === id)?.title || id;
 }
@@ -149,26 +162,55 @@ function onTableClick(e) {
 /* ---------------------------------------------------------------- 查看 */
 async function viewSubmission(id) {
   const wrap = el('div', { class: 'md small' });
-  wrap.innerHTML = '<p class="muted">加载中…</p>';
-  const actions = [
+  modal('学生提交', wrap, [
     { label: '关闭' },
     { label: '打回', onClick: () => { returnSubmission(id); } },
     { label: '评分', primary: true, onClick: () => { gradeSubmission(id); } }
-  ];
-  modal('学生提交', wrap, actions);
+  ]);
+  let s = null;
   try {
     const r = await api('/api/teacher/submissions/' + id);
-    const s = r.submission;
-    wrap.innerHTML = submissionBodyHtml(s, {
-      headHtml: `
-        <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
-        <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
-        ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
-        ${s.comment ? `<div class="diag-item ok"><b>教师评语</b>${esc(s.comment)}</div>` : ''}`
+    s = r.submission;
+    /*
+     * 教师可能只想"扫一眼交没交"，不一定想看几百 KB 的代码。
+     * 默认先给一张摘要卡（交了什么、多少字、几帧），点「加载预览」才渲染正文。
+     */
+    wrap.innerHTML = `
+      <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
+      <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
+      ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
+      ${s.comment ? `<div class="diag-item ok"><b>教师评语</b>${esc(s.comment)}</div>` : ''}
+      <div class="submit-summary">
+        <div><b>代码</b>${summaryNum(s, 'files')} 个文件</div>
+        <div><b>原理图</b>${summaryNum(s, 'parts')} 个元件</div>
+        <div><b>报告</b>${summaryNum(s, 'reportLen')} 字</div>
+        <div><b>仿真现象</b>${(s.summary?.frames > 1) ? s.summary.frames + ' 帧（可播放）' : (s.evidence ? '1 帧截图' : '未记录')}</div>
+        <div><b>编译</b>${s.summary?.compiled ? '通过' : '未通过/未编译'}</div>
+      </div>
+      <div class="row" style="gap:8px;margin-top:10px">
+        <button class="btn primary sm" data-act="preview">加载预览</button>
+        <span class="small muted">预览会渲染代码、原理图与仿真画面，内容较大</span>
+      </div>
+      <div class="js-detail"></div>`;
+    const btn = wrap.querySelector('[data-act="preview"]');
+    if (btn) btn.addEventListener('click', () => {
+      const box = wrap.querySelector('.js-detail');
+      box.innerHTML = submissionBodyHtml(s, { headHtml: '' });
+      bindSimPlayback(box);
+      btn.disabled = true;
+      btn.textContent = '已加载';
     });
   } catch (e) {
     wrap.innerHTML = `<p class="muted">加载失败：${esc(e.message)}</p>`;
   }
+}
+
+function summaryNum(s, key) {
+  const m = s.summary || {};
+  if (m[key] != null && m[key] !== 0) return m[key];
+  if (key === 'reportLen') return String(s.report || '').replace(/\s/g, '').length;
+  if (key === 'files') return (s.code ? 1 : 0);
+  return 0;
 }
 
 /* ---------------------------------------------------------------- 评分 */

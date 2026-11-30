@@ -14,8 +14,18 @@ import { Schematic, Part, Wire, renderSchematic, schematicBounds, GRID } from '.
 
 /** 从 JSON 还原一个 Schematic（保留元件 id，导线才连得上） */
 export function schematicFromJson(json) {
-  const data = typeof json === 'string' ? JSON.parse(json) : json;
-  if (!data || !Array.isArray(data.parts)) return null;
+  let data = json;
+  if (typeof json === 'string') {
+    /*
+     * 这里必须容错：数据库里可能存着空字符串（学生没画原理图）、
+     * 被截断的 JSON（超过字段上限）、甚至 "null"。
+     * 以前直接 JSON.parse，一条坏数据就让整个"查看提交"弹窗报
+     * "Unexpected end of JSON input"，教师以为系统坏了。
+     */
+    if (!json.trim()) return null;
+    try { data = JSON.parse(json); } catch { return null; }
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data.parts) || !data.parts.length) return null;
   const sch = new Schematic();
   sch.parts = data.parts.map(d => {
     const p = new Part(d.type, d.x, d.y);
@@ -35,7 +45,8 @@ export function schematicFromJson(json) {
  * @param {object} opts { scale 输出像素倍数, pad 边距(格), maxWidth 限制 }
  */
 export function schematicToSvgMarkup(json, opts = {}) {
-  const sch = schematicFromJson(json);
+  let sch = null;
+  try { sch = schematicFromJson(json); } catch { sch = null; }
   if (!sch || !sch.parts.length) return '';
   const pad = (opts.pad == null ? 2 : opts.pad) * GRID;
   const b = schematicBounds(sch);
@@ -59,6 +70,17 @@ export function schematicToSvgMarkup(json, opts = {}) {
     <rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="#ffffff"/>
     ${inner}
   </svg>`;
+}
+
+/**
+ * 计算"整张图"的导出范围（SVG 像素坐标）。
+ * 用于导出 JPEG/PDF —— 画布当前 viewBox 可能停在某个局部，直接用会把图裁掉。
+ */
+export function schematicExportBox(sch, padGrid = 2) {
+  if (!sch || !sch.parts?.length) return null;
+  const b = schematicBounds(sch);
+  const pad = padGrid * GRID;
+  return { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 };
 }
 
 /** 转成 <img src> 能用的 data URL */

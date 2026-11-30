@@ -4,6 +4,7 @@
  * 每帧上限保护，避免高速档卡死浏览器。
  */
 import { $, el, api, state, toast, bus, esc, fmtDur, hex2, ensureSim, bindCircuit, loadHexIntoSim, setView } from './core.js';
+import { captureSimFrames } from './submit-work.js';
 import { renderSchematic, schematicBounds } from '../schematic/schematic.js';
 
 const MCU_CYC_PER_SEC = 11059200 / 12;
@@ -15,6 +16,8 @@ let cycleBudgetTotal = 0;
 export function init() {
   $('#btnRun').addEventListener('click', () => state.running ? pause() : run());
   $('#btnPause').addEventListener('click', pause);
+  const rec = $('#btnRecordSim');
+  if (rec) rec.addEventListener('click', () => recordPhenomenon(rec));
   $('#btnStep').addEventListener('click', stepOnce);
   $('#btnResetSim').addEventListener('click', resetSim);
   $('#speedSelect').addEventListener('change', (e) => { state.speed = Number(e.target.value) || 1; });
@@ -43,6 +46,38 @@ export function show() {
   redraw();
   updatePanels();
   if (!state.hex) setStatus('尚未装载程序。请先在「代码 IDE」中编译，或在 IDE 里加载 .hex 文件。', 'warn');
+}
+
+/* ================================================================ 录制现象
+ * 学生可以手动录一段（最多 6 秒），提交时随作业一起上传；
+ * 不录也没关系，提交那一刻会自动抓 10 帧（约一个 200ms×8 的流水周期）。
+ */
+let recording = false;
+async function recordPhenomenon(btn) {
+  if (recording) return;
+  if (!state.sch || !state.sch.parts.length) return toast('先载入原理图再录制', 'warn');
+  recording = true;
+  const hint = $('#recordHint');
+  const old = btn.textContent;
+  btn.classList.add('busy');
+  btn.textContent = '● 录制中…';
+  if (hint) hint.textContent = '最多 6 秒，建议先让仿真跑起来';
+  try {
+    // 40 帧 × 150ms ≈ 6s；每帧约 20~40KB，总量封顶 700KB
+    const frames = await captureSimFrames(40, 150);
+    if (frames.length < 2) {
+      toast('没抓到画面：请先载入原理图并点「运行」，再录制', 'warn', 5000);
+      return;
+    }
+    state.recordedFrames = frames;
+    state.recordedAt = Date.now();
+    toast(`已录制 ${frames.length} 帧（约 ${(frames.length * 0.15).toFixed(1)} 秒），提交时会一起上传`, 'ok', 5000);
+    if (hint) hint.textContent = `已录制 ${frames.length} 帧`;
+  } finally {
+    recording = false;
+    btn.classList.remove('busy');
+    btn.textContent = old;
+  }
 }
 
 /* ================================================================ 运行控制 */

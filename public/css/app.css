@@ -756,3 +756,53 @@ body.has-netbar .auth-wrap { padding-top: 52px; }
 }
 .schematic-thumb { min-height: 120px; }
 .sim-thumb { max-width: 620px; }
+
+/* ---------------------------------------------------------------- 提交摘要（不预览也能看清交了啥） */
+.submit-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 6px 10px; margin: 10px 0 4px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  font-size: 12.5px;
+}
+.submit-summary b { display: block; font-weight: 600; color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+.sim-anim { margin-top: 4px; }
+
+/* ---------------------------------------------------------------- 教师后台模块导航 */
+.teach-nav {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; gap: 6px; flex-wrap: wrap;
+  margin: -2px 0 10px; padding: 8px 6px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--border); border-radius: 8px;
+}
+.teach-nav-btn {
+  border: 1px solid var(--border); background: var(--panel);
+  color: var(--text); font-size: 12.5px; padding: 4px 10px; border-radius: 999px;
+  cursor: pointer; transition: all .12s;
+}
+.teach-nav-btn:hover { border-color: var(--primary); color: var(--primary-dark); }
+.teach-nav-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+/* ---------------------------------------------------------------- 背景层与外观设置 */
+#appBg {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-size: cover; background-position: center; background-repeat: no-repeat;
+  opacity: 0; transition: opacity .2s, filter .2s;
+}
+body.has-app-bg { background: transparent; }
+/* 开背景时面板半透明，既能看到底图又不影响读代码 */
+body.has-app-bg .panel,
+body.has-app-bg .topbar { background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(2px); }
+.bg-picker { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.bg-item {
+  border: 2px solid var(--border); background: none; border-radius: 10px; padding: 4px;
+  cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.bg-item.active { border-color: var(--primary); }
+.bg-thumb {
+  width: 104px; height: 64px; border-radius: 6px; background: #eef1f6 center/cover no-repeat;
+  display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px;
+}
+.bg-name { font-size: 12px; color: var(--text); }
+.range { flex: 1; }

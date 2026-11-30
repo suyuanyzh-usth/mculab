@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+<div id="appBg" aria-hidden="true"></div>
 
 <!-- 离线 / 非安全上下文提示条（默认隐藏，由 app.js 判定后显示） -->
 <div id="netBar" class="netbar hidden"></div>
@@ -98,6 +99,7 @@
     <div class="topbar-right">
       <span class="muted small" id="compileBadge">编译器：检测中…</span>
       <span class="muted small" id="userLabel"></span>
+      <button class="btn ghost sm" id="btnAppearance" title="背景图 / 透明度 / 模糊">外观</button>
       <button class="btn ghost sm" id="btnChangePwd">改密码</button>
       <button class="btn ghost sm" id="btnLogout">退出</button>
     </div>
@@ -229,6 +231,9 @@
             <button class="btn sm" id="btnPause">暂停</button>
             <button class="btn sm" id="btnStep">单步</button>
             <button class="btn sm" id="btnResetSim">复位</button>
+            <span class="sep"></span>
+            <button class="btn sm" id="btnRecordSim" title="录制一段仿真现象，提交时随作业一起上传">● 录制现象</button>
+            <span class="small muted" id="recordHint"></span>
             <span class="sep"></span>
             <label class="inline">速度
               <select id="speedSelect" class="input sm">

@@ -1315,30 +1315,48 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'keypad4x4': {
+      /*
+       * 几何全部按 12px 网格对齐：
+       *   按键 22×22，横向 24px 一列、纵向 24px 一行；
+       *   引脚 dy=2/4/6/8（24/48/72/96px）正好落在每行中心。
+       * R/C 的名字画在按键区**外侧**（左 4px / 右 4px），不再压到键帽上。
+       */
       let cells = '';
       const keys = (part.props?.keys || '123A456B789C*0#D');
+      const cx0 = X + 22, cy0 = Y + 12, pitch = 24, cell = 22;
       for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
         const i = r * 4 + c;
         const on = st?.pressed === i;
-        cells += `<rect x="${X + 12 + c * 26}" y="${Y + 12 + r * 26}" width="22" height="22" rx="4"
+        cells += `<rect x="${cx0 + c * pitch}" y="${cy0 + r * pitch}" width="${cell}" height="${cell}" rx="4"
            fill="${on ? '#8ab4f8' : '#f2f4f8'}" stroke="#3a4250" stroke-width="1"/>
-          <text x="${X + 23 + c * 26}" y="${Y + 27 + r * 26}" text-anchor="middle" font-size="12" font-weight="600" fill="#26303c">${keys[i] || ''}</text>`;
+          <text x="${cx0 + c * pitch + cell / 2}" y="${cy0 + r * pitch + cell / 2 + 4}" text-anchor="middle"
+           font-size="12" font-weight="600" fill="#26303c">${keys[i] || ''}</text>`;
       }
-      body = `<rect x="${X + 6}" y="${Y + 6}" width="${W - 12}" height="${H - 12}" rx="5" fill="#eef1f5" stroke="#3a4250"/>${cells}`;
+      let labels = '';
       for (let i = 0; i < 4; i++) {
-        body += `<text x="${X + 2}" y="${Y + 27 + i * 26}" font-size="7" fill="#5a6474">R${i + 1}</text>`;
-        body += `<text x="${X + W - 20}" y="${Y + 27 + i * 26}" font-size="7" fill="#5a6474">C${i + 1}</text>`;
+        const cy = cy0 + i * pitch + cell / 2;
+        labels += `<text x="${X + 4}" y="${cy + 3}" text-anchor="start" font-size="8" fill="#5a6474">R${i + 1}</text>`;
+        labels += `<text x="${X + W - 4}" y="${cy + 3}" text-anchor="end" font-size="8" fill="#5a6474">C${i + 1}</text>`;
       }
+      body = `<g ${rot}>
+        <rect x="${X + 16}" y="${Y + 6}" width="${W - 32}" height="${H - 12}" rx="6" fill="#eef1f5" stroke="#3a4250"/>
+        ${cells}${labels}
+      </g>`;
       break;
     }
     case 'dipswitch': {
+      // 6 个开关按 12px 一行，正好占满 h=7 的框；引脚 dy=1..6 与每行中心对齐
       let sw = '';
       for (let i = 0; i < 6; i++) {
         const on = (st?.value ?? 0) & (1 << i);
-        sw += `<rect x="${X + 14}" y="${Y + 8 + i * 14}" width="30" height="10" rx="3" fill="${on ? '#8ab4f8' : '#dfe4ea'}" stroke="#5a6474"/>
-               <circle cx="${X + (on ? 38 : 20)}" cy="${Y + 13 + i * 14}" r="4" fill="#3a4250"/>`;
+        const cy = Y + 12 * (i + 1);
+        sw += `<rect x="${X + 14}" y="${cy - 5}" width="34" height="10" rx="3" fill="${on ? '#8ab4f8' : '#dfe4ea'}" stroke="#5a6474"/>
+               <circle cx="${X + (on ? 42 : 20)}" cy="${cy}" r="4" fill="#3a4250"/>`;
       }
-      body = `<rect x="${X + 6}" y="${Y + 4}" width="${W - 12}" height="${H - 8}" rx="4" fill="#eef1f5" stroke="#3a4250"/>${sw}`;
+      body = `<g ${rot}>
+        <rect x="${X + 6}" y="${Y + 4}" width="${W - 12}" height="${H - 8}" rx="4" fill="#eef1f5" stroke="#3a4250"/>
+        ${sw}
+      </g>`;
       break;
     }
     case 'vcc': {

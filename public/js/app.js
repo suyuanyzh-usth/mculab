@@ -16,6 +16,7 @@ import * as vTeacher from './ui/view-teacher.js';
 import * as vManage from './ui/view-manage.js';
 import * as vGrade from './ui/view-grade.js';
 import * as vSubs from './ui/view-subs.js';
+import * as appearance from './ui/appearance.js';
 import * as vOpen from './ui/view-open.js';
 
 const VIEWS = {
@@ -26,6 +27,7 @@ const VIEWS = {
 
 /* ================================================================ 启动 */
 boot();
+appearance.init();   // 背景图/透明度：与登录状态无关，进页面就生效
 bindNetBar();
 
 /* ------------------------------------------------------------------

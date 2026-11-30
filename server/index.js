@@ -1022,7 +1022,9 @@ route('GET', '/api/teacher/submissions', async (req, res) => {
       score: r.score, comment: r.comment, gradedAt: r.graded_at,
       status: r.status || 'submitted', returnReason: r.return_reason || '', returnedAt: r.returned_at,
       hasCode: !!String(r.code || '').trim(), hasReport: !!String(r.report || '').trim(),
-      hasSchematic: !!String(r.schematic || '').trim()
+      hasSchematic: !!String(r.schematic || '').trim(),
+      // 轻量摘要：列表里直接显示"交了什么"，不必等教师点预览
+      summary: (() => { try { return JSON.parse(r.summary || '{}'); } catch { return {}; } })()
     })),
     policy: submissionPolicy()
   });
@@ -1039,6 +1041,7 @@ route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
       id: r.id, problemId: r.problem_id, username: r.username, name: r.name,
       className: r.class_name, studentNo: r.student_no, revision: r.revision,
       code: r.code, files: r.files, schematic: r.schematic, report: r.report, evidence: r.evidence || '',
+      summary: (() => { try { return JSON.parse(r.summary || '{}'); } catch { return {}; } })(),
       submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment,
       status: r.status, returnReason: r.return_reason || ''
     }

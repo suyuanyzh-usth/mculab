@@ -5,7 +5,8 @@
 import { $, el, api, state, toast, esc, fmtDur, md, setView, modal, closeModal, confirmBox } from './core.js';
 import { exportSchematicJpeg, exportSchematicPdf, exportCodeZip, exportReportDocx, exportText } from './exports.js';
 import { buildSubmissionPayload, hasRealWork } from './submit-work.js';
-import { submissionBodyHtml } from './submission-view.js';
+import { submissionBodyHtml, bindSimPlayback } from './submission-view.js';
+import { schematicExportBox } from './schematic-image.js';
 import { cloudConfigured } from './cloud-config.js';
 import { cloudChat, REPORT_SYSTEM, reportPrompt } from './cloud-llm.js';
 
@@ -282,6 +283,7 @@ function viewSubmission() {
       ${s.comment ? `<p><b>教师评语：</b>${esc(s.comment)}</p>` : ''}
       ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}`
   });
+  bindSimPlayback(wrap);
   modal('我的提交 · ' + (selectedProblem()?.title || ''), wrap, [{ label: '关闭', primary: true }]);
 }
 
@@ -292,8 +294,13 @@ async function doExport(kind) {
   try {
     if (kind === 'jpg' || kind === 'pdf') {
       if (!state.sch || !state.sch.parts.length) return toast('原理图还是空的，先去「原理图」里画好再导出', 'warn');
-      if (kind === 'jpg') { await exportSchematicJpeg(svg, (p?.id || '原理图')); toast('已导出 JPEG', 'ok'); }
-      else { await exportSchematicPdf(svg, (p?.id || '原理图')); toast('已导出 PDF', 'ok'); }
+      /*
+       * 按"元件实际占的范围"导出，而不是当前画布视口：
+       * 学生缩放/平移过之后，视口只框住局部，直接导出就会裁掉半张图。
+       */
+      const box = schematicExportBox(state.sch);
+      if (kind === 'jpg') { await exportSchematicJpeg(svg, (p?.id || '原理图'), { bounds: box }); toast('已导出 JPEG', 'ok'); }
+      else { await exportSchematicPdf(svg, (p?.id || '原理图'), { bounds: box }); toast('已导出 PDF', 'ok'); }
       return;
     }
     if (kind === 'zip') {
