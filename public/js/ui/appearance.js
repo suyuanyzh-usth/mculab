@@ -24,16 +24,21 @@ const KEY = 'mculab.appearance';
  * 单靠原图在缩略图或加了模糊之后几乎分不出来，所以这里给每张配一个
  * 渲染滤镜，把各自的调性拉开：科技蓝更蓝、高级灰更中性。
  */
+/*
+ * 文件名带 -v2：这三轮里 bg-tech.jpg 这个地址先后放过多张不同的图，
+ * 浏览器按 URL 缓存，于是"科技蓝"一直显示的是某次缓存下来的灰图。
+ * 换名（并保留 -v2 后缀）是唯一可靠的破缓存办法。
+ */
 const PRESETS = [
   {
-    id: 'tech', name: '科技蓝', url: 'assets/bg-tech.jpg', accent: '#2f6fdb',
+    id: 'tech', name: '科技蓝', url: 'assets/bg-blue-v2.jpg', accent: '#2f6fdb',
     filter: 'saturate(2.3) brightness(.95)',
     // 半透明覆盖层用"淡蓝"而不是白：这样即使把模糊拉到 14px、只看得到一片色块，
     // 科技蓝也还是蓝的，不会和高级灰混淆。
     veil: [208, 224, 250]
   },
   {
-    id: 'gray', name: '高级灰', url: 'assets/bg-gray.jpg', accent: '#7a838f',
+    id: 'gray', name: '高级灰', url: 'assets/bg-gray-v2.jpg', accent: '#7a838f',
     filter: 'saturate(.55) brightness(1.02)',
     veil: [232, 232, 230]
   }
