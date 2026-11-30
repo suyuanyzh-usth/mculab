@@ -81,10 +81,6 @@ export function init() {
   });
   const bw = $('#btnSaveWebSearch'); if (bw) bw.addEventListener('click', saveWebSearch);
   $('#btnImport').addEventListener('click', doImport);
-  const bSub = $('#btnRefreshSubs');
-  if (bSub) bSub.addEventListener('click', () => loadSubmissions(true));
-  const sSel = $('#subProblemFilter');
-  if (sSel) sSel.addEventListener('change', () => loadSubmissions());
   $('#btnSaveLLM').addEventListener('click', saveLLM);
   const preset = $('#llmPreset');
   if (preset) preset.addEventListener('change', () => applyLlmPreset(preset.value));
@@ -101,7 +97,7 @@ export function init() {
 }
 
 export async function show() {
-  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA(), loadSubmissions()]);
+  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA()]);
   // 名单一起拉：默认停"已注册账号"，但教师切过去时不能再等一次网络
   await loadRoster();
   /*
@@ -140,159 +136,6 @@ async function loadStats(announce = false) {
     renderTable();
     if (announce) toast('已刷新', 'ok');
   } catch (e) { toast('统计加载失败：' + e.message, 'err'); }
-}
-
-/* ================================================================ 实验提交
- * 教师视角要看的是"谁交了、第几版、有没有批"。
- * 列表只带元信息（代码/原理图可能几百 KB，不能一次全拉），
- * 点「查看」再单独取完整内容。
- */
-let subs = [], subPolicy = { allowResubmit: true, maxResubmit: 0 };
-
-async function loadSubmissions(announce = false) {
-  const box = $('#submissionList');
-  if (!box) return;
-  try {
-    const sel = $('#subProblemFilter');
-    if (sel && !sel.options.length) {
-      sel.append(el('option', { value: '', text: '全部实验' }));
-      for (const p of (state.problems || [])) sel.append(el('option', { value: p.id, text: p.title }));
-      if (state.problem) sel.value = state.problem.id;
-    }
-    const pid = $('#subProblemFilter')?.value || '';
-    const r = await api('/api/teacher/submissions' + (pid ? '?problemId=' + encodeURIComponent(pid) : ''));
-    subs = r.submissions || [];
-    subPolicy = r.policy || subPolicy;
-    renderSubmissions();
-    if (announce) toast(`已刷新：${subs.length} 条提交`, 'ok');
-  } catch (e) {
-    box.innerHTML = `<p class="muted small">提交列表加载失败：${esc(e.message)}</p>`;
-  }
-}
-
-function renderSubmissions() {
-  const box = $('#submissionList');
-  if (!box) return;
-  if (!subs.length) {
-    box.innerHTML = '<p class="muted small">还没有学生提交。学生可在「实验报告」页点「提交本次实验」。</p>';
-    return;
-  }
-  const graded = subs.filter(s => s.gradedAt).length;
-  box.innerHTML = `
-    <div class="row wrap" style="gap:8px;margin-bottom:6px">
-      <span class="small muted">共 <b>${subs.length}</b> 条 · 已批阅 <b>${graded}</b> · 待批 <b>${subs.length - graded}</b></span>
-      <span class="small muted">${subPolicy.allowResubmit ? (subPolicy.maxResubmit > 0 ? `允许修改，最多 ${subPolicy.maxResubmit} 次` : '允许无限次修改') : '已关闭修改'}</span>
-    </div>
-    <table class="data-table">
-      <thead><tr><th>学生</th><th>班级</th><th>实验</th><th>版本</th><th>状态</th><th>更新时间</th><th>分数</th><th>操作</th></tr></thead>
-      <tbody>${subs.map(s => `
-        <tr>
-          <td>${esc(s.name || s.username)}${s.studentNo ? '<span class="muted small"> · ' + esc(s.studentNo) + '</span>' : ''}</td>
-          <td class="small">${esc(s.className || '')}</td>
-          <td class="small">${esc(problemTitle(s.problemId))}</td>
-          <td class="num">第 ${s.revision} 版</td>
-          <td class="small">${subStatusTag(s)}</td>
-          <td class="small">${esc(s.updatedAt || s.submittedAt || '')}</td>
-          <td class="num">${s.score != null ? s.score : '<span class="muted">—</span>'}</td>
-          <td>
-            <button class="btn sm" data-subview="${s.id}">查看</button>
-            <button class="btn sm" data-subgrade="${s.id}">${s.gradedAt ? '改分' : '评分'}</button>
-            <button class="btn sm ghost" data-subreturn="${s.id}">打回</button>
-          </td>
-        </tr>`).join('')}</tbody>
-    </table>`;
-  box.querySelectorAll('[data-subview]').forEach(b => b.addEventListener('click', () => viewSubmission(Number(b.dataset.subview))));
-  box.querySelectorAll('[data-subgrade]').forEach(b => b.addEventListener('click', () => gradeSubmission(Number(b.dataset.subgrade))));
-  box.querySelectorAll('[data-subreturn]').forEach(b => b.addEventListener('click', () => returnSubmission(Number(b.dataset.subreturn))));
-}
-
-function subStatusTag(s) {
-  const st = s.status || (s.gradedAt ? 'graded' : 'submitted');
-  if (st === 'returned') return '<span class="tag warn" title="已打回，等待学生修改">已打回</span>';
-  if (st === 'graded') return '<span class="tag basic">已批阅</span>';
-  return '<span class="tag">待批</span>';
-}
-
-/** 打回：不删内容，只记原因，学生端立刻看到并可改 */
-async function returnSubmission(id) {
-  const wrap = el('div', { class: 'props-form' });
-  const ta = el('textarea', { class: 'code-edit', rows: 4, placeholder: '例如：延时太短看不出流动，请把 delay_ms(200) 调大并说明原因' });
-  wrap.append(
-    el('p', { class: 'small muted', text: '打回后学生可以继续修改并重新提交（不受"修改次数"限制）。请写清楚要改什么。' }),
-    ta
-  );
-  modal('打回给学生修改', wrap, [
-    { label: '取消' },
-    {
-      label: '确定打回', primary: true, onClick: async () => {
-        const reason = ta.value.trim();
-        if (!reason) { toast('请填写打回原因', 'warn'); return false; }
-        try {
-          await api(`/api/teacher/submissions/${id}/return`, { method: 'POST', body: { reason } });
-          toast('已打回，学生端可见', 'ok');
-          await loadSubmissions();
-        } catch (e) { toast(e.message, 'err'); return false; }
-      }
-    }
-  ]);
-}
-
-function problemTitle(id) {
-  return (state.problems || []).find(p => p.id === id)?.title || id;
-}
-
-async function viewSubmission(id) {
-  const wrap = el('div', { class: 'md small' });
-  wrap.innerHTML = '<p class="muted">加载中…</p>';
-  modal('学生提交', wrap, [{ label: '关闭', primary: true }]);
-  try {
-    const r = await api('/api/teacher/submissions/' + id);
-    const s = r.submission;
-    let files = [];
-    try { files = typeof s.files === 'string' ? JSON.parse(s.files || '[]') : (s.files || []); } catch { files = []; }
-    let sch = null;
-    try { sch = s.schematic ? JSON.parse(s.schematic) : null; } catch { sch = null; }
-    wrap.innerHTML = `
-      <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · ${esc(problemTitle(s.problemId))}</p>
-      <p class="small muted">第 ${s.revision} 版 · 提交于 ${esc(s.updatedAt || s.submittedAt || '')}${s.status === 'returned' ? ' · 已打回' : s.gradedAt ? ' · 已批阅' : ''}</p>
-      ${s.returnReason ? `<div class="diag-item err"><b>打回原因</b>${esc(s.returnReason)}</div>` : ''}
-      <h3>代码（${files.length || 1} 个文件）</h3>
-      ${(files.length ? files : [{ name: '主文件', content: s.code || '' }]).map(f => `
-        <div class="small"><b>${esc(f.name)}</b></div>
-        <pre class="code-preview">${esc(f.content || '')}</pre>`).join('')}
-      <h3>原理图</h3>
-      <p class="small muted">${sch && sch.parts ? '元件 ' + sch.parts.length + ' 个 · 导线 ' + (sch.wires || []).length + ' 条（可在学生端导出 JPEG/PDF）' : '未提交原理图'}</p>
-      <h3>实验报告</h3>
-      <div>${md(s.report || '（未提交报告）')}</div>`;
-  } catch (e) {
-    wrap.innerHTML = `<p class="muted">加载失败：${esc(e.message)}</p>`;
-  }
-}
-
-async function gradeSubmission(id) {
-  let detail = null;
-  try { detail = (await api('/api/teacher/submissions/' + id)).submission; } catch { }
-  const wrap = el('div', { class: 'props-form' });
-  const scoreInp = el('input', { class: 'input', type: 'number', min: '0', max: '100', value: detail?.score != null ? String(detail.score) : '' , placeholder: '0~100，可留空' });
-  const cmtInp = el('textarea', { class: 'code-edit', rows: 4 });
-  cmtInp.value = detail?.comment || '';
-  wrap.append(
-    el('p', { class: 'small muted', text: `${detail?.name || ''} · ${problemTitle(detail?.problemId || '')} · 第 ${detail?.revision || 1} 版` }),
-    el('label', {}, ['分数']), scoreInp,
-    el('label', {}, ['评语（学生端可见）']), cmtInp
-  );
-  modal('评分', wrap, [
-    { label: '取消' },
-    {
-      label: '保存评分', primary: true, onClick: async () => {
-        try {
-          await api(`/api/teacher/submissions/${id}/grade`, { method: 'POST', body: { score: scoreInp.value, comment: cmtInp.value } });
-          toast('评分已保存', 'ok');
-          await loadSubmissions();
-        } catch (e) { toast(e.message, 'err'); return false; }
-      }
-    }
-  ]);
 }
 
 /* ================================================================ 导入名单视图

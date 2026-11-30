@@ -91,6 +91,7 @@
       <button data-view="qa" class="nav-btn">答疑</button>
       <button data-view="open" class="nav-btn" id="openNavBtn">开放题</button>
       <button data-view="manage" class="nav-btn hidden teacher-only">实验任务</button>
+      <button data-view="subs" class="nav-btn hidden teacher-only" id="subsNavBtn">提交批改</button>
       <button data-view="grade" class="nav-btn hidden teacher-only">成绩册</button>
       <button data-view="teacher" class="nav-btn hidden" id="teacherNavBtn">教师后台</button>
     </nav>
@@ -474,15 +475,6 @@
         <div id="analysisOut" class="md small"></div>
       </div>
       <div class="panel">
-        <div class="panel-head"><h2>实验提交</h2>
-          <div class="row">
-            <select id="subProblemFilter" class="input sm"></select>
-            <button class="btn sm" id="btnRefreshSubs">刷新</button>
-          </div>
-        </div>
-        <div id="submissionList" class="table-wrap small"><p class="muted small">选择实验后显示学生提交。</p></div>
-      </div>
-      <div class="panel">
         <div class="panel-head"><h2>批量导入学生</h2></div>
         <div class="small muted">
           支持 <b>CSV / TSV / TXT</b> 文件，也可直接粘贴。列名可用：学号,姓名,班级,初始密码（密码列可省略，默认 123456）。<br>
@@ -597,6 +589,32 @@
     </section>
 
     <!-- ======================== 成绩册（教师） ======================== -->
+    <!-- ---------------- 提交批改（教师） ---------------- -->
+    <section class="view hidden" id="view-subs">
+      <div class="panel flex1">
+        <div class="panel-head">
+          <h2>提交批改</h2>
+          <div class="row wrap">
+            <select id="subProblemFilter" class="input sm"></select>
+            <select id="subStatusFilter" class="input sm">
+              <option value="all">全部状态</option>
+              <option value="pending">待批</option>
+              <option value="returned">已打回</option>
+              <option value="graded">已批阅</option>
+            </select>
+            <input id="subSearch" class="input sm" style="width:140px" placeholder="搜索姓名/学号" autocomplete="off">
+            <button class="btn sm" id="btnRefreshSubs">刷新</button>
+          </div>
+        </div>
+        <div id="subStats" class="stat-cards"></div>
+        <div id="submissionList" class="table-wrap"><p class="muted small">选择一个实验（或"全部实验"）后显示学生提交。</p></div>
+        <p class="small muted" style="margin-top:8px">
+          学生在「实验报告 → 本次提交」里交作业。点「打回」可把某份提交退回给学生修改，
+          打回不受"修改次数"限制；点「评分」写分数与评语，学生端立即可见。
+        </p>
+      </div>
+    </section>
+
     <section class="view hidden" id="view-grade">
       <div class="panel flex1">
         <div class="panel-head">

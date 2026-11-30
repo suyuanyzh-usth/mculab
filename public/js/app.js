@@ -15,12 +15,13 @@ import * as vQa from './ui/view-qa.js';
 import * as vTeacher from './ui/view-teacher.js';
 import * as vManage from './ui/view-manage.js';
 import * as vGrade from './ui/view-grade.js';
+import * as vSubs from './ui/view-subs.js';
 import * as vOpen from './ui/view-open.js';
 
 const VIEWS = {
   problems: vProblems, ide: vIde, circuit: vCircuit,
   sim: vSim, scope: vScope, report: vReport, qa: vQa,
-  open: vOpen, manage: vManage, grade: vGrade, teacher: vTeacher
+  open: vOpen, manage: vManage, grade: vGrade, subs: vSubs, teacher: vTeacher
 };
 
 /* ================================================================ 启动 */
