@@ -714,3 +714,37 @@ body.has-netbar .auth-wrap { padding-top: 52px; }
 .open-sub-block h4 { margin: 0 0 6px; font-size: 13px; }
 .open-sub-block textarea { width: 100%; min-height: 110px; }
 .pill.graded { background: #e7f6ec; color: #1a7f37; }
+
+/* ---------------------------------------------------------------- 教师维护预设 */
+.teacher-edit-box {
+  margin-top: 14px; padding: 10px 12px; border-radius: 8px;
+  border: 1px dashed var(--border); background: var(--panel-2);
+}
+.teacher-edit-box .row { align-items: center; }
+.code-edit {
+  width: 100%; box-sizing: border-box; margin-top: 6px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+  padding: 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: #fbfcfe; color: var(--text); resize: vertical; tab-size: 4;
+}
+/* 画布上的"编辑预设"横条：固定贴顶，不挡住元件 */
+.preset-edit-bar {
+  position: absolute; left: 10px; right: 10px; top: 8px; z-index: 6;
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 8px;
+  background: #fff8e1; border: 1px solid #f0c36d; color: #7a5b12;
+  font-size: 12.5px; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+}
+.preset-edit-bar .pe-ico { font-size: 14px; }
+.preset-edit-bar button { margin-left: auto; }
+.preset-edit-bar button + button { margin-left: 0; }
+
+/* ---------------------------------------------------------------- 项目树：文件行操作 */
+.tree-node .tree-act {
+  margin-left: 4px; padding: 0 3px; border-radius: 3px;
+  color: var(--muted); font-size: 11px; opacity: 0; transition: opacity .12s;
+}
+.tree-node:hover .tree-act { opacity: 1; }
+.tree-node .tree-act:hover { background: #e6ebf3; color: var(--primary-dark); }
+.tree-node .tree-act.danger:hover { background: #fdecea; color: var(--err); }
+.tree-node .sub + .tree-act { margin-left: 2px; }

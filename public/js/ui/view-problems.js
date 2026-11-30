@@ -2,7 +2,7 @@
  * view-problems.js — 实验题目视图
  * 左侧题目列表（可搜索），右侧题目详情（实验目的/接线要求/现象/评分点）。
  */
-import { $, el, api, state, toast, md, bus, esc, setView } from './core.js';
+import { $, el, api, state, toast, md, bus, esc, setView, modal, closeModal, confirmBox } from './core.js';
 
 let loaded = false;
 
@@ -108,6 +108,20 @@ function selectProblem(id) {
       <button class="btn sm" id="pdOpenSim">直接进入仿真</button>
     </div>
     <p class="small muted" style="margin-top:10px">建议流程：读题 → 载入起始代码 → 编写/编译 → 载入预设电路 → 仿真观察 → 用仪器看时序 → 生成实验报告。</p>
+    ${isTeacher() ? `
+    <div class="teacher-edit-box">
+      <div class="row wrap" style="gap:8px;align-items:center">
+        <b>教师：维护本实验的预设</b>
+        ${p.edited ? '<span class="tag basic">已修改过</span>' : '<span class="tag">仓库默认版</span>'}
+        <span class="small muted">${p.updatedAt ? '更新于 ' + esc(p.updatedAt) : ''}</span>
+      </div>
+      <div class="row wrap" style="gap:8px;margin-top:6px">
+        <button class="btn sm" id="pdEditStarter">编辑起始代码…</button>
+        <button class="btn sm" id="pdEditPreset">编辑预设原理图…</button>
+        <button class="btn sm ghost" id="pdResetContent">恢复默认</button>
+      </div>
+      <p class="small muted" style="margin:6px 0 0">保存后立即对学生生效：学生下次「载入起始代码 / 载入预设电路」拿到的就是这里改过的版本。</p>
+    </div>` : ''}
   `;
   renderAssignBanner(p.id);
 }
@@ -195,4 +209,57 @@ async function onDetailClick(e) {
     setView('sim');
     bus.emit('sim-focus', { problemId: p.id });
   }
+  if (t.id === 'pdEditStarter') { editStarter(p); return; }
+  if (t.id === 'pdEditPreset') {
+    setView('circuit');
+    // 进"编辑预设"模式：画布上会多出一条保存/放弃的横条
+    bus.emit('circuit-edit-preset', { problemId: p.id });
+    return;
+  }
+  if (t.id === 'pdResetContent') { resetContent(p); }
+}
+
+function isTeacher() { return state.user && state.user.role === 'teacher'; }
+
+/**
+ * 编辑起始代码。
+ * 这里用一个带等宽字体的弹窗，而不是跳去 IDE —— 教师改的是"预设"，
+ * 不属于任何学生的工程；混进 IDE 会跟"学生自己的草稿"打架。
+ */
+function editStarter(p) {
+  const wrap = el('div', { class: 'props-form' });
+  const ta = el('textarea', { class: 'code-edit', spellcheck: 'false' });
+  ta.value = p.starter || '';
+  ta.rows = 22;
+  wrap.append(el('p', { class: 'small muted', text: '这段代码就是学生点「载入起始代码」时拿到的内容。保存后立即生效。' }));
+  wrap.append(ta);
+  modal(`编辑起始代码 · ${p.title}`, wrap, [
+    { label: '取消' },
+    {
+      label: '保存并更新实验', primary: true, onClick: async () => {
+        try {
+          await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', {
+            method: 'POST', body: { starter: ta.value }
+          });
+          p.starter = ta.value;
+          p.edited = true;
+          p.updatedAt = new Date().toLocaleString('zh-CN');
+          toast('已保存，学生端下次载入即使用新代码', 'ok');
+          selectProblem(p.id);
+        } catch (e) { toast('保存失败：' + e.message, 'err'); return false; }
+      }
+    }
+  ]);
+}
+
+async function resetContent(p) {
+  const ok = await confirmBox('恢复默认预设',
+    `把「${p.title}」的起始代码和预设原理图恢复成平台自带的版本？\n\n教师之前的修改会被清掉，学生端随即恢复默认。`,
+    '恢复默认');
+  if (!ok) return;
+  try {
+    await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/reset', { method: 'POST', body: { what: 'all' } });
+    await reload();
+    toast('已恢复默认预设', 'ok');
+  } catch (e) { toast(e.message, 'err'); }
 }

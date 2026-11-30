@@ -15,6 +15,8 @@ let svg = null, root = null;
 let vb = { x: 0, y: 0, w: 700, h: 480 };
 let pendingType = null;
 let drag = null;
+// 教师"编辑预设"模式：{ problemId, title }，非空时画布顶部显示保存条
+let presetEdit = null;
 // 连线过程的视觉反馈：悬停的引脚、虚线预览
 let hoverPin = null;
 let previewLayer = null;
@@ -80,6 +82,15 @@ export function init() {
     loadPreset(name);
   });
 
+  const bSave = $('#btnPresetSave');
+  if (bSave) bSave.addEventListener('click', savePresetEdit);
+  const bCancel = $('#btnPresetCancel');
+  if (bCancel) bCancel.addEventListener('click', async () => {
+    if (!presetEdit) return;
+    const ok = await confirmBox('放弃修改', '当前画布上的改动不会保存，确定放弃吗？', '放弃修改');
+    if (ok) exitPresetEdit(true);
+  });
+
   bindCanvas();
   bindPropsUI();
   renderPalette();
@@ -94,8 +105,29 @@ export function init() {
 
   bus.on('circuit-load-preset', ({ preset, problemId }) => {
     state.circuitProblem = problemId || null;
+    exitPresetEdit(false);
     focusPreset(problemId, preset);
+    const p = (state.problems || []).find(x => x.id === problemId);
+    // 教师改过的原理图优先于仓库里的默认预设
+    if (p && p.presetData && loadPresetData(p.presetData)) return;
     if (preset && PRESETS[preset]) loadPreset(preset, true);
+  });
+
+  /* 教师：进入"编辑预设原理图"模式 */
+  bus.on('circuit-edit-preset', ({ problemId }) => {
+    const p = (state.problems || []).find(x => x.id === problemId);
+    if (!p) return toast('没有找到该实验', 'err');
+    presetEdit = { problemId, title: p.title };
+    state.circuitProblem = problemId;
+    focusPreset(problemId, p.preset);
+    const ok = p.presetData ? loadPresetData(p.presetData) : (PRESETS[p.preset] ? loadPreset(p.preset, true) : false);
+    if (!ok) showEmptyCanvas();
+    const bar = $('#presetEditBar');
+    if (bar) {
+      bar.classList.remove('hidden');
+      $('#presetEditLabel').textContent = `正在编辑「${p.title}」的预设原理图 —— 保存后学生端同步`;
+    }
+    hint('编辑预设：拖动/连线调整电路，改完点右上「保存到该实验」。');
   });
   bus.on('relayout', fitView);
   // 从开放题的提交里加载原理图（教师查看学生作品）
@@ -127,6 +159,72 @@ export function init() {
 export function show() {
   render();
   if (sch.parts.length) fitView();
+}
+
+/* ================================================================ 教师维护预设
+ * 教师在题目详情点「编辑预设原理图」后进入这里：画布照常编辑，
+ * 顶部多一条"保存到该实验 / 放弃"的横条。保存写的是 problems.preset_data，
+ * 学生端下次载入该实验时直接用这份数据，不再用代码里的 PRESETS。
+ */
+
+/**
+ * 载入一份原理图 JSON（教师预设 / 学生作品）。
+ *
+ * 必须**保留元件 id**：导线顶点是用 comp=<元件id> 绑到引脚上的，
+ * 重新生成 id 会让所有导线悬空、网表全断（这也是老的"载入作品"分支的隐患）。
+ * @returns {boolean} 是否成功载入
+ */
+function loadPresetData(raw) {
+  try {
+    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!data || !Array.isArray(data.parts) || !data.parts.length) return false;
+    sch.parts = [];
+    for (const d of data.parts) {
+      const part = new Part(d.type, d.x, d.y);
+      if (d.id) part.id = d.id;
+      if (d.rot) part.rot = d.rot;
+      if (d.mirror) part.mirror = !!d.mirror;
+      if (d.props) part.props = { ...part.props, ...d.props };
+      sch.parts.push(part);
+    }
+    sch.wires = (data.wires || []).map(w => new Wire((w.vertices || []).slice()));
+    sch.sel.clear(); sch.pendingWire = null;
+    for (const w of sch.wires) { try { sch.normalizeWire(w); } catch { /* 单根线整理失败不影响整图 */ } }
+    sch.refresh(); render(); fitView(); bindCircuit(sch);
+    return true;
+  } catch (e) {
+    toast('原理图数据无法解析：' + e.message, 'err');
+    return false;
+  }
+}
+
+async function savePresetEdit() {
+  if (!presetEdit) return;
+  if (!sch.parts.length) return toast('画布是空的，没有可保存的内容', 'warn');
+  const ok = await confirmBox(
+    '保存预设原理图',
+    `将把当前画布保存为「${presetEdit.title}」的预设原理图。\n\n保存后学生端载入该实验时立即使用这一版；教师原有修改会被覆盖。确定保存吗？`,
+    '保存并更新'
+  );
+  if (!ok) return;
+  try {
+    const r = await api('/api/teacher/problems/' + encodeURIComponent(presetEdit.problemId) + '/content', {
+      method: 'POST', body: { presetData: JSON.stringify(sch.toJSON()) }
+    });
+    const p = (state.problems || []).find(x => x.id === presetEdit.problemId);
+    if (p) { p.presetData = r.presetData || ''; p.edited = true; p.updatedAt = r.updatedAt || ''; }
+    toast('已保存：学生端载入该实验时将看到这一版原理图', 'ok', 5000);
+    exitPresetEdit(false);
+  } catch (e) {
+    toast('保存失败：' + e.message, 'err');
+  }
+}
+
+function exitPresetEdit(clear) {
+  presetEdit = null;
+  const bar = $('#presetEditBar');
+  if (bar) bar.classList.add('hidden');
+  if (clear) showEmptyCanvas();
 }
 
 /* ================================================================ 元件库 */

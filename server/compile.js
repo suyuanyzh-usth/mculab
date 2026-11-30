@@ -295,38 +295,96 @@ export class Compiler {
       };
     }
 
-    // 需要 printf 且用户未自定义 putchar → 注入平台 stub
-    let src = String(source);
+    /*
+     * 文件集合：多文件工程 or 单文件。
+     *
+     * 多文件怎么编：把工程的每个文件原样写进临时目录，然后 `sdcc a.c b.c`
+     * 一次性编译+链接 —— SDCC 支持在一行里给多个 .c，内部会各自生成 .rel
+     * 再用 sdld 链接。这样 #include "lcd.h" 能被预处理器找到（文件就在同目录），
+     * 也不需要我们自己实现"合并源文件"那种会把 static/同名符号搞乱的做法。
+     */
+    const fileList = Array.isArray(opts.files)
+      ? opts.files.filter(f => f && f.name && typeof f.content === 'string' && f.name.trim())
+      : [];
+    const multi = fileList.length > 1 || (fileList.length === 1 && fileList[0].name !== name + '.c');
 
-    // Keil C51 语法兼容翻译（教材与网上代码绝大多数是 Keil 风格）
-    const k = keilToSdcc(src);
-    if (k.changes.length) {
-      src = k.text;
-      log.push('已自动把 Keil C51 写法转换为 SDCC 写法：' + k.changes.join('；'));
-    }
-
-    const needsPrintf = /#\s*include\s*<stdio\.h>/.test(src) || /\bprintf\s*\(/.test(src) || /\bputs\s*\(/.test(src);
-    const hasOwnPutchar = /\b(putchar|_putchar)\s*\(/.test(src);
-    let injected = '';
-    if (needsPrintf && !hasOwnPutchar && opts.injectPrintf !== false) {
-      injected = PLATFORM_PRINTF_STUB;
-      /*
-       * 必须插在用户最后一个 #include 之后！
-       * 若插在文件最前面（早于 #include <stdio.h>），SDCC 不会把 putchar
-       * 生成为 .globl 符号，链接 vprintf 时会报
-       *   ?ASlink-Warning-Undefined Global _putchar referenced by module vprintf
-       * 程序跳飞到非法地址、串口没有任何输出。
-       */
-      src = injectAfterIncludes(src, injected);
-      log.push('已自动注入平台 putchar（printf 输出到串口 9600bps）');
-    }
-
-    const srcFile = path.join(dir, name + '.c');
     const ihx = path.join(dir, name + '.ihx');
     const hexRaw = path.join(dir, name + '.raw.hex');
     const hexFile = path.join(dir, name + '.hex');
     const lstFile = path.join(dir, name + '.lst');
-    fs.writeFileSync(srcFile, src, 'utf8');
+
+    let srcFiles = [];
+    if (fileList.length) {
+      // 文件名拍平：只允许字母数字下划线中文点横线，避免 ../ 穿越
+      const safe = (n) => String(n).replace(/[^\w\u4e00-\u9fa5.-]/g, '_');
+      const used = new Set();
+      const cSources = [];
+      for (const f of fileList) {
+        let fname = safe(f.name);
+        if (!/\.(c|h)$/i.test(fname)) fname += '.c';
+        let n = fname, i = 1;
+        while (used.has(n.toLowerCase())) n = fname.replace(/(\.[ch])$/i, '_' + (++i) + '$1');
+        used.add(n.toLowerCase());
+        cSources.push({ name: n, content: f.content, isC: /\.c$/i.test(n) });
+      }
+
+      // Keil 语法转换（逐文件），并把"是否需要 putchar"记下来
+      let injectedAnywhere = false;
+      const anyOwnPutchar = cSources.some(f => f.isC && /\b(putchar|_putchar)\s*\(/.test(f.content));
+      const changed = [];
+      for (const f of cSources) {
+        if (!f.isC) continue;
+        const k = keilToSdcc(f.content);
+        if (k.changes.length) { f.content = k.text; changed.push(...k.changes); }
+      }
+      if (changed.length) log.push('已自动把 Keil C51 写法转换为 SDCC 写法：' + [...new Set(changed)].join('；'));
+
+      /*
+       * printf 的 putchar 桩只能注入一次，且必须插在某个 .c 的最后一个
+       * #include 之后（否则 SDCC 不把它当全局符号，链接 vprintf 时报未定义）。
+       * 优先注入到真的用了 printf 的那个文件。
+       */
+      if (!anyOwnPutchar && opts.injectPrintf !== false) {
+        const target = cSources.find(f => f.isC && (/#\s*include\s*<stdio\.h>/.test(f.content) || /\b(printf|puts)\s*\(/.test(f.content)));
+        if (target) {
+          target.content = injectAfterIncludes(target.content, PLATFORM_PRINTF_STUB);
+          injectedAnywhere = true;
+          log.push('已自动注入平台 putchar（printf 输出到串口 9600bps）');
+        }
+      }
+      if (!injectedAnywhere && /\bprintf\s*\(/.test(source) && !anyOwnPutchar) {
+        // 兜底：只有一个 .c 且没有 stdio.h 也能编（老行为）
+        const target = cSources.find(f => f.isC);
+        if (target) { target.content = injectAfterIncludes(target.content, PLATFORM_PRINTF_STUB); log.push('已自动注入平台 putchar'); }
+      }
+
+      for (const f of cSources) {
+        const full = path.join(dir, f.name);
+        fs.writeFileSync(full, f.content, 'utf8');
+        if (f.isC) srcFiles.push(full);
+      }
+      if (!srcFiles.length) {
+        return { ok: false, via: 'sdcc', errors: [{ line: 0, msg: '工程里没有 .c 源文件' }], warnings, log };
+      }
+      log.push('工程文件：' + cSources.map(f => f.name).join('、'));
+    } else {
+      // 单文件（老路径）：保持原样，兼容只传 code 的调用方
+      let src = String(source);
+      const k = keilToSdcc(src);
+      if (k.changes.length) {
+        src = k.text;
+        log.push('已自动把 Keil C51 写法转换为 SDCC 写法：' + k.changes.join('；'));
+      }
+      const needsPrintf = /#\s*include\s*<stdio\.h>/.test(src) || /\bprintf\s*\(/.test(src) || /\bputs\s*\(/.test(src);
+      const hasOwnPutchar = /\b(putchar|_putchar)\s*\(/.test(src);
+      if (needsPrintf && !hasOwnPutchar && opts.injectPrintf !== false) {
+        src = injectAfterIncludes(src, PLATFORM_PRINTF_STUB);
+        log.push('已自动注入平台 putchar（printf 输出到串口 9600bps）');
+      }
+      const srcFile = path.join(dir, name + '.c');
+      fs.writeFileSync(srcFile, src, 'utf8');
+      srcFiles = [srcFile];
+    }
 
     const mcu = opts.mcu || 'mcs51';
     const args = [
@@ -341,10 +399,12 @@ export class Compiler {
       '-o', ihx
     ];
     for (const inc of opts.includes || []) args.push('-I', inc);
+    // 工程自身的头文件就在临时目录里（#include "xxx.h"）
+    if (multi) args.push('-I', dir);
     // 平台头文件目录必须始终在包含路径中（提供 intrins.h 等）
     if (this.platformInc && fs.existsSync(this.platformInc)) args.push('-I', this.platformInc);
     for (const d of opts.defines || []) args.push('-D', d);
-    args.push(srcFile);
+    for (const sf of srcFiles) args.push(sf);
 
     log.push('$ ' + args.slice(1).join(' '));
     let r;

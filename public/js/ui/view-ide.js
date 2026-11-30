@@ -1,22 +1,30 @@
 /*
- * view-ide.js — 代码 IDE 视图
- * CodeMirror 编辑器 + 项目导航树 + SDCC 在线编译 + .hex 预览/下载/装载。
+ * view-ide.js — 代码 IDE 视图（多文件工程）
  *
- * 交互约定（与 Keil µVision 的使用习惯对齐）：
- *   · 从导航栏直接进来时编辑器是**空白**的，不发实验一的程序；
- *   · 从右上角「选择实验项目…」或题目页「载入起始代码」进来，才载入起始代码；
- *   · 左侧导航树显示"项目 → 源文件 / 头文件 / 函数 / 产物"的层级关系，
- *     点函数可跳转到定义行，点产物可看 HEX 预览；
- *   · 右上「对应原理图」把当前实验带到原理图视图（该入口即用户要求的"从 IDE 跳原理图"）。
+ * 设计目标：像 Keil 那样"一个工程里放多个 .c / .h"，而不是只有一个大文本框。
+ *   · 左侧项目树：源文件(.c) / 头文件(.h) / 当前文件的函数 / 输出产物，可增删改名；
+ *   · 每个文件各自独立内容，切换文件不丢改动；
+ *   · 编译时把整个工程一起交给 SDCC（多 .c 链接，.h 由 #include 找到）；
+ *   · 没有选实验项目时也能用：默认一个空的 main.c，就是"空白草稿工程"；
+ *   · 选了实验项目则把起始代码装进 <实验id>.c，可继续加自己的文件。
+ *
+ * 工程保存在 localStorage（按 实验id / scratch 分开），刷新页面不丢。
  */
 import { $, $$, el, api, state, toast, bus, esc, setView } from './core.js';
 
 let cm = null;
 let lastErrors = [];
-/** 当前 IDE 里打开的实验（与 state.problem 解耦：题目页可能选中了别的题） */
+/** 当前工程；结构见 newProject() */
+let PROJ = null;
+/** 当前 IDE 对应的实验（null = 无实验的自由练习） */
 let openedProblem = null;
-/** 导航树里被点亮的行（'fn:12' / 'file:main' 之类，仅用于高亮） */
+/** 导航树里被点亮的那一项 */
 let treeActive = '';
+/** 自动保存定时器 */
+let persistTimer = 0;
+
+const LS_PREFIX = 'mculab.proj.';
+const FILE_RE = /^[A-Za-z0-9_\u4e00-\u9fa5-]{1,40}\.(c|h)$/;
 
 export function init() {
   cm = CodeMirror.fromTextArea($('#codeEditor'), {
@@ -35,28 +43,30 @@ export function init() {
     }
   });
   state.cm = cm;
-  // 空白起步：没有实验就没有代码
-  cm.setValue('');
-  showEmpty(true);
 
   cm.on('change', () => {
+    if (!PROJ) return;
+    const f = PROJ.files[PROJ.active];
+    if (!f) return;
+    f.content = cm.getValue();
+    state.code = f.content;
     state.dirty = true;
     schedulePersist();
-    // 代码一改，导航树里的函数行号就变了，跟着重排
+    // 函数列表来自当前文件，代码一改行号就变
     renderTree();
   });
 
   $('#btnCompile').addEventListener('click', doCompile);
   $('#btnDownloadHex').addEventListener('click', downloadHex);
   $('#btnNewFromStarter').addEventListener('click', () => {
-    if (!openedProblem) return toast('请先在右上角「选择实验项目…」里选一个实验', 'warn');
-    if (state.dirty && !confirm('当前代码未保存，确定用起始代码覆盖？')) return;
+    if (!openedProblem) return toast('当前是自由练习工程；如需起始代码，请先在右上角选择实验项目', 'warn');
+    if (!confirm('用「' + openedProblem.title + '」的起始代码重建工程？当前工程里的文件会被替换。')) return;
     applyCode(openedProblem.starter || '', openedProblem.id + '.c', openedProblem);
   });
   $('#btnLoadHexFile').addEventListener('click', () => $('#hexFileInput').click());
   $('#hexFileInput').addEventListener('change', onHexFile);
 
-  /* 右上角：选择实验项目 → 载入该实验的起始代码 */
+  /* 右上角：选择实验项目 */
   const psel = $('#ideProblemSelect');
   if (psel) {
     psel.addEventListener('change', (e) => {
@@ -64,18 +74,17 @@ export function init() {
       if (!id) return;
       const p = state.problems.find(x => x.id === id);
       if (!p) return;
-      if (state.dirty && !confirm('当前代码未保存，确定用「' + p.title + '」的起始代码覆盖？')) {
+      if (state.dirty && !confirm('当前工程有未保存的改动，切换实验会换成该实验的起始代码。继续？')) {
         e.target.value = openedProblem?.id || '';
         return;
       }
       state.problem = p;
       applyCode(p.starter || '', p.id + '.c', p);
-      // 同一实验的草稿如果更完整，允许教师/学生选择"恢复草稿"
       offerDraft(p);
     });
   }
 
-  /* 右上角：跳到该实验对应的原理图（用户明确要求的"从 IDE 进原理图"通道） */
+  /* 右上角：跳转到该实验对应的原理图 */
   const btnToCircuit = $('#btnIdeToCircuit');
   if (btnToCircuit) btnToCircuit.addEventListener('click', () => {
     if (!openedProblem) return toast('请先选择实验项目，再跳转到对应原理图', 'warn');
@@ -93,7 +102,6 @@ export function init() {
     scrollToLine(ln);
   });
 
-  /* 导航树点击：文件 / 函数 / 产物 */
   const tree = $('#ideTreeBody');
   if (tree) tree.addEventListener('click', onTreeClick);
 
@@ -101,12 +109,17 @@ export function init() {
     state.pendingProblem = problemId;
     const p = state.problems.find(x => x.id === problemId) || null;
     if (p) { openedProblem = p; state.problem = p; }
-    applyCode(code, filename || 'main.c', p);
+    applyCode(code, filename || ((problemId || 'main') + '.c'), p);
   });
   bus.on('compile-request', doCompile);
-  // 题目列表异步到达后补一次下拉与导航树
   bus.on('view', (v) => { if (v === 'ide') { fillProblemSelect(); renderTree(); } });
 
+  /*
+   * 起始状态：**自由练习工程**（一个空的 main.c）。
+   * 这样"不选实验也能练"是默认行为，而不是一个需要点出来的特例；
+   * 上一轮要求的"没选实验时编辑器是空的"依然成立 —— 里面确实没有代码。
+   */
+  if (!PROJ) loadProject(null);
   fillProblemSelect();
   renderTree();
 }
@@ -117,30 +130,113 @@ export function show() {
   renderTree();
 }
 
-/* ================================================================ 实验项目下拉 */
-function fillProblemSelect() {
-  const sel = $('#ideProblemSelect');
-  if (!sel) return;
-  const list = state.problems || [];
-  const sig = list.map(p => p.id).join(',');
-  if (sel.dataset.sig === sig) { sel.value = openedProblem?.id || ''; return; }
-  sel.dataset.sig = sig;
-  sel.innerHTML = '<option value="">选择实验项目…</option>';
-  for (const p of list) {
-    sel.append(el('option', { value: p.id, text: (p.chapter ? p.chapter + ' · ' : '') + p.title }));
-  }
-  sel.value = openedProblem?.id || '';
+/* ================================================================ 工程模型 */
+function newProject(name, files, problemId = null) {
+  return {
+    v: 2, name: name || '未命名工程', problemId: problemId || null,
+    files: files && files.length ? files : [{ name: 'main.c', content: '' }],
+    active: 0
+  };
 }
 
-/* ================================================================ 项目导航树 */
+function lsKey() {
+  return LS_PREFIX + (PROJ?.problemId || 'scratch');
+}
+
+function saveProjLocal() {
+  try { localStorage.setItem(lsKey(), JSON.stringify(PROJ)); } catch { /* 容量满就放弃缓存 */ }
+}
+
+function loadProject(problemId, presetFiles) {
+  const key = LS_PREFIX + (problemId || 'scratch');
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch { saved = null; }
+  if (saved && saved.v === 2 && Array.isArray(saved.files) && saved.files.length) {
+    PROJ = saved;
+    PROJ.active = Math.min(PROJ.active || 0, PROJ.files.length - 1);
+  } else if (presetFiles) {
+    PROJ = newProject(presetFiles.name, presetFiles.files, problemId);
+  } else {
+    PROJ = newProject(problemId ? '实验工程' : '未命名工程', null, problemId);
+  }
+  state.project = PROJ;
+  state.files = PROJ.files;
+  const f = PROJ.files[PROJ.active];
+  cm.setValue(f ? f.content : '');
+  cm.clearHistory();
+  state.code = f ? f.content : '';
+  state.dirty = false;
+  showEmpty(false);
+  updateFileLabel();
+  return PROJ;
+}
+
+function updateFileLabel() {
+  const f = PROJ?.files[PROJ.active];
+  const fn = $('#ideFileName');
+  if (fn) fn.textContent = f ? f.name : '未选择文件';
+}
+
+function persist() {
+  if (!PROJ) return;
+  saveProjLocal();
+  try {
+    const pid = openedProblem?.id || PROJ.problemId || state.pendingProblem || state.problem?.id;
+    if (pid) localStorage.setItem('mculab.code.' + pid, PROJ.files[PROJ.active]?.content || '');
+  } catch { /* 忽略配额错误 */ }
+}
+function schedulePersist() {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(persist, 700);
+}
+
+/** 载入某个实验的起始代码，重建工程 */
+function applyCode(code, filename, problem) {
+  if (problem) { openedProblem = problem; state.pendingProblem = problem.id; state.problem = problem; }
+  const name = filename || ((problem?.id || 'main') + '.c');
+  PROJ = newProject(problem ? problem.title : '未命名工程',
+    [{ name: safeName(name, '.c'), content: code || '' }], problem?.id || null);
+  state.project = PROJ;
+  state.files = PROJ.files;
+  state.code = code || '';
+  state.dirty = false;
+  cm.setValue(code || '');
+  cm.clearHistory();
+  treeActive = '';
+  showEmpty(false);
+  updateFileLabel();
+  renderTree();
+  saveProjLocal();
+  const sel = $('#ideProblemSelect');
+  if (sel && problem) sel.value = problem.id;
+  toast('已载入代码', 'ok');
+}
+
+function safeName(name, ext) {
+  let n = String(name || '').replace(/[^\w\u4e00-\u9fa5.-]/g, '_');
+  if (!/\.(c|h)$/i.test(n)) n = n.replace(/\.[^.]*$/, '') + ext;
+  return n;
+}
+
 /**
- * 从源码里粗解析出"各级文件关系"。
- *
- * 平台是单编译单元（服务端只收一个 .c 交给 SDCC），所以树的结构是：
- *   项目 → 源文件 → 函数 / 宏 / 全局变量，另有 头文件 与 产物 两组。
- * 不做完整的 C 语法分析 —— 教学场景下学生代码只有几十行，正则足够稳；
- * 万一解析错了，最坏结果是跳转行号偏几行，不影响编译。
+ * 切换实验时，如果本地存着该实验更完整的草稿，问一句是否恢复。
+ * 工程级缓存已经存在（mculab.proj.*），这里只处理"上一版单文件草稿"的迁移，
+ * 避免学生升级后以为代码丢了。
  */
+function offerDraft(p) {
+  let draft = '';
+  try { draft = localStorage.getItem('mculab.code.' + p.id) || ''; } catch { }
+  if (!draft.trim() || draft === (p.starter || '')) return;
+  const cur = PROJ.files[PROJ.active]?.content || '';
+  if (draft === cur) return;
+  if (!confirm('本地存有「' + p.title + '」上次的代码草稿，要恢复吗？\n（取消则保留刚载入的起始代码）')) return;
+  PROJ.files[PROJ.active].content = draft;
+  cm.setValue(draft);
+  persist();
+  toast('已恢复上次草稿', 'ok');
+}
+
+/* ================================================================ 项目树 */
 function parseSource(code) {
   const lines = code.split('\n');
   const funcs = [], incs = [], macros = [], globals = [];
@@ -164,7 +260,6 @@ function parseSource(code) {
     if ((m = t.match(/^#\s*define\s+([A-Za-z_]\w*)/))) { macros.push({ name: m[1], line: i + 1 }); return; }
     if (t.startsWith('#')) return;
     if ((m = t.match(fnRe)) && !kw.test(m[1])) { funcs.push({ name: m[1], line: i + 1, args: (m[2] || '').trim() }); return; }
-    // 顶层全局变量：形如 "unsigned char buf[8];" 结尾带分号、且不在函数里（粗判：花括号深度 0）
     if (/;$/.test(t) && !/[{}]/.test(t.slice(0, -1)) && depthAt(lines, i) === 0) {
       const g = t.match(/^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(=.*)?;$/);
       if (g && !kw.test(g[1])) globals.push({ name: g[1], line: i + 1, arr: !!g[2] });
@@ -172,7 +267,6 @@ function parseSource(code) {
   });
   return { lines: lines.length, funcs, incs, macros, globals };
 }
-/** 第 n 行（0 基）处的花括号深度 */
 function depthAt(lines, n) {
   let d = 0;
   for (let i = 0; i < n; i++) {
@@ -183,99 +277,124 @@ function depthAt(lines, n) {
   }
   return d;
 }
+function shortArgs(a) {
+  if (!a || a === 'void') return '';
+  return a.split(',').map(s => s.trim().split(/\s+/).pop()).join(', ');
+}
 
-function treeNode(opt) {
-  const {
-    level = 1, icon = '', text = '', sub = '', key = '', open = true, count = ''
-  } = opt;
-  const row = el('div', {
-    class: `tree-node lvl${level}${key && key === treeActive ? ' active' : ''}${open ? '' : ' closed'}`,
+function row(opt) {
+  const { level = 1, icon = '', text = '', sub = '', key = '', cls = '' } = opt;
+  const node = el('div', {
+    class: `tree-node lvl${level}${key && key === treeActive ? ' active' : ''}${cls ? ' ' + cls : ''}`,
     dataset: { key }
   }, [
     el('span', { class: 'ico', text: icon }),
     el('span', { class: 'nm', text }),
-    count ? el('span', { class: 'sub', text: count }) : null,
     sub ? el('span', { class: 'sub', text: sub }) : null
   ]);
-  row.title = key ? '点击定位' : '';
-  return row;
+  if (key) node.title = '点击定位';
+  return node;
+}
+
+/** 文件行：带重命名 / 删除小按钮（悬停才显眼） */
+function fileRow(file, idx, level = 3) {
+  const node = el('div', {
+    class: `tree-node lvl${level}${idx === PROJ.active ? ' active' : ''}`,
+    dataset: { key: 'file:' + idx }
+  }, [
+    el('span', { class: 'ico', text: /\.h$/i.test(file.name) ? '""' : '≡' }),
+    el('span', { class: 'nm', text: file.name }),
+    el('span', { class: 'sub', text: (file.content.split('\n').length) + ' 行' }),
+    el('span', {
+      class: 'tree-act', title: '重命名', dataset: { act: 'rename', idx: String(idx) }, text: '✎'
+    }),
+    el('span', {
+      class: 'tree-act danger', title: '删除文件', dataset: { act: 'del', idx: String(idx) }, text: '✕'
+    })
+  ]);
+  return node;
 }
 
 function renderTree() {
   const box = $('#ideTreeBody');
   if (!box) return;
-  const code = cm ? cm.getValue() : '';
   const hint = $('#ideTreeHint');
-  if (!openedProblem && !code.trim()) {
-    box.innerHTML = '';
-    box.append(el('div', { class: 'tree-empty', html: '还没有打开实验项目。<br>从右上角「选择实验项目…」载入，<br>或到「实验题目」里点「载入起始代码」。' }));
-    if (hint) hint.textContent = '';
+  box.innerHTML = '';
+  if (!PROJ) {
+    box.append(el('div', { class: 'tree-empty', html: '还没有工程' }));
     return;
   }
+  const f = PROJ.files[PROJ.active];
+  const code = f ? f.content : '';
   const info = parseSource(code);
-  const pname = openedProblem ? openedProblem.title : '未命名项目';
-  const fname = openedProblem ? openedProblem.id + '.c' : ($('#ideFileName').textContent || 'main.c');
-  if (hint) hint.textContent = openedProblem ? openedProblem.chapter || '' : '';
+  if (hint) hint.textContent = openedProblem ? (openedProblem.chapter || '') : '自由练习';
 
-  box.innerHTML = '';
-
-  // 根：项目
-  box.append(treeNode({ level: 1, icon: '▣', text: pname, count: `${info.lines} 行` }));
+  // 根：工程
+  box.append(row({ level: 1, icon: '▣', text: PROJ.name, sub: PROJ.files.length + ' 个文件' }));
 
   // 源文件
-  box.append(treeNode({ level: 2, icon: '≡', text: fname, sub: '当前编辑', key: 'file:src' }));
+  const cFiles = PROJ.files.map((x, i) => ({ ...x, i })).filter(x => /\.c$/i.test(x.name));
+  box.append(row({ level: 2, icon: '', text: '源文件', sub: '+' , key: 'add:c' }));
+  for (const x of cFiles) box.append(fileRow(x, x.i));
+
   // 头文件
-  if (info.incs.length) {
-    for (const inc of info.incs) {
-      box.append(treeNode({
-        level: 3, icon: inc.system ? '‹›' : '""', text: inc.name,
-        sub: inc.system ? '工具链内置' : '本地', key: 'inc:' + inc.name
-      }));
-    }
+  const hFiles = PROJ.files.map((x, i) => ({ ...x, i })).filter(x => /\.h$/i.test(x.name));
+  box.append(row({ level: 2, icon: '', text: '头文件', sub: '+', key: 'add:h' }));
+  for (const x of hFiles) box.append(fileRow(x, x.i));
+  if (!hFiles.length) {
+    box.append(el('div', { class: 'tree-empty', style: 'padding-left:38px;padding-top:2px;padding-bottom:2px', text: '（还没有 .h，点上面「头文件 +」新建）' }));
   }
-  // 函数
+
+  // 当前文件的函数 / 宏 / 全局变量
   if (info.funcs.length) {
-    box.append(treeNode({ level: 2, icon: 'ƒ', text: '函数', count: String(info.funcs.length) }));
-    for (const f of info.funcs) {
-      box.append(treeNode({
-        level: 3, icon: f.name === 'main' ? '★' : '·', text: f.name + '(' + shortArgs(f.args) + ')',
-        sub: 'L' + f.line, key: 'fn:' + f.line
-      }));
+    box.append(row({ level: 2, icon: 'ƒ', text: '函数（' + (f?.name || '') + '）', sub: String(info.funcs.length) }));
+    for (const fn of info.funcs) {
+      box.append(row({ level: 3, icon: fn.name === 'main' ? '★' : '·', text: fn.name + '(' + shortArgs(fn.args) + ')', sub: 'L' + fn.line, key: 'fn:' + fn.line }));
     }
   }
-  // 宏
   if (info.macros.length) {
-    box.append(treeNode({ level: 2, icon: '#', text: '宏定义', count: String(info.macros.length) }));
-    for (const m of info.macros.slice(0, 20)) {
-      box.append(treeNode({ level: 3, icon: '·', text: m.name, sub: 'L' + m.line, key: 'fn:' + m.line }));
-    }
+    box.append(row({ level: 2, icon: '#', text: '宏定义', sub: String(info.macros.length) }));
+    for (const m of info.macros.slice(0, 12)) box.append(row({ level: 3, icon: '·', text: m.name, sub: 'L' + m.line, key: 'fn:' + m.line }));
   }
-  // 全局变量
   if (info.globals.length) {
-    box.append(treeNode({ level: 2, icon: '▤', text: '全局变量', count: String(info.globals.length) }));
-    for (const g of info.globals.slice(0, 20)) {
-      box.append(treeNode({ level: 3, icon: '·', text: g.name + (g.arr ? '[]' : ''), sub: 'L' + g.line, key: 'fn:' + g.line }));
-    }
+    box.append(row({ level: 2, icon: '▤', text: '全局变量', sub: String(info.globals.length) }));
+    for (const g of info.globals.slice(0, 12)) box.append(row({ level: 3, icon: '·', text: g.name + (g.arr ? '[]' : ''), sub: 'L' + g.line, key: 'fn:' + g.line }));
   }
+
   // 产物
-  box.append(treeNode({ level: 2, icon: '⛁', text: '输出产物', count: state.hex ? '1' : '0' }));
-  box.append(treeNode({
-    level: 3, icon: state.hex ? '●' : '○', text: (openedProblem ? openedProblem.id : 'main') + '.hex',
+  box.append(row({ level: 2, icon: '⛁', text: '输出产物', sub: state.hex ? '1' : '0' }));
+  box.append(row({
+    level: 3, icon: state.hex ? '●' : '○', text: hexName(),
     sub: state.hex ? (state.hexMeta?.size || 0) + ' B' : '未编译', key: 'out:hex'
   }));
+
+  // 提示：无实验时可自建
+  if (!openedProblem) {
+    box.append(el('div', { class: 'tree-empty', html: '自由练习：可自行新建 .c / .h 文件，编译时整个工程一起链接。' }));
+  }
 }
-function shortArgs(a) {
-  if (!a) return '';
-  if (a === 'void') return '';
-  return a.split(',').map(s => s.trim().split(/\s+/).pop()).join(', ');
+
+function hexName() {
+  const main = PROJ?.files.find(f => /\.c$/i.test(f.name)) || PROJ?.files[0];
+  return (main ? main.name.replace(/\.c$/i, '') : 'main') + '.hex';
 }
 
 function onTreeClick(e) {
+  const act = e.target.closest('[data-act]');
+  if (act) {
+    e.stopPropagation();
+    const idx = Number(act.dataset.idx);
+    if (act.dataset.act === 'rename') renameFile(idx);
+    if (act.dataset.act === 'del') delFile(idx);
+    return;
+  }
   const node = e.target.closest('.tree-node');
   if (!node) return;
   const key = node.dataset.key || '';
   if (!key) return;
-  if (key === 'file:src') { cm.focus(); treeActive = key; renderTree(); return; }
+  if (key === 'add:c') { addFile('.c'); return; }
+  if (key === 'add:h') { addFile('.h'); return; }
+  if (key.startsWith('file:')) { openFile(Number(key.slice(5))); return; }
   if (key.startsWith('fn:')) {
     const ln = Number(key.slice(3));
     cm.focus();
@@ -285,64 +404,104 @@ function onTreeClick(e) {
     return;
   }
   if (key.startsWith('inc:')) {
-    toast('「' + key.slice(4) + '」是 SDCC 工具链内置头文件，平台上不提供编辑；寄存器定义见实验指导书的附录。', 'warn', 5200);
+    toast('「' + key.slice(4) + '」是头文件；若在工程里就点上面的文件行打开它。', 'warn', 4200);
     return;
   }
   if (key === 'out:hex') {
     if (!state.hex) return toast('还没有生成 HEX，先按 Ctrl+B 编译', 'warn');
     toast('HEX 已就绪，可在右侧「HEX 预览」里查看，或用「下载 .hex」保存。', 'ok');
-    return;
   }
 }
 
-/* ================================================================ 空白态 / 载入 */
+function openFile(idx) {
+  if (!PROJ || !PROJ.files[idx] || idx === PROJ.active) return;
+  // 先把当前内容落盘（change 事件里已经写过，这里兜一次）
+  const cur = PROJ.files[PROJ.active];
+  if (cur) cur.content = cm.getValue();
+  PROJ.active = idx;
+  const f = PROJ.files[idx];
+  cm.setValue(f.content || '');
+  cm.clearHistory();
+  cm.setOption('mode', /\.h$/i.test(f.name) ? 'text/x-csrc' : 'text/x-csrc');
+  state.code = f.content || '';
+  state.dirty = false;
+  updateFileLabel();
+  renderTree();
+  saveProjLocal();
+  setTimeout(() => cm.refresh(), 10);
+}
+
+function addFile(ext) {
+  const base = ext === '.h' ? 'myheader' : 'module';
+  let name = base + ext, n = 1;
+  while (PROJ.files.some(f => f.name === name)) name = base + (++n) + ext;
+  const ask = prompt('新建' + (ext === '.h' ? '头文件' : '源文件') + '（文件名，含扩展名）', name);
+  if (ask == null) return;
+  const fname = safeName(ask.trim(), ext);
+  if (!FILE_RE.test(fname)) return toast('文件名只能用字母/数字/下划线/中文，且必须以 .c 或 .h 结尾', 'warn');
+  if (PROJ.files.some(f => f.name.toLowerCase() === fname.toLowerCase())) return toast('同名文件已存在', 'warn');
+  const tpl = ext === '.h'
+    ? `#ifndef ${fname.replace(/[^\w]/g, '_').toUpperCase()}\n#define ${fname.replace(/[^\w]/g, '_').toUpperCase()}\n\n/* 这里放声明 */\n\n#endif\n`
+    : `#include <stc89.h>\n\n/* ${fname} —— 写这个模块的函数 */\n`;
+  PROJ.files.push({ name: fname, content: tpl });
+  state.files = PROJ.files;
+  openFile(PROJ.files.length - 1);
+  toast('已新建 ' + fname, 'ok');
+}
+
+function renameFile(idx) {
+  const f = PROJ.files[idx];
+  if (!f) return;
+  const ask = prompt('重命名为', f.name);
+  if (ask == null) return;
+  const fname = safeName(ask.trim(), /\.h$/i.test(f.name) ? '.h' : '.c');
+  if (!FILE_RE.test(fname)) return toast('文件名不合法（需以 .c / .h 结尾）', 'warn');
+  if (PROJ.files.some((x, i) => i !== idx && x.name.toLowerCase() === fname.toLowerCase())) return toast('同名文件已存在', 'warn');
+  f.name = fname;
+  updateFileLabel();
+  renderTree();
+  saveProjLocal();
+  toast('已重命名为 ' + fname, 'ok');
+}
+
+function delFile(idx) {
+  const f = PROJ.files[idx];
+  if (!f) return;
+  if (PROJ.files.length === 1) return toast('工程里至少要保留一个文件', 'warn');
+  if (!confirm(`删除文件「${f.name}」？内容将无法恢复（可先复制出来）。`)) return;
+  PROJ.files.splice(idx, 1);
+  state.files = PROJ.files;
+  if (PROJ.active >= PROJ.files.length) PROJ.active = PROJ.files.length - 1;
+  const cur = PROJ.files[PROJ.active];
+  cm.setValue(cur.content || '');
+  cm.clearHistory();
+  updateFileLabel();
+  renderTree();
+  saveProjLocal();
+  toast('已删除 ' + f.name, 'ok');
+}
+
+/* ================================================================ 实验下拉 */
+function fillProblemSelect() {
+  const sel = $('#ideProblemSelect');
+  if (!sel) return;
+  const list = state.problems || [];
+  const sig = list.map(p => p.id).join(',');
+  if (sel.dataset.sig === sig) { sel.value = openedProblem?.id || PROJ?.problemId || ''; return; }
+  sel.dataset.sig = sig;
+  sel.innerHTML = '<option value="">选择实验项目…</option>';
+  for (const p of list) {
+    sel.append(el('option', { value: p.id, text: (p.chapter ? p.chapter + ' · ' : '') + p.title }));
+  }
+  sel.value = openedProblem?.id || PROJ?.problemId || '';
+}
+
+/* ================================================================ 空白态 */
 function showEmpty(empty) {
   const wrap = $('.ide-wrap');
   if (wrap) wrap.classList.toggle('empty', !!empty);
   const fn = $('#ideFileName');
-  if (fn) fn.textContent = empty ? '未选择文件' : fn.textContent;
-}
-
-function applyCode(code, filename, problem) {
-  state.code = code;
-  state.dirty = false;
-  cm.setValue(code || '');
-  cm.clearHistory();
-  treeActive = '';
-  $('#ideFileName').textContent = filename || 'main.c';
-  if (problem) { openedProblem = problem; state.pendingProblem = problem.id; }
-  const sel = $('#ideProblemSelect');
-  if (sel && openedProblem) sel.value = openedProblem.id;
-  showEmpty(false);
-  renderTree();
-  persist();
-  toast('已载入代码', 'ok');
-}
-
-/**
- * 切换实验时，如果本地存着该实验更完整的草稿，问一句是否恢复。
- * 直接覆盖会把学生上次写的东西冲掉，所以交给用户决定。
- */
-function offerDraft(p) {
-  let draft = '';
-  try { draft = localStorage.getItem('mculab.code.' + p.id) || ''; } catch { }
-  if (!draft.trim() || draft === (p.starter || '')) return;
-  if (!confirm('本地存有「' + p.title + '」上次的草稿，要恢复吗？\n（取消则从起始代码重新开始）')) return;
-  cm.setValue(draft);
-  toast('已恢复上次草稿', 'ok');
-}
-
-let persistTimer = 0;
-function schedulePersist() {
-  clearTimeout(persistTimer);
-  persistTimer = setTimeout(persist, 800);
-}
-function persist() {
-  try {
-    localStorage.setItem('mculab.lastCode', cm.getValue());
-    const pid = openedProblem?.id || state.pendingProblem || state.problem?.id;
-    if (pid) localStorage.setItem('mculab.code.' + pid, cm.getValue());
-  } catch { }
+  if (fn && empty) fn.textContent = '未选择文件';
 }
 
 /* ================================================================ 编译 */
@@ -357,19 +516,30 @@ function logLine(text, cls = '') {
 function clearLog() { const b = $('#compileConsole'); b.innerHTML = ''; b.dataset.cleared = '1'; }
 
 async function doCompile() {
-  const code = cm.getValue();
-  if (!code.trim()) return toast('代码为空', 'warn');
-  state.code = code;
+  if (!PROJ) return toast('还没有工程', 'warn');
+  // 当前文件的内容可能还没同步进 files（change 是异步的，稳妥起见落一次）
+  const cur = PROJ.files[PROJ.active];
+  if (cur) cur.content = cm.getValue();
+  const files = PROJ.files.filter(f => (f.content || '').trim());
+  if (!files.length) return toast('工程里还没有任何代码', 'warn');
+  if (!files.some(f => /\.c$/i.test(f.name))) return toast('至少需要一个 .c 源文件', 'warn');
+
   const btn = $('#btnCompile');
   btn.classList.add('busy');
   clearLog();
-  logLine('▶ 正在编译…', 'dim');
+  logLine('▶ 正在编译 ' + files.length + ' 个文件…', 'dim');
   const t0 = performance.now();
-  const pid = openedProblem?.id || state.problem?.id || '';
+  const pid = openedProblem?.id || PROJ.problemId || state.problem?.id || '';
+  const mainFile = files.find(f => /\bmain\s*\(/.test(f.content)) || files.find(f => /\.c$/i.test(f.name));
   try {
     const r = await api('/api/compile', {
       method: 'POST',
-      body: { code, name: (pid || 'main'), problemId: pid }
+      body: {
+        code: mainFile?.content || cm.getValue(),     // 兼容只收 code 的老接口
+        files: files.map(f => ({ name: f.name, content: f.content })),
+        name: (mainFile?.name || 'main').replace(/\.c$/i, ''),
+        problemId: pid
+      }
     });
     const ms = Math.round(performance.now() - t0);
     state.lastCompile = r;
@@ -395,16 +565,15 @@ async function doCompile() {
         <div class="state-grid" style="padding:0">
           <div class="k">状态</div><div class="v" style="color:var(--ok)">成功</div>
           <div class="k">代码大小</div><div class="v">${r.size} B / 8192 B</div>
+          <div class="k">源文件</div><div class="v">${files.length} 个</div>
           <div class="k">编译通路</div><div class="v">${esc(r.via)}</div>
           <div class="k">耗时</div><div class="v">${ms} ms</div>
           <div class="k">警告</div><div class="v">${(r.warnings || []).length} 条</div>
         </div>
         <p class="small muted" style="margin:8px 0 0">已自动载入仿真器。切换到「仿真运行」即可观察现象。</p>`;
 
-      // 自动装载到仿真内核
       bus.emit('hex-ready', { hex: r.hex, problemId: pid });
-      // 记录练习
-      api('/api/attempts', { method: 'POST', body: { problemId: pid, kind: 'compile', ok: true, hex: (r.hex || '').slice(0, 40000), code: code.slice(0, 20000) } }).catch(() => { });
+      api('/api/attempts', { method: 'POST', body: { problemId: pid, kind: 'compile', ok: true, hex: (r.hex || '').slice(0, 40000), code: (mainFile?.content || '').slice(0, 20000) } }).catch(() => { });
       toast('编译成功，已载入仿真', 'ok');
     } else {
       const errs = r.errors || [];
@@ -412,7 +581,7 @@ async function doCompile() {
       renderErrors(errs);
       $('#hexPreview').textContent = '';
       state.evidence.compileOk = false;
-      api('/api/attempts', { method: 'POST', body: { problemId: pid, kind: 'compile', ok: false, message: (errs[0]?.msg || 'compile failed').slice(0, 400), code: code.slice(0, 20000) } }).catch(() => { });
+      api('/api/attempts', { method: 'POST', body: { problemId: pid, kind: 'compile', ok: false, message: (errs[0]?.msg || 'compile failed').slice(0, 400), code: (mainFile?.content || '').slice(0, 20000) } }).catch(() => { });
     }
   } catch (e) {
     logLine('✗ ' + e.message, 'err');
@@ -430,7 +599,7 @@ function renderErrors(errs) {
   if (!errs.length) { box.innerHTML = '<div class="diag-item warn">编译失败但未返回具体错误，请查看下方控制台输出。</div>'; return; }
   box.innerHTML = errs.map(e => `
     <div class="diag-item err" data-line="${e.line || 1}" style="cursor:pointer">
-      <b>第 ${e.line || '?'} 行 · ${esc(e.kind || 'error')}</b>
+      <b>${e.file ? esc(e.file) + ' · ' : ''}第 ${e.line || '?'} 行 · ${esc(e.kind || 'error')}</b>
       ${esc(e.msg || '')}
     </div>`).join('') + '<p class="small muted" style="margin-top:6px">点击错误可跳转到对应行。</p>';
 }
@@ -451,7 +620,6 @@ async function onHexFile(e) {
   state.evidence.compileOk = true;
   state.evidence.compileAt = Date.now();
   $('#hexPreview').textContent = text.split('\n').slice(0, 40).join('\n');
-  $('#ideFileName').textContent = f.name;
   clearLog();
   logLine(`✓ 已载入 HEX 文件：${f.name}（${text.split('\n').length} 行）`, 'ok');
   bus.emit('hex-ready', { hex: text, problemId: openedProblem?.id, external: true });
@@ -462,10 +630,13 @@ async function onHexFile(e) {
 
 function downloadHex() {
   if (!state.hex) return toast('还没有可下载的 HEX，请先编译', 'warn');
-  const name = (openedProblem?.id || 'main') + '.hex';
+  const name = hexName();
   const blob = new Blob([state.hex], { type: 'text/plain' });
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   toast('已下载 ' + name, 'ok');
 }
+
+/* 供其它视图读取工程内容（报告、提交） */
+export function currentProject() { return PROJ; }

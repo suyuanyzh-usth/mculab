@@ -240,12 +240,113 @@ export class DB {
       updated_at TEXT,
       PRIMARY KEY (user_id, stage_key, item_key)
     );
+
+    /*
+     * 实验提交（普通实验，与开放题 open_submissions 分开）。
+     * 一个学生对一个实验只有一条记录，重复提交就是覆盖 + revision 自增，
+     * 这样"改了几次"有据可查，教师也能看到最新一版。
+     */
+    CREATE TABLE IF NOT EXISTS submissions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      problem_id    TEXT NOT NULL,
+      code          TEXT DEFAULT '',
+      files         TEXT DEFAULT '',       -- 多文件工程 [{name,content}]
+      schematic     TEXT DEFAULT '',       -- 原理图 JSON
+      report        TEXT DEFAULT '',
+      revision      INTEGER DEFAULT 1,
+      submitted_at  TEXT,
+      updated_at    TEXT,
+      score         REAL,
+      comment       TEXT DEFAULT '',
+      graded_at     TEXT,
+      graded_by     INTEGER,
+      UNIQUE(user_id, problem_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_submissions_problem ON submissions(problem_id);
     `);
+    /*
+     * 列级迁移。CREATE TABLE IF NOT EXISTS 只对新库生效，
+     * 老库不会凭空长出这些列，所以逐个补（SQLite 支持 ADD COLUMN，很快）。
+     */
+    this.ensureColumn('problems', 'preset_data', "TEXT DEFAULT ''");   // 教师改过的原理图（JSON）
+    this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
+    this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
+    this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
+  }
+
+  /** 表里缺这一列就加上（幂等） */
+  ensureColumn(table, column, decl) {
+    try {
+      const cols = this.sql.prepare(`PRAGMA table_info(${table})`).all();
+      if (!cols.length) return false;              // 表还不存在，交给 CREATE TABLE
+      if (cols.some(c => c.name === column)) return false;
+      this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+      return true;
+    } catch (e) {
+      console.warn(`[db] 迁移 ${table}.${column} 失败：${e.message}`);
+      return false;
+    }
+  }
+
+  /* ---------------------------------------------------------- 实验提交（普通实验） */
+  getSubmission(userId, problemId) {
+    return this.sql.prepare('SELECT * FROM submissions WHERE user_id=? AND problem_id=?').get(userId, String(problemId || ''));
+  }
+  /**
+   * 提交/更新一次实验成果。返回 { row, created, revision }。
+   * revision 从 1 开始，每次覆盖 +1 —— 教师能看到"改了几次"，
+   * 学生也能知道自己还剩几次修改机会。
+   */
+  saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '' }) {
+    const pid = String(problemId || '');
+    const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
+    const exist = this.getSubmission(userId, pid);
+    if (exist) {
+      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, revision=revision+1, updated_at=? WHERE id=?`)
+        .run(code, files, schematic, report, at, exist.id);
+      return { row: this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(exist.id), created: false };
+    }
+    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,revision,submitted_at,updated_at)
+      VALUES (?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, at, at);
+    return { row: this.getSubmission(userId, pid), created: true };
+  }
+  listSubmissions(problemId) {
+    const pid = String(problemId || '');
+    const base = `SELECT s.*, u.username, u.name, u.class_name, u.student_no
+      FROM submissions s JOIN users u ON u.id = s.user_id`;
+    return pid
+      ? this.sql.prepare(base + ' WHERE s.problem_id=? ORDER BY u.class_name, u.student_no, u.name').all(pid)
+      : this.sql.prepare(base + ' ORDER BY s.updated_at DESC').all();
+  }
+  gradeSubmission(id, { score, comment, teacherId }) {
+    this.sql.prepare('UPDATE submissions SET score=?, comment=?, graded_at=?, graded_by=? WHERE id=?')
+      .run(score == null ? null : Number(score), String(comment || ''),
+        new Date().toLocaleString('sv-SE').replace('T', ' '), teacherId, Number(id));
+    return this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(Number(id));
+  }
+
+  /* ---------------------------------------------------------- 题库内容（教师可改） */
+  /**
+   * 保存教师改过的起始代码 / 原理图。
+   *
+   * 关键动作是把 `edited` 置 1：服务端启动时会用 seed.js 做一次 UPSERT
+   * 覆盖题库（这样升级版本能带新题目），如果不做标记，教师改完一重启就被
+   * 种子数据冲掉了。bootstrap 那边看到 edited=1 就跳过覆盖。
+   */
+  saveProblemContent(id, patch = {}) {
+    const row = this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
+    if (!row) return null;
+    const starter = patch.starter != null ? String(patch.starter) : row.starter;
+    const presetData = patch.presetData != null ? String(patch.presetData) : (row.preset_data || '');
+    const preset = patch.preset != null ? String(patch.preset) : row.preset;
+    this.sql.prepare(`UPDATE problems SET starter=?, preset_data=?, preset=?, edited=1, updated_at=? WHERE id=?`)
+      .run(starter, presetData, preset, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+    return this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
   }
 
   /* ---------------------------------------------------------- 教师邀请码 */
-  createInvite(code, ownerId) {
-    this.sql.prepare('INSERT INTO teacher_invites (code, owner_id, active, uses, created_at) VALUES (?,?,1,0,?)')
+  createInvite(code, ownerId) {    this.sql.prepare('INSERT INTO teacher_invites (code, owner_id, active, uses, created_at) VALUES (?,?,1,0,?)')
       .run(code, ownerId, Date.now());
     return code;
   }

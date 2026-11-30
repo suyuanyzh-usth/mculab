@@ -109,12 +109,21 @@ function bootstrap() {
   // 题库：以 seed.js 为准做 UPSERT —— 教师升级平台（改题目/起始代码）后
   // 重启服务即可同步到已有数据库，不必删库重来。
   {
+    /*
+     * 题库同步：以 seed.js 为准做 UPSERT，但**教师改过的题目不动**。
+     *
+     * 教师在后台改过起始代码 / 预设原理图之后，problems.edited 会被置 1；
+     * 这里用 `WHERE problems.edited=0` 跳过它们，否则每次重启服务都会把
+     * 教师的修改又盖回仓库里的默认版本 —— 那就等于"改了等于没改"。
+     * 题目本身的标题/说明仍可由 seed 更新（那是平台作者维护的）。
+     */
     const upsert = db.sql.prepare(`INSERT INTO problems (id,title,chapter,difficulty,statement,starter,tests,preset,hex,order_no)
       VALUES (?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, chapter=excluded.chapter, difficulty=excluded.difficulty,
-        statement=excluded.statement, starter=excluded.starter, tests=excluded.tests,
-        preset=excluded.preset, hex=excluded.hex, order_no=excluded.order_no`);
+        statement=excluded.statement, tests=excluded.tests,
+        preset=excluded.preset, hex=excluded.hex, order_no=excluded.order_no,
+        starter=CASE WHEN problems.edited=1 THEN problems.starter ELSE excluded.starter END`);
     let added = 0, updated = 0;
     for (const [i, p] of PROBLEMS.entries()) {
       const existed = db.sql.prepare('SELECT 1 FROM problems WHERE id=?').get(p.id);
@@ -592,20 +601,39 @@ function publicUser(u) {
 /* ============ 编译 ============ */
 route('POST', '/api/compile', async (req, res) => {
   const u = requireRole(req, res); if (!u) return;
-  const { code, name, problemId, mcu } = await readJSON(req);
-  if (!code || typeof code !== 'string') return sendJSON(res, 400, { error: '缺少源码' });
-  if (code.length > 400000) return sendJSON(res, 413, { error: '源码过长（>400KB）' });
+  const { code, name, problemId, mcu, files } = await readJSON(req);
+  /*
+   * 多文件工程：前端传 files:[{name,content}]。
+   * 兼容两种调用：老前端只传 code；新前端传 files（code 作为主文件内容一并给出）。
+   * 校验仍以"总代码量"为口径，避免有人用一堆文件绕过长度限制。
+   */
+  const list = Array.isArray(files)
+    ? files.filter(f => f && typeof f.name === 'string' && typeof f.content === 'string')
+      .map(f => ({ name: String(f.name).slice(0, 80), content: String(f.content) }))
+    : [];
+  const totalLen = list.length ? list.reduce((n, f) => n + f.content.length, 0) : (typeof code === 'string' ? code.length : 0);
+  if (!totalLen) return sendJSON(res, 400, { error: '缺少源码' });
+  if (totalLen > 400000) return sendJSON(res, 413, { error: '源码过长（>400KB）' });
+  if (list.length > 40) return sendJSON(res, 400, { error: '文件太多（上限 40 个）' });
+
+  const mainSrc = typeof code === 'string' && code.trim()
+    ? code
+    : (list.find(f => /\.c$/i.test(f.name) && /\bmain\s*\(/.test(f.content)) || list.find(f => /\.c$/i.test(f.name)) || list[0] || { content: '' }).content;
+
   const t0 = Date.now();
-  const r = await compiler.compile(code, { name: name || 'main', mcu: mcu || 'mcs51' });
+  const r = await compiler.compile(mainSrc, {
+    name: name || 'main', mcu: mcu || 'mcs51',
+    files: list.length ? list : undefined
+  });
   const ms = Date.now() - t0;
   db.addAttempt({
     userId: u.id, problemId: problemId || '', kind: 'compile', ok: r.ok,
-    code: code.slice(0, 20000), hex: r.hex ? r.hex.slice(0, 40000) : '',
+    code: String(mainSrc).slice(0, 20000), hex: r.hex ? r.hex.slice(0, 40000) : '',
     message: r.ok ? `OK via ${r.via} (${ms}ms)` : (r.errors[0]?.msg || '').slice(0, 500)
   });
   sendJSON(res, 200, {
     ok: r.ok, via: r.via, hex: r.hex || null, errors: r.errors || [], warnings: r.warnings || [],
-    size: r.size || 0, meta: r.meta || null, ms,
+    size: r.size || 0, meta: r.meta || null, ms, files: list.length || 1,
     log: (r.log || []).join('\n').slice(0, 8000)
   });
 });
@@ -637,7 +665,69 @@ route('GET', '/api/problems', async (req, res) => {
   const list = db.sql.prepare('SELECT * FROM problems ORDER BY order_no').all();
   const u = currentUser(req);
   const solved = u ? db.sql.prepare("SELECT DISTINCT problem_id FROM attempts WHERE user_id=? AND ok=1").all(u.id).map(r => r.problem_id) : [];
-  sendJSON(res, 200, { problems: list.map(p => ({ ...p, tests: JSON.parse(p.tests || '[]'), solved: solved.includes(p.id) })) });
+  sendJSON(res, 200, {
+    problems: list.map(p => ({
+      ...p,
+      tests: JSON.parse(p.tests || '[]'),
+      solved: solved.includes(p.id),
+      // 教师改过的原理图（JSON 字符串）；学生端载入预设时优先用它
+      presetData: p.preset_data || '',
+      updatedAt: p.updated_at || '',
+      edited: !!p.edited && u?.role === 'teacher'   // 只有教师需要知道"这条被改过"
+    }))
+  });
+});
+
+/*
+ * 教师：保存某个实验的起始代码 / 预设原理图。
+ *
+ * 保存后立即生效：/api/problems 直接读库，学生端下次载入该实验时拿到的就是
+ * 新版本。为了让重启服务不会覆盖，db.saveProblemContent 会把 edited 置 1。
+ */
+route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const id = String(params.id || '');
+  const row = db.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
+  if (!row) return sendJSON(res, 404, { error: '没有找到该实验' });
+  const b = await readJSON(req);
+  const patch = {};
+  if (b.starter != null) {
+    const s = String(b.starter);
+    if (s.length > 200000) return sendJSON(res, 400, { error: '代码过长（上限 200KB）' });
+    patch.starter = s;
+  }
+  if (b.presetData != null) {
+    const s = typeof b.presetData === 'string' ? b.presetData : JSON.stringify(b.presetData);
+    if (s.length > 4 * 1024 * 1024) return sendJSON(res, 400, { error: '原理图数据过大（上限 4MB）' });
+    patch.presetData = s;
+  }
+  if (!Object.keys(patch).length) return sendJSON(res, 400, { error: '没有要保存的内容' });
+  const saved = db.saveProblemContent(id, patch);
+  db.logEvent(u.id, 'problem_content_save', { problemId: id, fields: Object.keys(patch) });
+  sendJSON(res, 200, {
+    ok: true,
+    updatedAt: saved.updated_at,
+    starter: saved.starter,
+    presetData: saved.preset_data
+  });
+});
+
+/** 教师：放弃自定义，恢复为仓库里的默认预设（清空 preset_data / 代码回到 seed 版本） */
+route('POST', '/api/teacher/problems/:id/reset', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const id = String(params.id || '');
+  const seed = PROBLEMS.find(p => p.id === id);
+  if (!seed) return sendJSON(res, 404, { error: '没有找到该实验的默认版本' });
+  const b = await readJSON(req);
+  if (b.what === 'preset') {
+    db.sql.prepare("UPDATE problems SET preset_data='', preset=?, edited=1, updated_at=? WHERE id=?")
+      .run(seed.preset || '', new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+  } else {
+    db.sql.prepare('UPDATE problems SET starter=?, edited=1, updated_at=? WHERE id=?')
+      .run(seed.starter || '', new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+  }
+  db.logEvent(u.id, 'problem_content_reset', { problemId: id, what: b.what || 'starter' });
+  sendJSON(res, 200, { ok: true });
 });
 
 /* ============ 练习记录 ============ */
@@ -801,6 +891,113 @@ route('POST', '/api/ai/chat', async (req, res) => {
     const txt = `**大模型调用失败**：${e.message}\n\n---\n\n` + LocalTutor.reply({ question: b.question || '', code: b.code || '', schematic: safeParse(b.context), problem: b.problemId || '' });
     sendJSON(res, 200, { ok: true, offline: true, degraded: true, content: txt });
   }
+});
+
+/* ============ 实验提交（普通实验） ============
+ * 学生交一次"代码 + 工程文件 + 原理图 + 报告"，教师可评分；
+ * 是否允许改、能改几次由教师后台设置（allow_resubmit / max_resubmit）。
+ */
+function submissionPolicy() {
+  const allow = settingOn('allow_resubmit', true);
+  const max = Math.max(0, Number(db.getSetting('max_resubmit', '0')) || 0);   // 0 = 不限
+  return { allowResubmit: allow, maxResubmit: max };
+}
+
+route('GET', '/api/submission-policy', async (req, res) => {
+  sendJSON(res, 200, { ...submissionPolicy() });
+});
+
+/** 学生：查看自己的提交（含"还能不能改"的判定） */
+route('GET', '/api/submissions/:problemId', async (req, res, params) => {
+  const u = requireRole(req, res); if (!u) return;
+  const pid = String(params.problemId || '');
+  const pol = submissionPolicy();
+  const row = u.role === 'teacher'
+    ? null
+    : db.getSubmission(u.id, pid);
+  const revisions = row ? row.revision : 0;
+  const canEdit = !row ? true : (pol.allowResubmit && (pol.maxResubmit === 0 || revisions <= pol.maxResubmit));
+  const remain = pol.maxResubmit === 0 ? -1 : Math.max(0, pol.maxResubmit - Math.max(0, revisions - 1));
+  sendJSON(res, 200, {
+    submission: row ? {
+      id: row.id, revision: row.revision, code: row.code, files: row.files, schematic: row.schematic,
+      report: row.report, submittedAt: row.submitted_at, updatedAt: row.updated_at,
+      score: row.score, comment: row.comment, gradedAt: row.graded_at
+    } : null,
+    policy: pol, canEdit, remain
+  });
+});
+
+/** 学生：提交 / 更新 */
+route('POST', '/api/submissions/:problemId', async (req, res, params) => {
+  const u = requireRole(req, res); if (!u) return;
+  if (u.role !== 'student') return sendJSON(res, 403, { error: '教师不参与提交' });
+  const pid = String(params.problemId || '');
+  if (!db.sql.prepare('SELECT 1 FROM problems WHERE id=?').get(pid)) return sendJSON(res, 404, { error: '实验不存在' });
+  const b = await readJSON(req);
+  const pol = submissionPolicy();
+  const exist = db.getSubmission(u.id, pid);
+  if (exist) {
+    if (!pol.allowResubmit) return sendJSON(res, 409, { error: '教师已关闭重复提交，本次提交不能再修改。如需重交请联系教师。' });
+    if (pol.maxResubmit > 0 && exist.revision > pol.maxResubmit) {
+      return sendJSON(res, 409, { error: `最多允许修改 ${pol.maxResubmit} 次，你已提交 ${exist.revision} 次，不能再改了。` });
+    }
+    if (exist.graded_at) return sendJSON(res, 409, { error: '教师已批阅，本次提交锁定。' });
+  }
+  const code = String(b.code || '').slice(0, 200000);
+  const report = String(b.report || '').slice(0, 200000);
+  const files = typeof b.files === 'string' ? b.files.slice(0, 400000) : JSON.stringify(b.files || []);
+  const schematic = typeof b.schematic === 'string' ? b.schematic.slice(0, 4 * 1024 * 1024) : JSON.stringify(b.schematic || '');
+  if (!code.trim() && !report.trim() && !String(schematic).trim()) {
+    return sendJSON(res, 400, { error: '代码、报告、原理图至少要提交一项' });
+  }
+  const r = db.saveSubmission({ userId: u.id, problemId: pid, code, files, schematic, report });
+  db.logEvent(u.id, exist ? 'submission_update' : 'submission_submit', { problemId: pid, revision: r.row.revision });
+  sendJSON(res, 200, { ok: true, revision: r.row.revision, updatedAt: r.row.updated_at, canEdit: pol.allowResubmit && (pol.maxResubmit === 0 || r.row.revision <= pol.maxResubmit) });
+});
+
+/** 教师：某实验（或全部）的提交列表 */
+route('GET', '/api/teacher/submissions', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const q = url.parse(req.url, true).query;
+  sendJSON(res, 200, {
+    submissions: db.listSubmissions(q.problemId || '').map(r => ({
+      id: r.id, problemId: r.problem_id, userId: r.user_id,
+      username: r.username, name: r.name, className: r.class_name, studentNo: r.student_no,
+      revision: r.revision, submittedAt: r.submitted_at, updatedAt: r.updated_at,
+      score: r.score, comment: r.comment, gradedAt: r.graded_at,
+      hasCode: !!String(r.code || '').trim(), hasReport: !!String(r.report || '').trim(),
+      hasSchematic: !!String(r.schematic || '').trim()
+    })),
+    policy: submissionPolicy()
+  });
+});
+
+/** 教师：取一份提交的完整内容（代码/原理图/报告都是大字段，列表里不带） */
+route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const r = db.sql.prepare(`SELECT s.*, u.username, u.name, u.class_name, u.student_no
+    FROM submissions s JOIN users u ON u.id=s.user_id WHERE s.id=?`).get(Number(params.id));
+  if (!r) return sendJSON(res, 404, { error: '提交不存在' });
+  sendJSON(res, 200, {
+    submission: {
+      id: r.id, problemId: r.problem_id, username: r.username, name: r.name,
+      className: r.class_name, studentNo: r.student_no, revision: r.revision,
+      code: r.code, files: r.files, schematic: r.schematic, report: r.report,
+      submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment
+    }
+  });
+});
+
+/** 教师：评分 / 评语 */
+route('POST', '/api/teacher/submissions/:id/grade', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const score = b.score === '' || b.score == null ? null : Number(b.score);
+  if (score != null && (!isFinite(score) || score < 0 || score > 100)) return sendJSON(res, 400, { error: '分数需在 0~100 之间' });
+  const r = db.gradeSubmission(params.id, { score, comment: b.comment, teacherId: u.id });
+  db.logEvent(u.id, 'submission_grade', { id: params.id, score });
+  sendJSON(res, 200, { ok: true, submission: { id: r.id, score: r.score, comment: r.comment, gradedAt: r.graded_at } });
 });
 
 /* ============ 教师端 ============ */
@@ -1930,6 +2127,9 @@ route('GET', '/api/settings', async (req, res) => {
       allowSelfRegister: settingOn('allow_self_register', true),
       // 名单匹配项：auto / no_cls / cls_name / all / never
       rosterMatch: String(db.getSetting('roster_match', 'auto') || 'auto'),
+      // 提交后能否改、能改几次（0 = 不限）
+      allowResubmit: settingOn('allow_resubmit', true),
+      maxResubmit: Math.max(0, Number(db.getSetting('max_resubmit', '0')) || 0),
       rosterMatchEffective: rosterMatchMode(),
       rosterCount: db.getJSON('roster', []).length,
       // 名单是否"全员都有学号"（决定自动模式按学号还是按班级+姓名）

@@ -192,6 +192,12 @@
         </div>
         <div class="canvas-wrap" id="canvasWrap">
           <svg id="schCanvas" xmlns="http://www.w3.org/2000/svg"><g id="schRoot"></g></svg>
+          <div class="preset-edit-bar hidden" id="presetEditBar">
+            <span class="pe-ico">✎</span>
+            <span id="presetEditLabel">正在编辑预设原理图</span>
+            <button class="btn primary sm" id="btnPresetSave">保存到该实验</button>
+            <button class="btn sm" id="btnPresetCancel">放弃</button>
+          </div>
           <div class="canvas-empty" id="canvasEmpty">
             <b>画布是空的</b>
             <p>从左侧元件库拖入元件开始画，<br>或先在「实验题目」里选中实验、点「载入对应预设电路」。</p>
@@ -366,6 +372,8 @@
         <textarea id="reportEditor" class="report-editor" placeholder="点击「AI 生成草稿」自动根据你的代码、原理图、仿真波形与调试记录生成报告初稿，然后补充你的心得体会。"></textarea>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>本次提交 / 导出</h2></div>
+        <div id="submissionBox" class="small"><p class="muted">加载中…</p></div>
         <div class="panel-head"><h2>自动采集的素材</h2></div>
         <div id="reportEvidence" class="small"></div>
       </div>
@@ -465,6 +473,15 @@
         <div id="analysisOut" class="md small"></div>
       </div>
       <div class="panel">
+        <div class="panel-head"><h2>实验提交</h2>
+          <div class="row">
+            <select id="subProblemFilter" class="input sm"></select>
+            <button class="btn sm" id="btnRefreshSubs">刷新</button>
+          </div>
+        </div>
+        <div id="submissionList" class="table-wrap small"><p class="muted small">选择实验后显示学生提交。</p></div>
+      </div>
+      <div class="panel">
         <div class="panel-head"><h2>批量导入学生</h2></div>
         <div class="small muted">
           支持 <b>CSV / TSV / TXT</b> 文件，也可直接粘贴。列名可用：学号,姓名,班级,初始密码（密码列可省略，默认 123456）。<br>
@@ -540,6 +557,8 @@
             关闭「名单匹配」：任何学生都能注册（学号可留空），适合公开课/试听。<br>
             关闭「允许自助注册」：注册入口失效，学生只能用教师下发的账号密码登录。
           </div>
+          <label class="inline"><input type="checkbox" id="chkAllowResubmit"> 允许学生修改已提交的实验结果</label>
+          <label>最多修改次数<input id="inputMaxResubmit" class="input sm" type="number" min="0" max="99" value="0" style="width:90px"> （0 = 不限）</label>
           <label>站点名称<input id="siteNameInput" class="input"></label>
           <label>公告<textarea id="announceInput" class="import-box sm"></textarea></label>
           <button class="btn primary sm" id="btnSavePlatform">保存</button>
