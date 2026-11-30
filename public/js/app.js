@@ -108,20 +108,15 @@ async function boot() {
   } catch (e) { /* 服务未就绪时也允许渲染登录页 */ }
 
   /*
-   * 自动进入的判定依据是 **sessionStorage**（按标签页隔离），不是服务端会话：
-   *   · 同一标签页刷新 → sessionStorage 还在 → 直接进入，实验进度不丢；
-   *   · 关掉标签页再开新的 → sessionStorage 已随标签页销毁 → 要求重新登录。
-   * 这样既避免"新开标签页就顶着别人的账号进后台"，又不至于刷新一下就掉线。
-   * 账号密码仍由浏览器密码管理器自动填充（表单 autocomplete 未改动）。
+   * 一律先显示登录页。
+   *
+   * 这里曾经用 sessionStorage 做过"同标签页刷新直接进入"，但实际使用中反复
+   * 出现"打开网页就自动进了某个账号"的情况（浏览器恢复标签、同标签内再次
+   * 打开链接都会命中），在公共机房尤其危险 —— 学生可能顶着上一个同学的账号。
+   * 现在的规则很简单：**每次打开/刷新页面都必须登录**；登录状态只存在于
+   * 当前页面会话里，刷新即失效。代码草稿仍存在 localStorage，不会丢。
    */
-  const tabAuthed = (() => { try { return sessionStorage.getItem('mculab.tabAuthed') === '1'; } catch { return false; } })();
-  if (tabAuthed) {
-    try {
-      const me = await api('/api/me');
-      if (me && me.user) { cacheUser(me.user); return enterApp(me.user); }
-    } catch { /* 会话已失效：回落到登录页 */ }
-    try { sessionStorage.removeItem('mculab.tabAuthed'); } catch { }
-  }
+  try { sessionStorage.removeItem('mculab.tabAuthed'); } catch { }
 
   $('#authView').classList.remove('hidden');
   $('#appView').classList.add('hidden');
@@ -407,7 +402,6 @@ async function enterApp(user, opts = {}) {
    * 595 输出没有参与电平判定的 bug）。只读用途，不影响业务逻辑。
    */
   try { window.__mculab = state; } catch { }
-  try { sessionStorage.setItem('mculab.tabAuthed', '1'); } catch { }
   armUnloadGuard(true);
   $('#authView').classList.add('hidden');
   $('#appView').classList.remove('hidden');

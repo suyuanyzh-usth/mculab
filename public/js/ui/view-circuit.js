@@ -7,7 +7,10 @@ import {
   $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim
 } from './core.js';
 import { DEVICE_DEFS, CATEGORIES } from '../core/circuit.js';
-import { Schematic, Part, Wire, renderSchematic, schematicBounds, PRESETS, Diagnostics } from '../schematic/schematic.js';
+import {
+  Schematic, Part, Wire, renderSchematic, schematicBounds, PRESETS, Diagnostics,
+  setCrossWarn, loadCrossWarnPref, crossWarnEnabled
+} from '../schematic/schematic.js';
 
 const GRID = 12;
 let sch = null;
@@ -83,6 +86,18 @@ export function init() {
     if (!name) return;
     loadPreset(name);
   });
+
+  /* 交叉提示开关（记住上次的选择） */
+  const chkX = $('#chkCrossWarn');
+  if (chkX) {
+    loadCrossWarnPref();
+    chkX.checked = crossWarnEnabled();
+    chkX.addEventListener('change', () => {
+      setCrossWarn(chkX.checked);
+      render();
+      hint(chkX.checked ? '已开启导线交叉提示' : '已关闭导线交叉提示（十字交叉按"不连接"处理）');
+    });
+  }
 
   const bSave = $('#btnPresetSave');
   if (bSave) bSave.addEventListener('click', savePresetEdit);

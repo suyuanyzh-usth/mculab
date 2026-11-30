@@ -865,18 +865,28 @@ async function loadErrors(notify) {
       box.innerHTML = '<div class="empty">还没有编译失败记录。学生编译出错后，这里会自动聚合。</div>';
       return;
     }
-    const groups = r.groups.map(g => {
+    /*
+     * 每个实验做成可折叠的：实验一多，错误列表会占满整页。
+     * 默认展开次数最多的那个，其余收起（教师最关心的通常就是最上面那个）。
+     */
+    const groups = r.groups.map((g, gi) => {
+      const total = g.items.reduce((a, b) => a + b.count, 0);
       const rows = g.items.map(it => `
         <tr>
           <td class="small" style="max-width:420px;word-break:break-all">${esc(it.message)}</td>
           <td><b>${it.count}</b></td>
           <td>${it.users}</td>
         </tr>`).join('');
+      const open = gi === 0;
       return `
-        <div class="err-group">
-          <div class="err-group-title">${esc(g.problemId)}<span class="muted small">（共 ${g.items.reduce((a, b) => a + b.count, 0)} 次）</span></div>
+        <details class="err-group" ${open ? 'open' : ''}>
+          <summary class="err-group-title">
+            <span class="tri">▸</span>
+            ${esc(g.problemId)}
+            <span class="muted small">（${g.items.length} 类 · 共 ${total} 次）</span>
+          </summary>
           <table class="data-table"><thead><tr><th>错误信息</th><th>次数</th><th>涉及人数</th></tr></thead><tbody>${rows}</tbody></table>
-        </div>`;
+        </details>`;
     }).join('');
     box.innerHTML = `<div class="small muted" style="padding:4px 0">累计失败编译 ${r.total} 次，涉及 ${r.groups.length} 个实验</div>${groups}`;
     if (notify) toast('已刷新错误统计', 'ok');

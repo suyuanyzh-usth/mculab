@@ -19,6 +19,26 @@
 import { DEVICE_DEFS, CATEGORIES, Netlist, CircuitSim } from '../core/circuit.js';
 
 export const GRID = 12;                 // 1 格 = 12px
+
+/*
+ * 是否提示"导线交叉"。
+ * 十字交叉在原理图里表示"不连接"是正确画法，但初学者容易误读成接在一起；
+ * 而有些电路（总线、排线）必然有交叉，全标黄反而更乱。
+ * 给一个开关：关掉后既不出 WIRE_CROSS 诊断，导线也不再变黄。
+ */
+let crossWarnOn = true;
+export function setCrossWarn(on) {
+  crossWarnOn = !!on;
+  try { localStorage.setItem('mculab.crossWarn', crossWarnOn ? '1' : '0'); } catch { }
+}
+export function crossWarnEnabled() { return crossWarnOn; }
+export function loadCrossWarnPref() {
+  try {
+    const v = localStorage.getItem('mculab.crossWarn');
+    if (v != null) crossWarnOn = v === '1';
+  } catch { }
+  return crossWarnOn;
+}
 const g2p = (g) => g * GRID;
 
 let _idSeq = 1;
@@ -138,6 +158,29 @@ export function overlapLen(s1, s2) {
  * （一横一竖）时只判严格内部相交；这里专门用来识别"两根线走在同一段轨道上"，
  * 也就是用户看到的"两根线糊成一根、分不清谁是谁"。仅端点相触不算。
  */
+/**
+ * 两根线"并排贴着走"（平行、相距 1 格、投影重叠）——
+ * 看起来像并联，学生会误读成接了同一个网络。
+ */
+function segsParallelNear(s, e) {
+  const eps = 1;
+  if (Math.abs(s.y1 - s.y2) < eps && Math.abs(e.y1 - e.y2) < eps) {
+    if (Math.abs(s.y1 - e.y1) === GRID) {
+      const a1 = Math.min(s.x1, s.x2), a2 = Math.max(s.x1, s.x2);
+      const b1 = Math.min(e.x1, e.x2), b2 = Math.max(e.x1, e.x2);
+      return Math.min(a2, b2) - Math.max(a1, b1) > GRID;
+    }
+  }
+  if (Math.abs(s.x1 - s.x2) < eps && Math.abs(e.x1 - e.x2) < eps) {
+    if (Math.abs(s.x1 - e.x1) === GRID) {
+      const a1 = Math.min(s.y1, s.y2), a2 = Math.max(s.y1, s.y2);
+      const b1 = Math.min(e.y1, e.y2), b2 = Math.max(e.y1, e.y2);
+      return Math.min(a2, b2) - Math.max(a1, b1) > GRID;
+    }
+  }
+  return false;
+}
+
 export function segsOverlap(s1, s2) { return overlapLen(s1, s2) > 1e-9; }
 
 /* ---------------------------------------------------------------- 几何扣分项
@@ -768,11 +811,12 @@ export class Schematic {
       }
       const segs = [];
       for (let i = 0; i + 1 < path.length; i++) segs.push({ x1: path[i].x, y1: path[i].y, x2: path[i + 1].x, y2: path[i + 1].y });
-      let cross = 0, overlapN = 0;
+      let cross = 0, overlapN = 0, nearN = 0;
       for (const s of segs) {
         for (const e of exists) {
           if (segsOverlap(s, e)) overlapN++;
           else if (segsCross(s, e)) cross++;
+          else if (segsParallelNear(s, e)) nearN++;
         }
       }
       let body = 0, pin = 0, edge = 0;
@@ -793,9 +837,21 @@ export class Schematic {
        * "沿外框"只作为轻微偏好：预设里很多线就是贴着芯片边框排的，
        * 罚太重会把它们逼到"从芯片身上穿过去"的更差解。
        */
+      /*
+       * 拐弯要有代价：没有这一项时，"少一次交叉但多绕三个弯"的方案会赢，
+       * 学生看到的就是"线自己乱拐"。每次拐弯按 150 计，比十字交叉(1000)轻、
+       * 比绕远(×3)重——也就是：能不拐就不拐，拐一次比多走两格更值。
+       */
+      const bends = Math.max(0, path.length - 2);
+      /*
+       * 预设电路的版面是人工算好的，评分保持原样（多一个"拐弯"权重就会
+       * 把整体重排、交叉数反而上升）。新增的拐弯/贴行惩罚只作用在
+       * 学生手动连线那条严格路径上。
+       */
       const score = simple
         ? body * 5000 + cross * 1000 + detour
-        : body * 5000 + overlapN * 3200 + pin * 3000 + cross * 1000 + edge * 800 + detour;
+        : body * 5000 + overlapN * 3200 + pin * 3000 + cross * 1000 + nearN * 420
+          + edge * 800 + bends * 150 + detour * 2;
       if (!best || score < best.score) best = { path, segs, crossings: cross, overlaps: overlapN, body, edge, pin, detour, score };
     }
     return best;
@@ -1105,7 +1161,7 @@ export const Diagnostics = {
     if (floating.length >= 24) add('info', 'ALL_OPEN', '所有 I/O 口都未接线。请先从左侧元件库放置器件并连线。', [mcu.id]);
 
     // 12. 导线交叉（布线器无法避免时）
-    const crossing = sch.wires.filter(w => w.crossings > 0);
+    const crossing = crossWarnOn ? sch.wires.filter(w => w.crossings > 0) : [];
     if (crossing.length) add('warn', 'WIRE_CROSS', `有 ${crossing.length} 条导线与其它导线交叉。原理图中十字交叉（无实心节点）表示"不连接"，容易引起误读，建议移动元件或改走线层。`, crossing.map(w => w.id));
 
     // 13. 同一端口引脚被接到多个强驱动源
@@ -1225,7 +1281,7 @@ export function renderPart(part, sim, sch) {
           + `<text x="${px + (left ? 10 : -10)}" y="${py + 2.8}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7.6" fill="${col}" font-family="ui-monospace,Consolas,monospace">${txt}</text>`
           + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="7.6" fill="#aab4c4" font-family="ui-monospace,monospace">${pd.num}</text>`;
+               font-size="7.6" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
       body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
@@ -1517,7 +1573,7 @@ export function renderPart(part, sim, sch) {
                font-family="system-ui,sans-serif">${esc(pd.alt)}</text>` : '')
           // 体外：物理脚号
           + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="7" fill="#aab4c4" font-family="ui-monospace,monospace">${pd.num}</text>`;
+               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
       const val = st ? (st.out & 0xFF) : 0;
       // 型号与实时输出值放在底部留白区（引脚只占 y=0..7 行）
@@ -1536,6 +1592,7 @@ export function renderPart(part, sim, sch) {
     case 'at24c02': case 'oled12864': case 'ds1302': {
       body = `
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="${C.body}" stroke="${C.bodyStroke}" stroke-width="1.4"/>
+        ${pinLabelsIn(part, X, Y, { size: 6.4 })}
         <text x="${X + W / 2}" y="${Y + H / 2 + 3}" text-anchor="middle" font-size="9" font-weight="600" fill="#26303c">${def.label.replace(/\(.*/, '')}</text>
         ${st?.i2c ? `<text x="${X + W / 2}" y="${Y + H / 2 + 16}" text-anchor="middle" font-size="8" fill="#5a6474">I2C ${(st.i2c.bytes || []).length ? '0x' + (st.i2c.bytes[0] || 0).toString(16) : '空闲'}</text>` : ''}`;
       break;
@@ -1631,6 +1688,36 @@ export function renderPart(part, sim, sch) {
   return `<g class="part${selected ? ' part-selected' : ''}" data-part="${part.id}">${body}${hl}${hit}${pinDots(part)}</g>`;
 }
 
+
+/**
+ * 在器件体内标出每个引脚的名字（数码管 a..dp/COM、DS1302 的 CE/IO/SCLK…）。
+ * 有些模块类器件（AT24C02、DS1302、OLED）原来只画一个方框加型号，
+ * 学生根本不知道哪个脚是 SCL、哪个是 VCC，只能靠数位置猜。
+ *
+ * 文字贴边放在体内：左侧引脚靠左、右侧引脚靠右、上下引脚居中，
+ * 颜色按底色深浅自动选（深色底用浅字）。
+ */
+function pinLabelsIn(part, X, Y, opts = {}) {
+  const def = part.def;
+  const light = opts.light;                 // 深色器件（数码管）用浅色字
+  const color = light ? '#9fb2c9' : '#26303c';
+  const size = opts.size || 6.6;
+  let out = '';
+  for (const p of def.pins) {
+    const px = X + g2p(p.dx), py = Y + g2p(p.dy);
+    const side = p.side || (p.dx === 0 ? 'left' : p.dx === def.w ? 'right' : (p.dy === 0 ? 'top' : 'bottom'));
+    let tx = px, ty = py + 2.4, anchor = 'start';
+    // 往体内缩 5px：贴着边框会被引脚圆点压住一半
+    if (side === 'left') { tx = px + 5; anchor = 'start'; }
+    else if (side === 'right') { tx = px - 5; anchor = 'end'; }
+    else if (side === 'top') { tx = px; ty = py + 8; anchor = 'middle'; }
+    else { tx = px; ty = py - 3; anchor = 'middle'; }
+    out += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${anchor}" font-size="${size}"
+      fill="${color}" font-family="ui-monospace,Consolas,monospace">${esc(p.name)}</text>`;
+  }
+  return out;
+}
+
 /** 各类型的点击热区（px）。默认等于包围盒。 */
 function hitBox(part, X, Y, W, H) {
   switch (part.type) {
@@ -1649,6 +1736,8 @@ function renderSeg7Body(part, X, Y, segs, active, multi) {
   const n = multi ? 4 : 1;
   const dw = multi ? (part.def.w - 2) / 4 : (part.def.w - 2);
   let out = `<rect x="${X + 3}" y="${Y + 6}" width="${g2p(part.def.w) - 6}" height="${g2p(part.def.h) - 12}" rx="3" fill="#1a1d21" stroke="#0c0e11"/>`;
+  // 引脚名（a..dp / COM）贴内侧标出来，深色管身用浅色字
+  if (!multi) out += pinLabelsIn(part, X, Y, { light: true, size: 6.2 });
   for (let d = 0; d < n; d++) {
     const ox = X + (multi ? 6 + d * g2p(dw) : 6);
     const on = !!active[d];
@@ -1731,7 +1820,7 @@ export function renderSchematic(sch, sim, opts = {}) {
     // 透明加粗热区：细线（2.4px）几乎点不中，这是"导线选不中/删不掉"的主因之一
     wires += `<polyline points="${pts}" fill="none" stroke="rgba(0,0,0,0)" stroke-width="14"
       stroke-linejoin="round" stroke-linecap="round" data-wire="${w.id}" style="cursor:move"/>`;
-    wires += `<polyline points="${pts}" fill="none" stroke="${sel ? '#1a73e8' : (w.crossings ? '#e8710a' : w.color)}"
+    wires += `<polyline points="${pts}" fill="none" stroke="${sel ? '#1a73e8' : (crossWarnOn && w.crossings ? '#e8710a' : w.color)}"
       stroke-width="${sel ? 3.4 : 2.4}" stroke-linejoin="round" stroke-linecap="round" data-wire="${w.id}" pointer-events="none"/>`;
     // 选中导线后给顶点手柄，可拖动拐点（手绘折线的基本操作）
     if (sel) {

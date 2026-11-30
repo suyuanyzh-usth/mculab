@@ -105,7 +105,11 @@ export function openAppearance() {
         type: 'button',
         dataset: { bg: p.id }
       }, [
-        el('span', { class: 'bg-thumb', style: p.url ? `background-image:url("${p.url}")` : '' , text: p.url ? '' : '无' }),
+        el('span', {
+          class: 'bg-thumb',
+          style: p.url ? `background-image:url("${p.url}");background-size:118%;background-position:8% 92%` : '',
+          text: p.url ? '' : '无'
+        }),
         el('span', { class: 'bg-name', text: p.name })
       ]);
       item.addEventListener('click', () => { cfg.bg = p.id; renderPicker(); live(); });
@@ -115,7 +119,11 @@ export function openAppearance() {
     const custom = el('button', {
       class: 'bg-item' + (cfg.bg === 'custom' ? ' active' : ''), type: 'button'
     }, [
-      el('span', { class: 'bg-thumb', style: cfg.custom ? `background-image:url("${cfg.custom}")` : '', text: cfg.custom ? '' : '＋' }),
+      el('span', {
+        class: 'bg-thumb',
+        style: cfg.custom ? `background-image:url("${cfg.custom}");background-size:cover;background-position:center` : '',
+        text: cfg.custom ? '' : '＋'
+      }),
       el('span', { class: 'bg-name', text: '自定义' })
     ]);
     const file = el('input', { type: 'file', accept: 'image/*', style: 'display:none' });
