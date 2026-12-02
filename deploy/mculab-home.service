@@ -1,0 +1,33 @@
+[Unit]
+Description=MCU Lab - Microcontroller Teaching Simulation Platform
+After=network-online.target
+Wants=network-online.target
+
+# 家目录部署适配版（区别于 mculab.service 的 /opt/mculab 版）：
+#   - 部署位置 /home/ubuntu/mculab，运行用户为登录用户（无需专门建用户）
+#   - 去掉了 ProtectHome/ProtectSystem（家目录部署下它们会拦住自己的数据目录）
+#   - 若 Node 装在家目录（如 /home/ubuntu/node22），把 ExecStart 换成绝对路径：
+#     ExecStart=/home/ubuntu/node22/bin/node server/index.js
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/mculab
+Environment=NODE_ENV=production
+Environment=PORT=8080
+Environment=HOST=0.0.0.0
+# 新库首次启动自动创建教师账号 teacher，密码由此变量指定（与其他端保持一致）
+Environment=MCULAB_TEACHER_PWD=yangzhou123
+# SDCC：项目自带 toolchain/sdcc-linux，服务端自动回退使用，无需设置。
+# 若改用 apt 安装的系统 SDCC，可取消下一行注释
+# Environment=MCULAB_SDCC_BIN=/usr/bin
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mculab
+
+[Install]
+WantedBy=multi-user.target
