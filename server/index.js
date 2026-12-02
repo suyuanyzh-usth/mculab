@@ -1209,6 +1209,32 @@ route('POST', '/api/teacher/roster/delete', async (req, res) => {
   sendJSON(res, 200, { ok: true, removed: roster.length - kept.length, total: kept.length });
 });
 
+/*
+ * 整库导出（教师）：用于服务器间迁移 / 手动备份。
+ * 用 VACUUM INTO 生成一致性快照（运行中有并发写入也能拿到完整一致的库），
+ * 下载完成后删除临时文件。含密码哈希与学生数据 —— 接口有教师鉴权，
+ * 教师密码泄露即等同于整库泄露，务必保管好。
+ */
+route('GET', '/api/teacher/db-export', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const tmp = path.join(DATA, `mculab-export-${Date.now()}.db`);
+  try {
+    db.sql.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const buf = fs.readFileSync(tmp);
+    db.logEvent(u.id, 'db_export', { bytes: buf.length });
+    send(res, 200, buf, {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="mculab-${new Date().toISOString().slice(0, 10)}.db"`,
+      'Cache-Control': 'no-store'
+    });
+  } catch (e) {
+    console.error('[db-export] FAILED:', e.message);
+    sendJSON(res, 500, { error: '导出失败：' + e.message });
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* 快照可能未生成 */ }
+  }
+});
+
 route('POST', '/api/teacher/students/import', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
