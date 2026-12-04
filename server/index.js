@@ -2525,7 +2525,7 @@ function localIPs() {
 compiler.probe().then(p => {
   const scheme = TLS ? 'https' : 'http';
   console.log('================================================================');
-  console.log(' 微控制器原理及应用 · 教学仿真实验平台');
+  console.log(' 芯跳实验室 · 微控制器原理及应用');
   console.log('================================================================');
   console.log(` 本机访问     : ${scheme}://localhost:${PORT}`);
   for (const ip of localIPs()) console.log(` 局域网访问   : ${scheme}://${ip}:${PORT}   ← 学生用这个`);
