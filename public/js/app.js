@@ -345,14 +345,26 @@ function bindAuth() {
     finally { btn.classList.remove('busy'); }
   });
 
-  $('#btnLogout').addEventListener('click', async () => {
+  // 退出：右下角悬浮球（顶栏不再放退出按钮）
+  $('#logoutFab').addEventListener('click', async () => {
     armUnloadGuard(false);
     try { sessionStorage.removeItem('mculab.tabAuthed'); } catch { }
     try { await api('/api/auth/logout', { method: 'POST' }); } catch { }
     location.reload();
   });
 
-  $('#btnChangePwd').addEventListener('click', () => {
+  // 顶栏用户名：点击展开账号菜单（账号信息 + 修改密码）
+  const userMenu = $('#userMenu');
+  $('#userLabel').addEventListener('click', (e) => {
+    e.stopPropagation();
+    userMenu.classList.toggle('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!userMenu.classList.contains('hidden') && !e.target.closest('.user-menu-wrap')) {
+      userMenu.classList.add('hidden');
+    }
+  });
+  $('#menuChangePwd').addEventListener('click', () => {
     const wrap = document.createElement('div');
     wrap.innerHTML = `
       <label>原密码<input class="input" id="pwdOld" type="password" autocomplete="current-password"></label>
@@ -408,6 +420,10 @@ async function enterApp(user, opts = {}) {
   $('#rolePill').textContent = user.role === 'teacher' ? '教师' : '学生';
   $('#rolePill').className = 'pill' + (user.role === 'teacher' ? ' teacher' : '');
   $('#userLabel').textContent = user.name ? `${user.name}${user.studentNo ? ' · ' + user.studentNo : ''}` : user.username;
+  $('#userMenuInfo').innerHTML =
+    `<div class="um-name">${esc(user.name || user.username)}</div>` +
+    `<div class="um-line">${user.role === 'teacher' ? '教师' : '学生'}${user.username ? ' · ' + esc(user.username) : ''}${user.studentNo ? ' · 学号 ' + esc(user.studentNo) : ''}${user.className ? ' · ' + esc(user.className) : ''}</div>`;
+  $('#logoutFab').classList.remove('hidden');
   $('#teacherNavBtn').classList.toggle('hidden', user.role !== 'teacher');
   // 教师专属视图：实验任务 / 成绩册
   $$('.teacher-only').forEach(b => b.classList.toggle('hidden', user.role !== 'teacher'));

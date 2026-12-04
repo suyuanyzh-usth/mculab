@@ -587,7 +587,7 @@ export function buildManualHtml({ name, version }) {
   <h3>24.4 常见运维动作</h3>
   <table>
     <tr><th>需求</th><th>操作</th></tr>
-    <tr><td>修改教师密码</td><td>登录后点击右上角改密码</td></tr>
+    <tr><td>修改教师密码</td><td>登录后点击右上角账号名，在弹出菜单中选「修改密码」</td></tr>
     <tr><td>新增教师</td><td>提供邀请码由对方自助注册</td></tr>
     <tr><td>新学期重新开始</td><td>备份后清空名单与成绩，重新导入</td></tr>
     <tr><td>升级程序</td><td>替换程序文件后重启服务</td></tr>
