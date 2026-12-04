@@ -96,6 +96,20 @@ function bootstrap() {
     else if (s0 === 'false' || s0 === 'off' || s0 === 'no') db.setSetting(key, '0');
   }
 
+  /*
+   * 平台名历史值迁移（一次性）：把旧默认课程名与曾用名"芯动实验室"统一升级为
+   * 当前默认"芯跳实验室"。教师后来自定义的其他名字不在迁移清单里，保持不动。
+   * 没有这一步的话，/api/info 的 siteName 来自 settings 显式值，会一直盖过新默认。
+   */
+  {
+    const SITE_NAME_LEGACY = new Set(['微控制器原理及应用 · 教学仿真实验平台', '芯动实验室']);
+    const cur = db.getSetting('site_name', null);
+    if (cur != null && SITE_NAME_LEGACY.has(String(cur).trim())) {
+      db.setSetting('site_name', '芯跳实验室');
+      console.log(`  · 平台名历史值已迁移：${cur} → 芯跳实验室`);
+    }
+  }
+
   // 教师账号
   if (!db.sql.prepare("SELECT COUNT(*) n FROM users WHERE role='teacher'").get().n) {
     const pwd = process.env.MCULAB_TEACHER_PWD || 'teacher123';
