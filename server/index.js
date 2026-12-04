@@ -2350,7 +2350,7 @@ route('GET', '/api/settings', async (req, res) => {
         return r.length > 0 && r.every(x => normKey(x.studentNo));
       })(),
       rosterMissingStudentNo: db.getJSON('roster', []).filter(x => !normKey(x.studentNo)).length,
-      siteName: db.getSetting('site_name', '微控制器原理及应用 · 教学仿真实验平台'),
+      siteName: db.getSetting('site_name', '芯跳实验室'),
       announce: db.getSetting('announce', '')
     }
   });
@@ -2414,7 +2414,7 @@ route('GET', '/api/info', async (req, res) => {
   sendJSON(res, 200, {
     secure: isSecureReq(req),
     tls: TLS,
-    siteName: db.getSetting('site_name', '微控制器原理及应用 · 教学仿真实验平台'),
+    siteName: db.getSetting('site_name', '芯跳实验室'),
     announce: db.getSetting('announce', ''),
     requireRoster: policy.requireRoster,
     allowSelfRegister: policy.allowSelfRegister,
