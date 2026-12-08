@@ -431,6 +431,26 @@ export const DEVICE_DEFS = {
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
+  adc0808: {
+    /* 引脚按 DIP-28 实物排布：左列 1(IN3)~14(D1)，右列 28(IN2)~15(D2)。
+       ADDA/B/C(25/24/23)+ALE(22) 选通 IN0~IN7，START(6) 下降沿启动转换，
+       EOC(7) 转换结束拉高，OE(9) 高电平开放三态输出 D0~D7。
+       模型简化：转换在 START 后固定延时完成，CLK 仅作输入不参与时序。 */
+    label: 'ADC0808', category: 'module', w: 10, h: 16,
+    pins: [
+      p('IN3', 1, 0, 0, 'left', 'a'), p('IN4', 2, 0, 1, 'left', 'a'), p('IN5', 3, 0, 2, 'left', 'a'),
+      p('IN6', 4, 0, 3, 'left', 'a'), p('IN7', 5, 0, 4, 'left', 'a'),
+      p('START', 6, 0, 5, 'left', 'i'), p('EOC', 7, 0, 6, 'left', 'o'), p('D3', 8, 0, 7, 'left', 'o'),
+      p('OE', 9, 0, 8, 'left', 'i'), p('CLK', 10, 0, 9, 'left', 'i'), p('VCC', 11, 0, 10, 'left', 'pwr'),
+      p('VREF+', 12, 0, 11, 'left', 'pwr'), p('GND', 13, 0, 12, 'left', 'gnd'), p('D1', 14, 0, 13, 'left', 'o'),
+      p('IN2', 28, 10, 0, 'right', 'a'), p('IN1', 27, 10, 1, 'right', 'a'), p('IN0', 26, 10, 2, 'right', 'a'),
+      p('ADDA', 25, 10, 3, 'right', 'i'), p('ADDB', 24, 10, 4, 'right', 'i'), p('ADDC', 23, 10, 5, 'right', 'i'),
+      p('ALE', 22, 10, 6, 'right', 'i'), p('D7', 21, 10, 7, 'right', 'o'), p('D6', 20, 10, 8, 'right', 'o'),
+      p('D5', 19, 10, 9, 'right', 'o'), p('D4', 18, 10, 10, 'right', 'o'),
+      p('D0', 17, 10, 11, 'right', 'o'), p('VREF-', 16, 10, 12, 'right', 'pwr'), p('D2', 15, 10, 13, 'right', 'o')
+    ],
+    props: { vref: 5 }, sim: 'adc0808'
+  },
   zener: {
     label: '稳压二极管', category: 'diode', w: 3, h: 2,
     pins: [p('A', 1, 0, 1, 'left'), p('K', 2, 3, 1, 'right')],
@@ -734,6 +754,7 @@ export class CircuitSim {
       case 'dac0832': st.code = 0; st.vout = 0; break;
       case 'opamp': st.vout = 0; st.sat = false; break;
       case 'zener': st.v = 0; st.clamp = 0; break;
+      case 'adc0808': st.addr = 0; st.result = 0; st.converting = false; st.convEndAt = 0; st.eoc = 1; st.lastStart = 1; break;
       case 'scopech': st.v = 0; st.buf = new Float32Array(8192); st.head = 0; st.total = 0; break;
       case 'uartterm': st.rx = []; st.txBytes = []; break;
       case 'npn': st.on = 0; break;
@@ -839,8 +860,17 @@ export class CircuitSim {
    */
   deviceDrive(c, pinIdx) {
     const def = DEVICE_DEFS[c.type];
-    if (!def || def.sim !== 'hc595') return null;
+    if (!def) return null;
     const st = this.devices.get(c.id);
+    if (def.sim === 'adc0808' && st) {
+      // EOC 由器件直接驱动（转换中 0、结束 1）；D0~D7 三态输出，OE 低时高阻
+      const name = def.pins[pinIdx]?.name || '';
+      if (name === 'EOC') return st.eoc ? 1 : 0;
+      const m = /^D([0-7])$/.exec(name);
+      if (m) return st.enabled ? ((st.result >> Number(m[1])) & 1) : null;
+      return null;
+    }
+    if (def.sim !== 'hc595') return null;
     if (!st) return null;
     const name = def.pins[pinIdx]?.name || '';
     const m = /^Q([0-7])$/.exec(name);
@@ -924,6 +954,7 @@ export class CircuitSim {
         case 'lcd1602': this.simLcd(c, st); break;
         case 'i2cdev': this.simI2c(c, st); break;
         case 'hc595': this.simHc595(c, st); break;
+        case 'adc0808': this.simAdc(c, st); break;
         case 'matrix': this.simMatrix(c, st); break;
         case 'probe': this.simProbe(c, st); break;
         case 'uartterm': this.simUartTerm(c, st); break;
@@ -1221,6 +1252,35 @@ export class CircuitSim {
     st.buf[st.head] = st.v;
     st.head = (st.head + 1) % st.buf.length;
     st.total = (st.total || 0) + 1;
+  }
+
+  /** ADC0808：地址锁存选通 IN0~IN7，START 下降沿启动转换，EOC 结束标志，OE 开放三态输出 */
+  simAdc(c, st) {
+    if (!st) return;
+    const def = DEVICE_DEFS[c.type];
+    const idx = (n) => def.pins.findIndex(x => x.name === n);
+    // ALE 高电平期间跟随地址，下降沿锁存——教学简化为"ALE 高即跟随"
+    if (this.pinLevel(c, idx('ALE')) === 1) {
+      st.addr = (this.pinLevel(c, idx('ADDC')) === 1 ? 4 : 0)
+        | (this.pinLevel(c, idx('ADDB')) === 1 ? 2 : 0)
+        | (this.pinLevel(c, idx('ADDA')) === 1 ? 1 : 0);
+    }
+    const start = this.pinLevel(c, idx('START'));
+    if (st.lastStart === 1 && start === 0 && !st.converting) {
+      st.converting = true;
+      st.convEndAt = this.time + 128;      // 简化：约 6 个刷新周期后完成
+      st.eoc = 0;                          // 转换期间 EOC 保持低
+    }
+    st.lastStart = start;
+    if (st.converting && this.time >= st.convEndAt) {
+      // 把选中通道的模拟电压量化为 8 位码（VREF+ 取 props.vref，VREF- 视为 0）
+      const v = this.analogGet(c, idx('IN' + st.addr)) ?? 0;
+      const vref = Math.max(0.001, Number(c.props?.vref ?? 5));
+      st.result = Math.max(0, Math.min(255, Math.round((v / vref) * 255)));
+      st.converting = false;
+      st.eoc = 1;
+    }
+    st.enabled = this.pinLevel(c, idx('OE')) === 1;
   }
 
   simProbe(c, st) {

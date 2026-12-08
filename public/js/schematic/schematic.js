@@ -1613,6 +1613,36 @@ export function renderPart(part, sim, sch) {
         ${opins}</g>`;
       break;
     }
+    case 'adc0808': {
+      /* ADC0808 —— 按 DIP-28 实物画，风格与 74HC595 一致；底部实时显示选中通道与转换结果 */
+      let apins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const col = pd.kind === 'pwr' ? '#ffb4a8'
+          : pd.kind === 'gnd' ? '#a8c6ff'
+            : pd.name.startsWith('IN') ? '#ffe08a'
+              : pd.name.startsWith('D') ? '#b7ecc4' : '#ffd9a8';
+        apins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
+      const ch = st ? st.addr : 0;
+      const code = st ? st.result : 0;
+      body = `<g ${rot}>
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
+        <text x="${X + W / 2}" y="${Y + H - 22}" text-anchor="middle" font-size="9.5" font-weight="700"
+              fill="#e6e9ef" font-family="ui-monospace,monospace">ADC0808</text>
+        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="8" font-weight="700"
+              fill="#7fb0ff" font-family="ui-monospace,monospace">CH${ch} → 0x${code.toString(16).toUpperCase().padStart(2, '0')}</text>
+        ${apins}</g>`;
+      break;
+    }
     case 'zener': {
       body = `<g ${rot}>
         <line x1="${X + 8}" y1="${Y + 12}" x2="${X + 10}" y2="${Y + 12}" stroke="#8a94a6" stroke-width="1"/>

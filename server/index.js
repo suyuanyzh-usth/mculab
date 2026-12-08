@@ -722,11 +722,13 @@ route('GET', '/api/problems', async (req, res) => {
       ...p,
       tests: JSON.parse(p.tests || '[]'),
       solved: solved.includes(p.id),
-      // 教师改过的原理图（JSON 字符串）；学生端载入预设时优先用它
-      presetData: p.preset_data || '',
+      // 教师关闭"公开预设"后：学生请求不携带起始代码与预设原理图（防止直接读接口拿到）
+      starter: (u?.role === 'teacher' || p.show_preset !== 0) ? p.starter : '',
+      presetData: (u?.role === 'teacher' || p.show_preset !== 0) ? (p.preset_data || '') : '',
       updatedAt: p.updated_at || '',
       published: p.published !== 0,
-      edited: !!p.edited && u?.role === 'teacher'   // 只有教师需要知道"这条被改过"
+      edited: !!p.edited && u?.role === 'teacher',   // 只有教师需要知道"这条被改过"
+      showPreset: p.show_preset !== 0
     }))
   });
 });
@@ -755,6 +757,8 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     patch.presetData = s;
   }
   if (b.published != null) patch.published = !!b.published;
+  // 发布时是否公开预设原理图/起始代码（默认公开）
+  if (b.showPreset != null) patch.showPreset = !!b.showPreset;
   if (!Object.keys(patch).length) return sendJSON(res, 400, { error: '没有要保存的内容' });
   const saved = db.saveProblemContent(id, patch);
   db.logEvent(u.id, 'problem_content_save', { problemId: id, fields: Object.keys(patch) });

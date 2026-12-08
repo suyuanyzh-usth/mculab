@@ -111,10 +111,13 @@ function selectProblem(id) {
     <h3 style="margin-top:16px">评分要点</h3>
     <ul>${tests.map(t => `<li>${esc(t.desc || t.kind)}</li>`).join('') || '<li class="muted">—</li>'}</ul>
     <div class="row wrap" style="margin-top:16px;gap:8px">
+    ${(isTeacher() || p.showPreset !== false) ? `
       <button class="btn primary sm" id="pdLoadStarter">载入起始代码并打开 IDE</button>
       <button class="btn sm" id="pdLoadPreset">载入对应预设电路</button>
+    ` : ''}
       <button class="btn sm" id="pdOpenSim">直接进入仿真</button>
     </div>
+    ${(isTeacher() || p.showPreset !== false) ? '' : '<p class="small warn-text" style="margin-top:8px">教师未公开本实验的预设原理图与起始代码——请按题目要求自行搭建电路、编写代码。</p>'}
     <p class="small muted" style="margin-top:10px">建议流程：读题 → 载入起始代码 → 编写/编译 → 载入预设电路 → 仿真观察 → 用仪器看时序 → 生成实验报告。</p>
     ${isTeacher() ? `
     <div class="teacher-edit-box">
@@ -124,6 +127,9 @@ function selectProblem(id) {
         <span class="small muted">${p.updatedAt ? '更新于 ' + esc(p.updatedAt) : ''}</span>
         <label class="inline" style="margin-left:auto">
           <input type="checkbox" id="pdPublished" ${p.published !== false ? 'checked' : ''}> 对学生发布
+        </label>
+        <label class="inline" style="margin-left:12px">
+          <input type="checkbox" id="pdShowPreset" ${p.showPreset !== false ? 'checked' : ''}> 公开预设原理图/代码
         </label>
       </div>
       <div class="row wrap" style="gap:8px;margin-top:6px">
@@ -343,7 +349,13 @@ async function onDetailClick(e) {
       .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
     return;
   }
-  /* 编辑预设已移到 IDE / 原理图 页，这里不再提供入口 */
+  if (t.id === 'pdShowPreset') {
+    const on = t.checked;
+    api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body: { showPreset: on } })
+      .then(() => { p.showPreset = on; toast(on ? '预设对学生公开' : '已对学生隐藏预设原理图与起始代码', 'ok'); selectProblem(p.id); })
+      .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
+    return;
+  }
   if (t.id === 'pdResetContent') { resetContent(p); }
 }
 
