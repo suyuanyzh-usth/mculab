@@ -1590,8 +1590,8 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'opamp741': {
-      /* UA741 —— 标准运放符号：2(IN−)/3(IN+) 在左、6(OUT) 在右顶点、7(V+)/5(OB)/1(OA)
-         从上斜边向上、4(V−) 从底边向下；圆点引脚 + 脚号 + 引脚名，互不遮挡；8 空脚不画。 */
+      /* UA741 —— 标准运放符号：2(IN−)/3(IN+) 左侧、6(OUT) 右顶点、7(V+)/5(OB)/1(OA) 顶部
+         （名字在圆点正上方、间距拉开）、4(V−) 底部；脚号一律在引脚线旁，互不遮挡；8 空脚不画。 */
       const opDot = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="3.2" fill="#ffffff" stroke="#5a6472" stroke-width="1.3"/>`;
       const opCol = { 'V+': '#c0392b', 'V-': '#c0392b', 'OUT': '#1a7f37' };
       const opName = (n) => n.replace('-', '\u2212');
@@ -1603,67 +1603,37 @@ export function renderPart(part, sim, sch) {
         if (pd.side === 'left') {
           const y = Y + g2p(pd.dy);
           opins += opDot(X - 6, y)
-            + `<line x1="${X - 3}" y1="${y}" x2="${X + 34}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
-            + `<text x="${X - 10}" y="${y + 3.5}" text-anchor="end" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
-            + `<text x="${X + 30}" y="${y + 3.5}" text-anchor="end" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+            + `<line x1="${X - 3}" y1="${y}" x2="${X + 30}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${X - 11}" y="${y + 3}" text-anchor="end" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${X + 26}" y="${y - 4}" text-anchor="end" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
         } else if (pd.side === 'right') {
           const y = Y + g2p(pd.dy);
           opins += opDot(X + W + 6, y)
-            + `<line x1="${X + 72}" y1="${y}" x2="${X + W + 3}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
-            + `<text x="${X + W + 10}" y="${y + 3.5}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
-            + `<text x="${X + 76}" y="${y - 4}" text-anchor="start" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+            + `<line x1="${X + 74}" y1="${y}" x2="${X + W + 3}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${X + W + 11}" y="${y + 3}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${X + 78}" y="${y - 5}" text-anchor="start" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
         } else if (pd.side === 'top') {
           const x = X + g2p(pd.dx);
-          const yEdge = Y + 18 + (x - (X + 34)) / 38 * 18;
+          const slantY = Y + 14 + (x - (X + 30)) * 0.5;
           opins += opDot(x, Y - 6)
-            + `<line x1="${x}" y1="${Y - 3}" x2="${x}" y2="${Math.round(yEdge)}" stroke="#5a6472" stroke-width="1.3"/>`
-            + `<text x="${x + 5}" y="${Y - 3}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
-            + `<text x="${x + 5}" y="${Y - 12}" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+            + `<line x1="${x}" y1="${Y - 3}" x2="${x}" y2="${Math.round(slantY)}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${x}" y="${Y - 11}" text-anchor="middle" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`
+            + `<text x="${x + 4}" y="${(Y - 3 + slantY) / 2 + 3}" text-anchor="start" font-size="7.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
         } else {
           const x = X + g2p(pd.dx);
-          const yEdge = Y + 54 - (x - (X + 34)) / 38 * 18;
+          const slantY = Y + 58 - (x - (X + 30)) * 0.5;
           opins += opDot(x, Y + H + 6)
-            + `<line x1="${x}" y1="${Y + H + 3}" x2="${x}" y2="${Math.round(yEdge)}" stroke="#5a6472" stroke-width="1.3"/>`
-            + `<text x="${x + 5}" y="${Y + H + 12}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
-            + `<text x="${x + 5}" y="${Y + H + 21}" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+            + `<line x1="${x}" y1="${Y + H + 3}" x2="${x}" y2="${Math.round(slantY)}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${x + 6}" y="${Y + H + 12}" text-anchor="start" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${x + 6}" y="${Y + H + 23}" text-anchor="start" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
         }
       }
       body = `<g ${rot}>
-        <path d="M${X + 34},${Y + 18} L${X + 34},${Y + 54} L${X + 72},${Y + 36} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.6"/>
-        <text x="${X + 42}" y="${Y + 27}" font-size="11" font-weight="700" fill="#3a4250">−</text>
-        <text x="${X + 42}" y="${Y + 47}" font-size="11" font-weight="700" fill="#3a4250">+</text>
-        <text x="${X + 58}" y="${Y + 39.5}" text-anchor="middle" font-size="9.5" fill="#5a6472">UA741</text>
+        <path d="M${X + 30},${Y + 14} L${X + 30},${Y + 58} L${X + 74},${Y + 36} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.6"/>
+        <text x="${X + 37}" y="${Y + 27}" font-size="12" font-weight="700" fill="#3a4250">−</text>
+        <text x="${X + 37}" y="${Y + 50}" font-size="12" font-weight="700" fill="#3a4250">+</text>
+        <text x="${X + 62}" y="${Y + H + 2}" text-anchor="middle" font-size="8.5" fill="#5a6472">UA741</text>
         ${opins}</g>`;
-      break;
-    }
-    case 'adc0808': {
-      /* ADC0808 —— 按 DIP-28 实物画，风格与 74HC595 一致；底部实时显示选中通道与转换结果 */
-      let apins = '';
-      for (let i = 0; i < def.pins.length; i++) {
-        const pd = def.pins[i];
-        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
-        const left = pd.side === 'left';
-        const col = pd.kind === 'pwr' ? '#ffb4a8'
-          : pd.kind === 'gnd' ? '#a8c6ff'
-            : pd.name.startsWith('IN') ? '#ffe08a'
-              : pd.name.startsWith('D') ? '#b7ecc4' : '#ffd9a8';
-        apins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
-          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
-               font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
-          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
-      }
-      const ch = st ? st.addr : 0;
-      const code = st ? st.result : 0;
-      body = `<g ${rot}>
-        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
-        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
-        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
-        <text x="${X + W / 2}" y="${Y + H - 22}" text-anchor="middle" font-size="9.5" font-weight="700"
-              fill="#e6e9ef" font-family="ui-monospace,monospace">ADC0808</text>
-        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="8" font-weight="700"
-              fill="#7fb0ff" font-family="ui-monospace,monospace">CH${ch} → 0x${code.toString(16).toUpperCase().padStart(2, '0')}</text>
-        ${apins}</g>`;
       break;
     }
     case 'zener': {

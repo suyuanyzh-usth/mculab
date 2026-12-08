@@ -429,8 +429,8 @@ export const DEVICE_DEFS = {
     pins: [
       p('IN-', 2, 0, 2, 'left', 'i'), p('IN+', 3, 0, 4, 'left', 'i'),
       p('OUT', 6, 8, 3, 'right', 'o'),
-      p('V+', 7, 4, 0, 'top', 'pwr'), p('V-', 4, 4, 6, 'bottom', 'pwr'),
-      p('OB', 5, 5, 0, 'top'), p('OA', 1, 6.5, 0, 'top')
+      p('V+', 7, 3.5, 0, 'top', 'pwr'), p('V-', 4, 3.5, 6, 'bottom', 'pwr'),
+      p('OB', 5, 5.5, 0, 'top'), p('OA', 1, 7.5, 0, 'top')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
