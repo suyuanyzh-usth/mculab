@@ -5,7 +5,7 @@
  * （PRESETS 键名）。学生端没有这个视图，也没有对应接口；后续"发布实验 / 开放题"
  * 会从这里调用条目（届时再选择是否公布原理图与代码）。
  */
-import { $, api, toast, modal, confirmBox, esc, el, setView } from './core.js';
+import { $, api, toast, modal, confirmBox, esc, el, setView, state } from './core.js';
 import { PRESETS } from '../schematic/schematic.js';
 
 let items = [];
@@ -85,8 +85,12 @@ function openInEditor(it) {
 
 /** 发布为实验：新增（列表末尾）或替换已有实验（目标对学生下架、新实验占用其顺位） */
 function publishDialog(it) {
-  const problems = state.problems || [];
-  const targets = problems.filter(p => p.id !== 'bk_' + it.id)
+  (async () => {
+    let problems = state.problems || [];
+    if (!problems.length) {
+      try { const r = await api('/api/problems'); problems = r.problems || []; } catch { problems = []; }
+    }
+    const targets = problems.filter(p => p.id !== 'bk_' + it.id)
     .map(p => `<option value="${esc(p.id)}">${esc(p.title)}${p.published === false ? '（当前未发布）' : ''}</option>`).join('');
   modal('发布为实验', `
     <p class="small muted" style="margin:0 0 8px">题库条目「${esc(it.title)}」将以实验形式出现在学生题目列表中。</p>
@@ -119,6 +123,7 @@ function publishDialog(it) {
       const w = $('#bkTargetWrap');
       if (w) w.style.display = document.querySelector('input[name=bkMode]:checked').value === 'replace' ? 'block' : 'none';
     }));
+  })();
 }
 
 
