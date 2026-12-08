@@ -356,5 +356,5 @@ export function setView(name) {
   bus.emit('view', name);
   // 触发一次尺寸重算（CodeMirror / SVG 在隐藏时无法测量）
   if (name === 'ide' && state.cm) setTimeout(() => state.cm.refresh(), 30);
-  if (name === 'sim' || name === 'circuit' || name === 'scope') bus.emit('relayout');
+  if (name === 'sim' || name === 'circuit' || name === 'scope' || name === 'oscope') bus.emit('relayout');
 }

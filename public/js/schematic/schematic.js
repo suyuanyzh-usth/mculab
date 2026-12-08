@@ -1436,6 +1436,18 @@ export function renderPart(part, sim, sch) {
         <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">VCC</text></g>`;
       break;
     }
+    case 'vcc12': {
+      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
+        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/>
+        <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">+12V</text></g>`;
+      break;
+    }
+    case 'vee12': {
+      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#185abd" stroke-width="2"/>
+        <path d="M${X + 6},${Y - 8} L${X + 18},${Y + 4} L${X + 30},${Y - 8} Z" fill="none" stroke="#185abd" stroke-width="1.8"/>
+        <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#185abd">-12V</text></g>`;
+      break;
+    }
     case 'gnd': {
       body = `<g ${rot}><line x1="${X + 18}" y1="${Y}" x2="${X + 18}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
         <line x1="${X + 6}" y1="${Y + 34}" x2="${X + 30}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
@@ -1547,6 +1559,47 @@ export function renderPart(part, sim, sch) {
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#20262e" stroke="#0d1116" stroke-width="1.5"/>
         <rect x="${ox - 4}" y="${oy - 4}" width="${cell * 8 + 8}" height="${cell * 8 + 8}" rx="3" fill="#12171d" stroke="#2b333d"/>
         ${dots}${names}</g>`;
+      break;
+    }
+    case 'dac0832': {
+      body = `<g ${rot}>
+        <rect x="${X + 6}" y="${Y + 6}" width="${W - 12}" height="${H - 12}" fill="#fdf6ec" stroke="#3a4250" stroke-width="1.4" rx="3"/>
+        <text x="${X + W / 2}" y="${Y + 22}" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4250">DAC0832</text>
+        <text x="${X + W / 2}" y="${Y + 34}" text-anchor="middle" font-size="8" fill="#7a8797">8位乘法型 D/A</text>
+        <text x="${X + 14}" y="${Y + 50}" font-size="8" fill="#7a8797">DI0→DI7</text>
+        <text x="${X + W - 14}" y="${Y + 54}" text-anchor="end" font-size="8" fill="#7a8797">VREF / Rfb</text>
+        <text x="${X + W - 14}" y="${Y + H - 26}" text-anchor="end" font-size="8" fill="#7a8797">IOUT1/2</text>
+      </g>`;
+      break;
+    }
+    case 'opamp741': {
+      body = `<g ${rot}>
+        <path d="M${X + 12},${Y + 8} L${X + 12},${Y + H - 8} L${X + W - 8},${Y + H / 2} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.5"/>
+        <text x="${X + 26}" y="${Y + H / 2 - 6}" font-size="11" font-weight="700" fill="#3a4250">−</text>
+        <text x="${X + 26}" y="${Y + H / 2 + 16}" font-size="11" font-weight="700" fill="#3a4250">+</text>
+        <text x="${X + W - 16}" y="${Y + H / 2 + 4}" text-anchor="end" font-size="9" fill="#3a4250">UA741</text>
+        <text x="${X + 12}" y="${Y - 6}" text-anchor="middle" font-size="8" fill="#c0392b">V+</text>
+        <text x="${X + 12}" y="${Y + H + 13}" text-anchor="middle" font-size="8" fill="#185abd">V-</text>
+      </g>`;
+      break;
+    }
+    case 'zener': {
+      body = `<g ${rot}>
+        <line x1="${X + 2}" y1="${Y + 12}" x2="${X + 10}" y2="${Y + 12}" stroke="#3a4250" stroke-width="1.6"/>
+        <line x1="${X + 26}" y1="${Y + 12}" x2="${X + 34}" y2="${Y + 12}" stroke="#3a4250" stroke-width="1.6"/>
+        <path d="M${X + 10},${Y + 4} L${X + 10},${Y + 20} L${X + 22},${Y + 12} Z" fill="#fff" stroke="#3a4250" stroke-width="1.3"/>
+        <line x1="${X + 22}" y1="${Y + 4}" x2="${X + 22}" y2="${Y + 20}" stroke="#3a4250" stroke-width="1.6"/>
+        <path d="M${X + 22},${Y + 4} L${X + 26},${Y + 4} M${X + 22},${Y + 20} L${X + 18},${Y + 20}" stroke="#3a4250" stroke-width="1.6"/>
+        <text x="${X + 16}" y="${Y - 2}" text-anchor="middle" font-size="8" fill="#7a8797">${part.props?.text || '稳压'}</text>
+      </g>`;
+      break;
+    }
+    case 'scopech': {
+      body = `<g ${rot}>
+        <circle cx="${X + 12}" cy="${Y + 12}" r="5" fill="#185abd" stroke="#0f4a94" stroke-width="1.2"/>
+        <line x1="${X + 17}" y1="${Y + 12}" x2="${X + 33}" y2="${Y + 12}" stroke="#185abd" stroke-width="1.6"/>
+        <text x="${X + 12}" y="${Y + 30}" text-anchor="middle" font-size="9" fill="#185abd">CH${(part.props?.ch ?? 0) + 1}</text>
+      </g>`;
       break;
     }
     case 'hc595': {
@@ -2088,6 +2141,58 @@ export const PRESETS = {
     s.refresh(); return s;
   },
   /** 数码管静态显示（共阴，P0 段码经排阻上拉） */
+  /**
+   * DAC0832 波形发生器（配合"模拟示波器"观察）
+   *   分区：x=2..8 五个波形键（正弦/方波/三角/梯形/锯齿）→ P1.0~P1.4
+   *         x=24..36 单片机；x=44..54 DAC0832（P2.0~P2.7 → DI0~DI7）
+   *         x=62..70 UA741 反相放大；x=76 稳压管限幅；x=82 两路示波器探头
+   *   探头 A 看放大限幅后的输出，探头 B 看 DAC 原始输出（画面上可叠加对比）。
+   */
+  dac_wave: () => {
+    const s = new Schematic(); s.onStatus = () => { };
+    const u = place(s, 'mcu', 30, 6);
+    mcuPower(s, u);
+
+    /* ---- 五个波形选择键横排：P1.x —— 按键 —— 地 ---- */
+    const names = ['正弦', '方波', '三角', '梯形', '锯齿'];
+    for (let i = 0; i < 5; i++) {
+      const k = place(s, 'key', 2 + i * 5, 8, { text: names[i] });
+      const g = place(s, 'gnd', 3 + i * 5, 14);
+      wire(s, u, 'P1.' + i, k, '1');
+      wire(s, k, '2', g, 'GND');
+    }
+
+    /* ---- DAC0832：P2 八位数据 + 参考电压 ---- */
+    const dac = place(s, 'dac0832', 50, 4);
+    for (let i = 0; i < 8; i++) wire(s, u, 'P2.' + i, dac, 'DI' + i);
+    const vref = place(s, 'vcc', 64, 0);
+    wire(s, dac, 'VREF', vref, 'VCC');
+    const dacGnd = place(s, 'gnd', 64, 20);
+    wire(s, dac, 'AGND', dacGnd, 'GND');
+
+    /* ---- UA741 反相放大：IN- 接 DAC 输出，IN+ 接地，Rfb 反馈 ---- */
+    const op = place(s, 'opamp741', 70, 8, { mode: 'inv', gain: 2, vsat: 12 });
+    wire(s, dac, 'IOUT1', op, 'IN-');
+    wire(s, dac, 'Rfb', op, 'OUT');
+    const opGnd = place(s, 'gnd', 68, 18);
+    wire(s, op, 'IN+', opGnd, 'GND');
+    const vp = place(s, 'vcc12', 72, 1);
+    const vn = place(s, 'vee12', 72, 19);
+    wire(s, op, 'V+', vp, 'VCC');
+    wire(s, op, 'V-', vn, 'VCC');
+
+    /* ---- 稳压管限幅 + 两路示波器探头 ---- */
+    const z = place(s, 'zener', 84, 10, { vz: 9.1, text: '9.1V' });
+    wire(s, op, 'OUT', z, 'K');
+    const zGnd = place(s, 'gnd', 84, 16);
+    wire(s, z, 'A', zGnd, 'GND');
+    const chA = place(s, 'scopech', 92, 6, { ch: 0, label: 'A' });
+    wire(s, op, 'OUT', chA, 'IN');
+    const chB = place(s, 'scopech', 92, 14, { ch: 1, label: 'B' });
+    wire(s, dac, 'IOUT1', chB, 'IN');
+
+    s.refresh(); return s;
+  },
   seg_static: () => {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);

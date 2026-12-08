@@ -223,6 +223,16 @@ export const DEVICE_DEFS = {
     pins: [p('VCC', 1, 1, 4, 'bottom', 'pwr')],
     props: {}
   },
+  vcc12: {
+    label: '电源 (+12V)', category: 'power', w: 3, h: 4,
+    pins: [p('VCC', 1, 1, 4, 'bottom', 'pwr')],
+    props: { volt: 12 }
+  },
+  vee12: {
+    label: '电源 (-12V)', category: 'power', w: 3, h: 4,
+    pins: [p('VCC', 1, 1, 4, 'bottom', 'pwr')],
+    props: { volt: -12 }
+  },
   gnd: {
     label: 'GND', category: 'power', w: 3, h: 4,
     pins: [p('GND', 1, 1, 0, 'top', 'gnd')],
@@ -380,6 +390,54 @@ export const DEVICE_DEFS = {
     label: '虚拟串口终端', category: 'instrument', w: 10, h: 6,
     pins: [p('RXD', 1, 0, 1, 'left', 'i'), p('TXD', 2, 0, 2, 'left', 'o'), p('GND', 3, 0, 3, 'left', 'gnd')],
     props: { baud: 9600 }, sim: 'uartterm'
+  },
+
+  /*
+   * ---------------------------------------------------------- 模拟电路器件
+   * DAC0832 / UA741 / 稳压二极管 / 示波器模拟探头。
+   *
+   * 建模口径（教学级简化，详见 docs/logs/迭代日志.md 本阶段说明）：
+   *   · DAC 直接给出"数字码 → 电压"的结果（内部 Rfb 完成 I/V 转换）：
+   *     输出脚电压 = -(Vref × code) / 256，code = DI0..DI7 组成的整数。
+   *     真实器件是电流输出 + 外部 I/V 运放，这里合并成电压输出，便于课堂演示
+   *     "逐点写入数字量 → 阶梯状的模拟波形"这一核心认知，不模拟逐位电流分配。
+   *   · 运放按反相(inv)/同相(noninv)/跟随(buffer)三种配置的行为模型计算，
+   *     输出饱和到 ±Vsat（默认 ±12V，对应单/双电源供电的典型值）。
+   *   · 稳压管对所在节点做钳位：电压超过稳压值 vz 的部分被"吃掉"，
+   *     用于演示"输出电压被限幅削顶"。
+   *   · 模拟量存于独立的 analogNets（网表索引 → 电压），与数字电平互不干扰；
+   *     每轮仿真在所有器件刷新之后统一求解一遍，探头采样后由示波器面板绘制。
+   */
+  dac0832: {
+    label: 'DAC0832', category: 'module', w: 10, h: 14,
+    pins: [
+      p('DI0', 7, 0, 0, 'left', 'i'), p('DI1', 6, 0, 1, 'left', 'i'), p('DI2', 5, 0, 2, 'left', 'i'), p('DI3', 4, 0, 3, 'left', 'i'),
+      p('DI4', 16, 0, 4, 'left', 'i'), p('DI5', 15, 0, 5, 'left', 'i'), p('DI6', 14, 0, 6, 'left', 'i'), p('DI7', 13, 0, 7, 'left', 'i'),
+      p('CS', 1, 0, 9, 'left', 'i'), p('WR1', 2, 0, 10, 'left', 'i'), p('WR2', 17, 0, 11, 'left', 'i'), p('XFER', 18, 0, 12, 'left', 'i'),
+      p('ILE', 19, 10, 0, 'right', 'i'), p('VREF', 8, 10, 2, 'right', 'pwr'), p('Rfb', 9, 10, 4, 'right'),
+      p('IOUT1', 11, 10, 6, 'right'), p('IOUT2', 12, 10, 8, 'right'),
+      p('AGND', 3, 10, 10, 'right', 'gnd'), p('DGND', 10, 10, 11, 'right', 'gnd'), p('VCC', 20, 10, 13, 'right', 'pwr')
+    ],
+    props: { vref: 5 }, sim: 'dac0832'
+  },
+  opamp741: {
+    label: 'UA741 运放', category: 'module', w: 8, h: 8,
+    pins: [
+      p('IN-', 2, 0, 1, 'left', 'i'), p('IN+', 3, 0, 3, 'left', 'i'),
+      p('V+', 7, 4, 0, 'top', 'pwr'), p('V-', 4, 4, 8, 'bottom', 'pwr'),
+      p('OUT', 6, 8, 2, 'right', 'o'), p('OA', 1, 0, 5, 'left'), p('OB', 5, 8, 5, 'right')
+    ],
+    props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
+  },
+  zener: {
+    label: '稳压二极管', category: 'diode', w: 3, h: 2,
+    pins: [p('A', 1, 0, 1, 'left'), p('K', 2, 3, 1, 'right')],
+    props: { vz: 9.1, text: '9.1V' }, sim: 'zener'
+  },
+  scopech: {
+    label: '示波器探头', category: 'instrument', w: 3, h: 2,
+    pins: [p('IN', 1, 0, 1, 'left', 'i')],
+    props: { ch: 0, label: 'A' }, sim: 'scopech'
   }
 };
 
@@ -671,6 +729,10 @@ export class CircuitSim {
        */
       case 'matrix': st.on = new Uint8Array(64); st.lastOn = new Float64Array(64).fill(-1e9); st.now = 0; st.scanGap = 0; break;
       case 'probe': st.history = []; st.value = 0; break;
+      case 'dac0832': st.code = 0; st.vout = 0; break;
+      case 'opamp': st.vout = 0; st.sat = false; break;
+      case 'zener': st.v = 0; st.clamp = 0; break;
+      case 'scopech': st.v = 0; st.buf = new Float32Array(8192); st.head = 0; st.total = 0; break;
       case 'uartterm': st.rx = []; st.txBytes = []; break;
       case 'npn': st.on = 0; break;
       default: break;
@@ -866,6 +928,8 @@ export class CircuitSim {
         default: break;
       }
     }
+    // 4) 模拟量求解（DAC/运放/稳压管/示波器探头）——在数字刷新之后统一算一遍
+    this.simAnalogStage();
     this.emit('deviceChange');
     /*
      * 采样钩子：虚拟仪器的"器件管脚通道"要按网表电平连续采样，
@@ -1063,6 +1127,100 @@ export class CircuitSim {
     st.enabled = (oe === 0);
     st.bits = st.out;
   }
+  /* -------------------------------------------------- 模拟量求解 */
+  /**
+   * 模拟节点电压表：netIndex → 伏特（与数字电平分开存储）。
+   * 与数字网表共用同一套导线网络，因此"同一节点"既能是数字高/低，
+   * 也能带一个连续的模拟电压读数——示波器探头读的就是这个值。
+   */
+  analogNetOf(c, pinIdx) {
+    return this.netlist.netOf(this.netlist.pinNet, c.id, pinIdx);
+  }
+  analogGet(c, pinIdx) {
+    const ni = this.analogNetOf(c, pinIdx);
+    if (ni === undefined) return null;
+    return this.analogNets.get(ni) ?? null;
+  }
+  analogSet(c, pinIdx, v) {
+    const ni = this.analogNetOf(c, pinIdx);
+    if (ni !== undefined) this.analogNets.set(ni, v);
+  }
+  pinIndex(c, name) {
+    const def = DEVICE_DEFS[c.type];
+    return def ? def.pins.findIndex(x => x.name === name) : -1;
+  }
+
+  /**
+   * 模拟阶段：每轮器件刷新后执行一次。
+   * 传播顺序 = 信号流：源(DAC) → 放大(运放，跑两遍以支持级联) → 钳位(稳压管) → 采样(探头)。
+   * 教学电路的模拟链很短（3~5 级），前向一遍求解已足够精确，
+   * 也避免通用节点法在小规模网络上反复调收敛的复杂度。
+   */
+  simAnalogStage() {
+    if (!this.analogNets) this.analogNets = new Map();
+    this.analogNets.clear();
+    const simOf = (c) => DEVICE_DEFS[c.type]?.sim;
+    for (const c of this.components) if (simOf(c) === 'dac0832') this.simDac(c, this.devices.get(c.id));
+    for (let pass = 0; pass < 2; pass++)
+      for (const c of this.components) if (simOf(c) === 'opamp') this.simOpamp(c, this.devices.get(c.id));
+    for (const c of this.components) if (simOf(c) === 'zener') this.simZener(c, this.devices.get(c.id));
+    for (const c of this.components) if (simOf(c) === 'scopech') this.simScopeCh(c, this.devices.get(c.id));
+  }
+
+  /** DAC0832：DI0..DI7 数字电平组成 8 位码 → 输出 -(Vref×code)/256 */
+  simDac(c, st) {
+    if (!st) return;
+    let code = 0;
+    for (let i = 0; i < 8; i++) {
+      const idx = this.pinIndex(c, 'DI' + i);
+      if (idx >= 0 && this.pinLevel(c, idx) === 1) code |= (1 << i);
+    }
+    const vref = Number(c.props?.vref ?? 5);
+    st.code = code;
+    st.vout = -(vref * code) / 256;
+    this.analogSet(c, this.pinIndex(c, 'IOUT1'), st.vout);
+  }
+
+  /** 运放：反相 inv（默认）/ 同相 noninv / 跟随 buffer，输出饱和到 ±Vsat */
+  simOpamp(c, st) {
+    if (!st) return;
+    const vp = this.analogGet(c, this.pinIndex(c, 'IN+')) ?? 0;
+    const vn = this.analogGet(c, this.pinIndex(c, 'IN-')) ?? 0;
+    const mode = c.props?.mode || 'inv';
+    const gain = Number(c.props?.gain ?? 1);
+    const vsat = Math.abs(Number(c.props?.vsat ?? 12));
+    let vo = mode === 'buffer' ? vp : (mode === 'noninv' ? gain * (vp - vn) : -gain * vn);
+    if (!Number.isFinite(vo)) vo = 0;
+    st.sat = Math.abs(vo) > vsat;
+    st.vout = Math.max(-vsat, Math.min(vsat, vo));
+    this.analogSet(c, this.pinIndex(c, 'OUT'), st.vout);
+  }
+
+  /** 稳压管：阴极所在节点按 ±vz 钳位（阳极视为接地） */
+  simZener(c, st) {
+    if (!st) return;
+    const vz = Math.abs(Number(c.props?.vz ?? 9.1));
+    const ni = this.analogNetOf(c, this.pinIndex(c, 'K'));
+    if (ni === undefined) return;
+    const v = this.analogNets.get(ni);
+    if (v == null) { st.clamp = 0; return; }
+    if (v > vz) { this.analogNets.set(ni, vz); st.clamp = 1; }
+    else if (v < -vz) { this.analogNets.set(ni, -vz); st.clamp = 1; }
+    else st.clamp = 0;
+    st.v = this.analogNets.get(ni);
+  }
+
+  /** 示波器探头：采样节点电压进环形缓冲（约 20µs/点，8192 点 ≈ 160ms 窗口） */
+  simScopeCh(c, st) {
+    if (!st) return;
+    const v = this.analogGet(c, 0);
+    st.v = v == null ? 0 : v;
+    if (!st.buf) { st.buf = new Float32Array(8192); st.head = 0; }
+    st.buf[st.head] = st.v;
+    st.head = (st.head + 1) % st.buf.length;
+    st.total = (st.total || 0) + 1;
+  }
+
   simProbe(c, st) {
     const v = this.pinLevel(c, 0);
     st.value = v;

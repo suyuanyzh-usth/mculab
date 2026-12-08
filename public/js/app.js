@@ -10,6 +10,7 @@ import * as vIde from './ui/view-ide.js';
 import * as vCircuit from './ui/view-circuit.js';
 import * as vSim from './ui/view-sim.js';
 import * as vScope from './ui/view-scope.js';
+import * as vOscope from './ui/view-oscope.js';
 import * as vReport from './ui/view-report.js';
 import * as vQa from './ui/view-qa.js';
 import * as vTeacher from './ui/view-teacher.js';
@@ -21,7 +22,7 @@ import * as vOpen from './ui/view-open.js';
 
 const VIEWS = {
   problems: vProblems, ide: vIde, circuit: vCircuit,
-  sim: vSim, scope: vScope, report: vReport, qa: vQa,
+  sim: vSim, scope: vScope, oscope: vOscope, report: vReport, qa: vQa,
   open: vOpen, manage: vManage, grade: vGrade, subs: vSubs, teacher: vTeacher
 };
 
