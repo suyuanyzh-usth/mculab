@@ -427,7 +427,7 @@ export const DEVICE_DEFS = {
     label: 'UA741 运放', category: 'module', w: 8, h: 6,
     pins: [
       p('OA', 1, 0, 0, 'left'), p('IN-', 2, 0, 1, 'left', 'i'), p('IN+', 3, 0, 2, 'left', 'i'), p('V-', 4, 0, 3, 'left', 'pwr'),
-      p('OB', 5, 8, 3, 'right'), p('OUT', 6, 8, 2, 'right', 'o'), p('V+', 7, 8, 0, 'right', 'pwr')
+      p('OB', 5, 8, 2, 'right'), p('OUT', 6, 8, 1, 'right', 'o'), p('V+', 7, 8, 0, 'right', 'pwr')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
