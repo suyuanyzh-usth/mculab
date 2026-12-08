@@ -110,13 +110,16 @@ function bootstrap() {
     }
   }
 
-  // 题库种子：dac_wave 从实验项目移入题库（仅在首次缺条目时插入，之后教师编辑不受影响）
+  // 题库种子：dac_wave 从实验项目移入题库。UPSERT 只补教师还没填过的章节/难度，
+  // 标题/说明/代码/预设以教师编辑后的为准，不覆盖。
   for (const b of BANK_SEED) {
-    if (!db.sql.prepare('SELECT 1 FROM bank_items WHERE id=?').get(b.id)) {
-      db.sql.prepare('INSERT INTO bank_items (id,title,statement,starter,preset,published) VALUES (?,?,?,?,?,?)')
-        .run(b.id, b.title, b.statement || '', b.starter || '', b.preset || '', b.published ? 1 : 0);
-      console.log(`  · 题库种子：${b.id}（${b.title}）`);
-    }
+    db.sql.prepare(`INSERT INTO bank_items (id,title,statement,starter,preset,published,chapter,difficulty)
+      VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET
+        chapter=CASE WHEN bank_items.chapter='' OR bank_items.chapter IS NULL THEN excluded.chapter ELSE bank_items.chapter END,
+        difficulty=CASE WHEN bank_items.difficulty='' OR bank_items.difficulty IS NULL THEN excluded.difficulty ELSE bank_items.difficulty END`)
+      .run(b.id, b.title, b.statement || '', b.starter || '', b.preset || '', b.published ? 1 : 0,
+        b.chapter || '', b.difficulty || '');
   }
   // dac_wave 已移入题库：清理实验项目表里的残留（该实验刚加入、无学生提交，删除安全）
   {
@@ -2457,6 +2460,49 @@ route('POST', '/api/settings/platform', async (req, res) => {
     db.sql.prepare('DELETE FROM bank_items WHERE id=?').run(String(b.id || ''));
     db.logEvent(u.id, 'bank_delete', { id: String(b.id || '') });
     sendJSON(res, 200, { ok: true });
+  });
+
+  /*
+   * 题库条目发布为实验：
+   *   mode=new     —— 新增实验（id = bk_<题库id>，排在题目列表末尾）；
+   *   mode=replace —— "替换"已有实验：目标实验对学生下架（published=0，成绩记录保留，
+   *                    教师可随时重新发布恢复），题库条目生成的新实验占用目标的顺位。
+   *   为什么不直接改写目标实验的内容：seed 启动同步会按 PROBLEMS 数组覆盖 title/statement/preset
+   *   （只有 starter 受 edited 保护），直接改写会在下次重启被冲掉；隐藏+占位则完全避开这个机制。
+   *   重复发布 = 用题库最新内容刷新已发布实验（ON CONFLICT 更新）。
+   */
+  route('POST', '/api/teacher/bank/publish', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
+    const b = await readJSON(req);
+    const item = db.sql.prepare('SELECT * FROM bank_items WHERE id=?').get(String(b.id || ''));
+    if (!item) return sendJSON(res, 404, { error: '题库条目不存在' });
+    const mode = b.mode === 'replace' ? 'replace' : 'new';
+    const showPreset = b.showPreset === false ? 0 : 1;
+    const pid = 'bk_' + item.id;
+    const upsert = db.sql.prepare(`INSERT INTO problems
+      (id,title,chapter,difficulty,statement,starter,tests,preset,published,show_preset,edited,order_no,updated_at)
+      VALUES (?,?,?,?,?,?,'[]',?,1,?,1,?,datetime('now','localtime'))
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, chapter=excluded.chapter, difficulty=excluded.difficulty,
+        statement=excluded.statement, starter=excluded.starter, preset=excluded.preset,
+        published=1, show_preset=excluded.show_preset, edited=1, order_no=excluded.order_no,
+        updated_at=datetime('now','localtime')`);
+    if (mode === 'replace') {
+      const target = String(b.targetId || '');
+      const t = db.sql.prepare('SELECT * FROM problems WHERE id=?').get(target);
+      if (!t) return sendJSON(res, 404, { error: '要替换的实验不存在' });
+      if (t.id === pid) return sendJSON(res, 400, { error: '该实验本就来自此题库条目，请用"新增"刷新' });
+      db.sql.prepare("UPDATE problems SET published=0, updated_at=datetime('now','localtime') WHERE id=?").run(target);
+      upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
+        item.starter || '', item.preset || '', showPreset, t.order_no);
+      db.logEvent(u.id, 'bank_publish', { id: item.id, mode, target });
+      sendJSON(res, 200, { ok: true, problemId: pid, mode, replaced: target });
+    } else {
+      const maxNo = db.sql.prepare('SELECT COALESCE(MAX(order_no),0) m FROM problems').get().m;
+      upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
+        item.starter || '', item.preset || '', showPreset, maxNo + 1);
+      db.logEvent(u.id, 'bank_publish', { id: item.id, mode: 'new' });
+      sendJSON(res, 200, { ok: true, problemId: pid, mode: 'new' });
+    }
   });
 
   route('POST', '/api/teacher/announce', async (req, res) => {

@@ -5,7 +5,7 @@
  * （PRESETS 键名）。学生端没有这个视图，也没有对应接口；后续"发布实验 / 开放题"
  * 会从这里调用条目（届时再选择是否公布原理图与代码）。
  */
-import { $, api, toast, modal, confirmBox, esc, el } from './core.js';
+import { $, api, toast, modal, confirmBox, esc, el, setView } from './core.js';
 import { PRESETS } from '../schematic/schematic.js';
 
 let items = [];
@@ -47,6 +47,7 @@ function render() {
       el('div', { class: 'bi-meta muted small', text: '原理图预设：' + presetName }),
       el('div', { class: 'bi-actions' }, [
         el('button', { class: 'btn sm', text: '查看', onclick: () => viewItem(it) }),
+        el('button', { class: 'btn sm primary', text: '发布为实验', onclick: () => publishDialog(it) }),
         el('button', { class: 'btn sm ghost', text: '编辑', onclick: () => editItem(it) }),
         el('button', { class: 'btn sm ghost', text: '删除', onclick: () => removeItem(it) })
       ])
@@ -56,10 +57,70 @@ function render() {
 }
 
 function viewItem(it) {
+  const hasSch = it.preset && PRESETS[it.preset];
   modal(it.title, `
     <div class="bank-view"><b>题目说明</b><pre>${esc(it.statement || '（无）')}</pre>
-    <b>起始代码</b><pre>${esc(it.starter || '（无）')}</pre></div>`);
+    <b>起始代码</b><pre>${esc(it.starter || '（无）')}</pre>
+    <b>原理图</b>${hasSch
+      ? `<p class="small muted">预设「${esc(it.preset)}」——发布为实验后，学生在题目页点「载入对应预设电路」即可得到。` +
+        `<button class="btn sm" id="bkOpenSch" style="margin-left:8px">在原理图编辑器中打开</button></p>`
+      : '<p class="small muted">（该条目暂无原理图预设）</p>'}</div>`);
+  const btn = $('#bkOpenSch');
+  if (btn) btn.addEventListener('click', () => openInEditor(it));
 }
+
+/** 在原理图编辑器中打开题库条目的预设（预设下拉是全量的，塞值触发 change 即可） */
+function openInEditor(it) {
+  setView('circuit');
+  setTimeout(() => {
+    const sel = document.querySelector('#presetSelect');
+    if (!sel) { toast('原理图编辑器未就绪', 'err'); return; }
+    let o = sel.querySelector('option[value="' + it.preset + '"]');
+    if (!o) { o = document.createElement('option'); o.value = it.preset; sel.append(o); }
+    sel.disabled = false;
+    sel.value = it.preset;
+    sel.dispatchEvent(new Event('change'));
+  }, 400);
+}
+
+/** 发布为实验：新增（列表末尾）或替换已有实验（目标对学生下架、新实验占用其顺位） */
+function publishDialog(it) {
+  const problems = state.problems || [];
+  const targets = problems.filter(p => p.id !== 'bk_' + it.id)
+    .map(p => `<option value="${esc(p.id)}">${esc(p.title)}${p.published === false ? '（当前未发布）' : ''}</option>`).join('');
+  modal('发布为实验', `
+    <p class="small muted" style="margin:0 0 8px">题库条目「${esc(it.title)}」将以实验形式出现在学生题目列表中。</p>
+    <label class="fld chk"><input type="radio" name="bkMode" value="new" checked> 新增为实验（排在题目列表末尾）</label>
+    <label class="fld chk"><input type="radio" name="bkMode" value="replace"> 替换已有实验（目标对学生隐藏，新实验占用其位置；可随时重新发布目标实验恢复）</label>
+    <label class="fld" id="bkTargetWrap" style="display:none">选择要替换的实验
+      <select id="bkTarget">${targets}</select></label>
+    <label class="fld chk"><input type="checkbox" id="bkShowPreset" checked> 公开预设原理图/起始代码（学生可见并载入）</label>`,
+    [{
+      label: '发布', primary: true, onClick: async () => {
+        const mode = document.querySelector('input[name=bkMode]:checked')?.value || 'new';
+        const targetId = $('#bkTarget')?.value || '';
+        if (mode === 'replace' && !targetId) { toast('请选择要替换的实验', 'err'); return false; }
+        try {
+          const r = await api('/api/teacher/bank/publish', {
+            method: 'POST',
+            body: { id: it.id, mode, targetId, showPreset: $('#bkShowPreset').checked }
+          });
+          toast(mode === 'replace'
+            ? '已替换：原实验对学生隐藏，新实验已占用其位置'
+            : '已新增为实验，学生题目列表可见', 'ok');
+          await load();
+          return true;
+        } catch (e) { toast(e.message, 'err'); return false; }
+      }
+    }]);
+  // 切换替换模式时显示/隐藏目标下拉
+  document.querySelectorAll('input[name=bkMode]').forEach(r =>
+    r.addEventListener('change', () => {
+      const w = $('#bkTargetWrap');
+      if (w) w.style.display = document.querySelector('input[name=bkMode]:checked').value === 'replace' ? 'block' : 'none';
+    }));
+}
+
 
 function editItem(it) {
   const presetOpts = Object.keys(PRESETS).map(k =>

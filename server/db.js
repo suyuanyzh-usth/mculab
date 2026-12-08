@@ -283,6 +283,8 @@ export class DB {
       starter     TEXT DEFAULT '',
       preset      TEXT DEFAULT '',
       published   INTEGER DEFAULT 0,
+      chapter     TEXT DEFAULT '',
+      difficulty  TEXT DEFAULT '',
       created_at  TEXT DEFAULT (datetime('now', 'localtime')),
       updated_at  TEXT DEFAULT (datetime('now', 'localtime'))
     );
@@ -299,6 +301,9 @@ export class DB {
     // 发布时是否公开预设原理图/起始代码：默认公开（1），教师可关闭——关闭后
     // 学生端不显示"载入起始代码/预设电路"按钮，且学生请求拿到的题目数据不含这些内容
     this.ensureColumn('problems', 'show_preset', 'INTEGER DEFAULT 1');
+    // 题库表补章节/难度列（发布为实验时带到 problems）
+    this.ensureColumn('bank_items', 'chapter', "TEXT DEFAULT ''");
+    this.ensureColumn('bank_items', 'difficulty', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
     this.ensureColumn('submissions', 'evidence', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'summary', "TEXT DEFAULT ''");
