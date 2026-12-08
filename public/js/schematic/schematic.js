@@ -1562,35 +1562,76 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'dac0832': {
+      /* DAC0832 —— 按 DIP-20 实物画，风格与 74HC595 一致：
+         左列 1(CS)~10(DGND)、右列 20(VCC)~11(IOUT1)，脚号在体外、引脚名在体内。 */
+      let dpins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const col = pd.kind === 'pwr' ? '#ffb4a8'
+          : pd.kind === 'gnd' ? '#a8c6ff'
+            : pd.name.startsWith('DI') ? '#b7ecc4'
+              : (pd.name === 'IOUT1' || pd.name === 'IOUT2') ? '#ffe08a' : '#ffd9a8';
+        dpins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
       body = `<g ${rot}>
-        <rect x="${X + 6}" y="${Y + 6}" width="${W - 12}" height="${H - 12}" fill="#fdf6ec" stroke="#3a4250" stroke-width="1.4" rx="3"/>
-        <text x="${X + W / 2}" y="${Y + 22}" text-anchor="middle" font-size="11" font-weight="700" fill="#3a4250">DAC0832</text>
-        <text x="${X + W / 2}" y="${Y + 34}" text-anchor="middle" font-size="8" fill="#7a8797">8位乘法型 D/A</text>
-        <text x="${X + 14}" y="${Y + 50}" font-size="8" fill="#7a8797">DI0→DI7</text>
-        <text x="${X + W - 14}" y="${Y + 54}" text-anchor="end" font-size="8" fill="#7a8797">VREF / Rfb</text>
-        <text x="${X + W - 14}" y="${Y + H - 26}" text-anchor="end" font-size="8" fill="#7a8797">IOUT1/2</text>
-      </g>`;
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
+        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="9.5" font-weight="700"
+              fill="#e6e9ef" font-family="ui-monospace,monospace">DAC0832</text>
+        <text x="${X + W / 2}" y="${Y + H + 2}" text-anchor="middle" font-size="7.5" fill="#7a8797">8位乘法型 D/A</text>
+        ${dpins}</g>`;
       break;
     }
     case 'opamp741': {
+      /* UA741 —— 运放三角形 + DIP-8 脚号/引脚名（1 OA、2 IN−、3 IN+、4 V−、5 OB、6 OUT、7 V+；
+         8 号脚为空脚，符号上不画）。 */
+      let opins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const col = pd.kind === 'pwr' ? '#ffb4a8' : pd.kind === 'o' ? '#b7ecc4' : '#ffd9a8';
+        opins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
+               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`;
+      }
       body = `<g ${rot}>
-        <path d="M${X + 12},${Y + 8} L${X + 12},${Y + H - 8} L${X + W - 8},${Y + H / 2} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.5"/>
-        <text x="${X + 26}" y="${Y + H / 2 - 6}" font-size="11" font-weight="700" fill="#3a4250">−</text>
-        <text x="${X + 26}" y="${Y + H / 2 + 16}" font-size="11" font-weight="700" fill="#3a4250">+</text>
-        <text x="${X + W - 16}" y="${Y + H / 2 + 4}" text-anchor="end" font-size="9" fill="#3a4250">UA741</text>
-        <text x="${X + 12}" y="${Y - 6}" text-anchor="middle" font-size="8" fill="#c0392b">V+</text>
-        <text x="${X + 12}" y="${Y + H + 13}" text-anchor="middle" font-size="8" fill="#185abd">V-</text>
-      </g>`;
+        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
+        <path d="M${X + g2p(1.6)},${Y + g2p(0.5)} L${X + g2p(1.6)},${Y + g2p(3.1)} L${X + g2p(5.6)},${Y + g2p(1.8)} Z"
+              fill="#f3f7ff" stroke="#3a4250" stroke-width="1.4"/>
+        <text x="${X + g2p(2.3)}" y="${Y + g2p(1.7)}" font-size="10" font-weight="700" fill="#3a4250">−</text>
+        <text x="${X + g2p(2.3)}" y="${Y + g2p(2.9)}" font-size="10" font-weight="700" fill="#3a4250">+</text>
+        <text x="${X + W / 2}" y="${Y + H - 8}" text-anchor="middle" font-size="9.5" font-weight="700"
+              fill="#e6e9ef" font-family="ui-monospace,monospace">UA741</text>
+        <text x="${X + W / 2}" y="${Y + H + 2}" text-anchor="middle" font-size="7.5" fill="#7a8797">运算放大器</text>
+        ${opins}</g>`;
       break;
     }
     case 'zener': {
       body = `<g ${rot}>
-        <line x1="${X + 2}" y1="${Y + 12}" x2="${X + 10}" y2="${Y + 12}" stroke="#3a4250" stroke-width="1.6"/>
-        <line x1="${X + 26}" y1="${Y + 12}" x2="${X + 34}" y2="${Y + 12}" stroke="#3a4250" stroke-width="1.6"/>
+        <line x1="${X + 8}" y1="${Y + 12}" x2="${X + 10}" y2="${Y + 12}" stroke="#8a94a6" stroke-width="1"/>
+        <line x1="${X + 26}" y1="${Y + 12}" x2="${X + 28}" y2="${Y + 12}" stroke="#8a94a6" stroke-width="1"/>
         <path d="M${X + 10},${Y + 4} L${X + 10},${Y + 20} L${X + 22},${Y + 12} Z" fill="#fff" stroke="#3a4250" stroke-width="1.3"/>
         <line x1="${X + 22}" y1="${Y + 4}" x2="${X + 22}" y2="${Y + 20}" stroke="#3a4250" stroke-width="1.6"/>
         <path d="M${X + 22},${Y + 4} L${X + 26},${Y + 4} M${X + 22},${Y + 20} L${X + 18},${Y + 20}" stroke="#3a4250" stroke-width="1.6"/>
-        <text x="${X + 16}" y="${Y - 2}" text-anchor="middle" font-size="8" fill="#7a8797">${part.props?.text || '稳压'}</text>
+        <text x="${X + 6}" y="${Y + 14.6}" text-anchor="end" font-size="7.4" font-weight="600" fill="#ffd9a8"
+              font-family="ui-monospace,Consolas,monospace">A</text>
+        <text x="${X + 30}" y="${Y + 14.6}" font-size="7.4" font-weight="600" fill="#ffd9a8"
+              font-family="ui-monospace,Consolas,monospace">K</text>
+        <text x="${X + 4}" y="${Y + 4}" text-anchor="end" font-size="7" fill="#111111" font-family="ui-monospace,monospace">1</text>
+        <text x="${X + 32}" y="${Y + 4}" font-size="7" fill="#111111" font-family="ui-monospace,monospace">2</text>
+        <text x="${X + 18}" y="${Y + 30}" text-anchor="middle" font-size="8" fill="#7a8797">${part.props?.text || '稳压'}</text>
       </g>`;
       break;
     }
@@ -1598,6 +1639,9 @@ export function renderPart(part, sim, sch) {
       body = `<g ${rot}>
         <circle cx="${X + 12}" cy="${Y + 12}" r="5" fill="#185abd" stroke="#0f4a94" stroke-width="1.2"/>
         <line x1="${X + 17}" y1="${Y + 12}" x2="${X + 33}" y2="${Y + 12}" stroke="#185abd" stroke-width="1.6"/>
+        <text x="${X + 4}" y="${Y + 4}" text-anchor="end" font-size="7" fill="#111111" font-family="ui-monospace,monospace">1</text>
+        <text x="${X + 7}" y="${Y + 14.6}" text-anchor="end" font-size="7.4" font-weight="600" fill="#ffd9a8"
+              font-family="ui-monospace,Consolas,monospace">IN</text>
         <text x="${X + 12}" y="${Y + 30}" text-anchor="middle" font-size="9" fill="#185abd">CH${(part.props?.ch ?? 0) + 1}</text>
       </g>`;
       break;
@@ -2152,6 +2196,18 @@ export const PRESETS = {
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
+
+    /* ---- 晶振：竖放，两只 30pF，接地端汇到一点（与 led_min 同款画法） ---- */
+    const x1 = place(s, 'crystal', 22, 27, { text: '11.0592M' }); x1.rot = 90;
+    const c1 = place(s, 'capacitor', 14, 26, { text: '30p' });
+    const c2 = place(s, 'capacitor', 14, 32, { text: '30p' });
+    const gndX = place(s, 'gnd', 17, 36);
+    wire(s, x1, '1', u, 'XTAL2');
+    wire(s, x1, '2', u, 'XTAL1');
+    wire(s, c1, '2', x1, '1');
+    wire(s, c2, '2', x1, '2');
+    wire(s, c1, '1', gndX, 'GND');
+    wire(s, c2, '1', gndX, 'GND');
 
     /* ---- 五个波形选择键横排：P1.x —— 按键 —— 地 ---- */
     const names = ['正弦', '方波', '三角', '梯形', '锯齿'];

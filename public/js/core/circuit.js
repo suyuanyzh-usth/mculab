@@ -409,23 +409,25 @@ export const DEVICE_DEFS = {
    *     每轮仿真在所有器件刷新之后统一求解一遍，探头采样后由示波器面板绘制。
    */
   dac0832: {
-    label: 'DAC0832', category: 'module', w: 10, h: 14,
+    /* 引脚按 DIP-20 实物排布：左列 1(CS)~10(DGND) 从上到下，右列 20(VCC)~11(IOUT1) 从上到下 */
+    label: 'DAC0832', category: 'module', w: 10, h: 12,
     pins: [
-      p('DI0', 7, 0, 0, 'left', 'i'), p('DI1', 6, 0, 1, 'left', 'i'), p('DI2', 5, 0, 2, 'left', 'i'), p('DI3', 4, 0, 3, 'left', 'i'),
-      p('DI4', 16, 0, 4, 'left', 'i'), p('DI5', 15, 0, 5, 'left', 'i'), p('DI6', 14, 0, 6, 'left', 'i'), p('DI7', 13, 0, 7, 'left', 'i'),
-      p('CS', 1, 0, 9, 'left', 'i'), p('WR1', 2, 0, 10, 'left', 'i'), p('WR2', 17, 0, 11, 'left', 'i'), p('XFER', 18, 0, 12, 'left', 'i'),
-      p('ILE', 19, 10, 0, 'right', 'i'), p('VREF', 8, 10, 2, 'right', 'pwr'), p('Rfb', 9, 10, 4, 'right'),
-      p('IOUT1', 11, 10, 6, 'right'), p('IOUT2', 12, 10, 8, 'right'),
-      p('AGND', 3, 10, 10, 'right', 'gnd'), p('DGND', 10, 10, 11, 'right', 'gnd'), p('VCC', 20, 10, 13, 'right', 'pwr')
+      p('CS', 1, 0, 0, 'left', 'i'), p('WR1', 2, 0, 1, 'left', 'i'), p('AGND', 3, 0, 2, 'left', 'gnd'),
+      p('DI3', 4, 0, 3, 'left', 'i'), p('DI2', 5, 0, 4, 'left', 'i'), p('DI1', 6, 0, 5, 'left', 'i'), p('DI0', 7, 0, 6, 'left', 'i'),
+      p('VREF', 8, 0, 7, 'left', 'pwr'), p('Rfb', 9, 0, 8, 'left'), p('DGND', 10, 0, 9, 'left', 'gnd'),
+      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('XFER', 18, 10, 2, 'right', 'i'),
+      p('WR2', 17, 10, 3, 'right', 'i'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
+      p('DI6', 14, 10, 6, 'right', 'i'), p('DI7', 13, 10, 7, 'right', 'i'),
+      p('IOUT2', 12, 10, 8, 'right'), p('IOUT1', 11, 10, 9, 'right')
     ],
     props: { vref: 5 }, sim: 'dac0832'
   },
   opamp741: {
-    label: 'UA741 运放', category: 'module', w: 8, h: 8,
+    /* 引脚按 DIP-8 实物排布；8 号脚为空脚（NC），符号上不画。左列 1(OA)~4(V-)，右列 5(OB)、6(OUT)、7(V+) */
+    label: 'UA741 运放', category: 'module', w: 8, h: 6,
     pins: [
-      p('IN-', 2, 0, 1, 'left', 'i'), p('IN+', 3, 0, 3, 'left', 'i'),
-      p('V+', 7, 4, 0, 'top', 'pwr'), p('V-', 4, 4, 8, 'bottom', 'pwr'),
-      p('OUT', 6, 8, 2, 'right', 'o'), p('OA', 1, 0, 5, 'left'), p('OB', 5, 8, 5, 'right')
+      p('OA', 1, 0, 0, 'left'), p('IN-', 2, 0, 1, 'left', 'i'), p('IN+', 3, 0, 2, 'left', 'i'), p('V-', 4, 0, 3, 'left', 'pwr'),
+      p('OB', 5, 8, 3, 'right'), p('OUT', 6, 8, 2, 'right', 'o'), p('V+', 7, 8, 0, 'right', 'pwr')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
