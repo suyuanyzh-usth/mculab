@@ -1590,42 +1590,49 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'opamp741': {
-      /* UA741 —— 标准教材符号（用户指定样式）：纯三角形 + 圆点引脚 + 外侧脚号 +
-         引脚名贴三角形边缘外侧（互不遮挡）。左列 1 OA / 2 IN− / 3 IN+ / 4 V−，
-         右列 7 V+ / 6 OUT / 5 OB；8 号脚为空脚不画。 */
-      const py = (dy) => Y + g2p(dy);
-      const dot = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="3.2" fill="#ffffff" stroke="#5a6472" stroke-width="1.3"/>`;
+      /* UA741 —— 标准运放符号：2(IN−)/3(IN+) 在左、6(OUT) 在右顶点、7(V+)/5(OB)/1(OA)
+         从上斜边向上、4(V−) 从底边向下；圆点引脚 + 脚号 + 引脚名，互不遮挡；8 空脚不画。 */
+      const opDot = (cx, cy) => `<circle cx="${cx}" cy="${cy}" r="3.2" fill="#ffffff" stroke="#5a6472" stroke-width="1.3"/>`;
+      const opCol = { 'V+': '#c0392b', 'V-': '#c0392b', 'OUT': '#1a7f37' };
+      const opName = (n) => n.replace('-', '\u2212');
       let opins = '';
-      const LCOL = [
-        { dy: 0, num: 1, name: 'OA', col: '#3a4250' },
-        { dy: 1, num: 2, name: 'IN−', col: '#3a4250' },
-        { dy: 2, num: 3, name: 'IN+', col: '#3a4250' },
-        { dy: 3, num: 4, name: 'V−', col: '#c0392b' }
-      ];
-      for (const s of LCOL) {
-        const y = py(s.dy);
-        opins += `<line x1="${X + 6}" y1="${y}" x2="${X + 16}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
-          + dot(X + 3, y)
-          + `<text x="${X - 1}" y="${y - 5}" text-anchor="end" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${s.num}</text>`
-          + `<text x="${X + 21}" y="${y + 3.5}" text-anchor="end" font-size="8.5" font-weight="650" fill="${s.col}" font-family="ui-monospace,Consolas,monospace">${s.name}</text>`;
-      }
-      const RCOL = [
-        { dy: 0, num: 7, name: 'V+', col: '#c0392b', from: X + 80 },
-        { dy: 1, num: 6, name: 'OUT', col: '#1a7f37', from: X + 72 },
-        { dy: 2, num: 5, name: 'OB', col: '#3a4250', from: X + 80 }
-      ];
-      for (const s of RCOL) {
-        const y = py(s.dy);
-        opins += `<line x1="${s.from}" y1="${y}" x2="${X + 90}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
-          + dot(X + 93, y)
-          + `<text x="${X + 97}" y="${y - 5}" text-anchor="start" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${s.num}</text>`
-          + `<text x="${X + 74}" y="${y + 3.5}" text-anchor="start" font-size="8.5" font-weight="650" fill="${s.col}" font-family="ui-monospace,Consolas,monospace">${s.name}</text>`;
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const col = opCol[pd.name] || '#3a4250';
+        const label = opName(pd.name);
+        if (pd.side === 'left') {
+          const y = Y + g2p(pd.dy);
+          opins += opDot(X - 6, y)
+            + `<line x1="${X - 3}" y1="${y}" x2="${X + 34}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${X - 10}" y="${y + 3.5}" text-anchor="end" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${X + 30}" y="${y + 3.5}" text-anchor="end" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+        } else if (pd.side === 'right') {
+          const y = Y + g2p(pd.dy);
+          opins += opDot(X + W + 6, y)
+            + `<line x1="${X + 72}" y1="${y}" x2="${X + W + 3}" y2="${y}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${X + W + 10}" y="${y + 3.5}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${X + 76}" y="${y - 4}" text-anchor="start" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+        } else if (pd.side === 'top') {
+          const x = X + g2p(pd.dx);
+          const yEdge = Y + 18 + (x - (X + 34)) / 38 * 18;
+          opins += opDot(x, Y - 6)
+            + `<line x1="${x}" y1="${Y - 3}" x2="${x}" y2="${Math.round(yEdge)}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${x + 5}" y="${Y - 3}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${x + 5}" y="${Y - 12}" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+        } else {
+          const x = X + g2p(pd.dx);
+          const yEdge = Y + 54 - (x - (X + 34)) / 38 * 18;
+          opins += opDot(x, Y + H + 6)
+            + `<line x1="${x}" y1="${Y + H + 3}" x2="${x}" y2="${Math.round(yEdge)}" stroke="#5a6472" stroke-width="1.3"/>`
+            + `<text x="${x + 5}" y="${Y + H + 12}" font-size="8.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
+            + `<text x="${x + 5}" y="${Y + H + 21}" font-size="8.5" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
+        }
       }
       body = `<g ${rot}>
-        <path d="M${X + 24},${Y + 6} L${X + 24},${Y + 30} L${X + 72},${Y + 18} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.6"/>
-        <text x="${X + 34}" y="${Y + 13}" font-size="11" font-weight="700" fill="#3a4250">−</text>
-        <text x="${X + 34}" y="${Y + 26}" font-size="11" font-weight="700" fill="#3a4250">+</text>
-        <text x="${X + 53}" y="${Y + 21.5}" text-anchor="middle" font-size="9.5" fill="#5a6472">UA741</text>
+        <path d="M${X + 34},${Y + 18} L${X + 34},${Y + 54} L${X + 72},${Y + 36} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.6"/>
+        <text x="${X + 42}" y="${Y + 27}" font-size="11" font-weight="700" fill="#3a4250">−</text>
+        <text x="${X + 42}" y="${Y + 47}" font-size="11" font-weight="700" fill="#3a4250">+</text>
+        <text x="${X + 58}" y="${Y + 39.5}" text-anchor="middle" font-size="9.5" fill="#5a6472">UA741</text>
         ${opins}</g>`;
       break;
     }

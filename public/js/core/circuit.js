@@ -423,11 +423,14 @@ export const DEVICE_DEFS = {
     props: { vref: 5 }, sim: 'dac0832'
   },
   opamp741: {
-    /* 引脚按 DIP-8 实物排布；8 号脚为空脚（NC），符号上不画。左列 1(OA)~4(V-)，右列 5(OB)、6(OUT)、7(V+) */
+    /* 标准运放符号布局：2(IN−)/3(IN+) 在左侧（2 下 3 上），6(OUT) 在右顶点，
+       7(V+)/5(OB)/1(OA) 从上斜边向上伸出，4(V−) 从底边向下伸出；8 空脚不画 */
     label: 'UA741 运放', category: 'module', w: 8, h: 6,
     pins: [
-      p('OA', 1, 0, 0, 'left'), p('IN-', 2, 0, 1, 'left', 'i'), p('IN+', 3, 0, 2, 'left', 'i'), p('V-', 4, 0, 3, 'left', 'pwr'),
-      p('OB', 5, 8, 2, 'right'), p('OUT', 6, 8, 1, 'right', 'o'), p('V+', 7, 8, 0, 'right', 'pwr')
+      p('IN-', 2, 0, 2, 'left', 'i'), p('IN+', 3, 0, 4, 'left', 'i'),
+      p('OUT', 6, 8, 3, 'right', 'o'),
+      p('V+', 7, 4, 0, 'top', 'pwr'), p('V-', 4, 4, 6, 'bottom', 'pwr'),
+      p('OB', 5, 5, 0, 'top'), p('OA', 1, 6.5, 0, 'top')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
