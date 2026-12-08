@@ -998,3 +998,15 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 .os-chs { display: flex; gap: 10px; padding: 0 4px; }
 .os-chs label { font-weight: 650; color: var(--text); cursor: pointer; }
 #osCanvas { display: block; width: 100%; border: 1px solid var(--border); border-radius: 8px; background: #0d1520; }
+
+/* ---------------------------------------------------------------- 题库（教师私有） */
+.bank-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.bank-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #fff; }
+.bank-item .bi-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.bank-item .bi-meta { margin: 4px 0 8px; }
+.bank-item .bi-actions { display: flex; gap: 8px; }
+.bank-view pre { white-space: pre-wrap; background: #f6f8fb; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 12px; max-height: 300px; overflow: auto; }
+.fld { display: block; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.fld input[type=text], .fld input:not([type]), .fld select, .fld textarea { display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; font-family: inherit; }
+.fld textarea { font-family: ui-monospace, Consolas, monospace; }
+.fld.chk input { margin-right: 6px; }

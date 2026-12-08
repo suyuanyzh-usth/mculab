@@ -1590,14 +1590,14 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'opamp741': {
-      /* UA741 —— 运放三角形 + DIP-8 脚号/引脚名（1 OA、2 IN−、3 IN+、4 V−、5 OB、6 OUT、7 V+；
-         8 号脚为空脚，符号上不画）。 */
+      /* UA741 —— 纯运放符号（三角形，无芯片外框）+ DIP-8 脚号/引脚名（1 OA、2 IN−、3 IN+、
+         4 V−、5 OB、6 OUT、7 V+；8 号脚为空脚，符号上不画）。 */
       let opins = '';
       for (let i = 0; i < def.pins.length; i++) {
         const pd = def.pins[i];
         const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
         const left = pd.side === 'left';
-        const col = pd.kind === 'pwr' ? '#ffb4a8' : pd.kind === 'o' ? '#b7ecc4' : '#ffd9a8';
+        const col = pd.kind === 'pwr' ? '#c0392b' : pd.kind === 'o' ? '#1a7f37' : '#3a4250';
         opins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
           + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
                font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`
@@ -1605,16 +1605,11 @@ export function renderPart(part, sim, sch) {
                font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`;
       }
       body = `<g ${rot}>
-        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
-        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
-        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
-        <path d="M${X + g2p(1.6)},${Y + g2p(0.5)} L${X + g2p(1.6)},${Y + g2p(3.1)} L${X + g2p(5.6)},${Y + g2p(1.8)} Z"
-              fill="#f3f7ff" stroke="#3a4250" stroke-width="1.4"/>
+        <path d="M${X + g2p(1.6)},${Y + g2p(0.4)} L${X + g2p(1.6)},${Y + g2p(3.6)} L${X + g2p(6.2)},${Y + g2p(2)} Z"
+              fill="#f3f7ff" stroke="#3a4250" stroke-width="1.5"/>
         <text x="${X + g2p(2.3)}" y="${Y + g2p(1.7)}" font-size="10" font-weight="700" fill="#3a4250">−</text>
         <text x="${X + g2p(2.3)}" y="${Y + g2p(2.9)}" font-size="10" font-weight="700" fill="#3a4250">+</text>
-        <text x="${X + W / 2}" y="${Y + H - 8}" text-anchor="middle" font-size="9.5" font-weight="700"
-              fill="#e6e9ef" font-family="ui-monospace,monospace">UA741</text>
-        <text x="${X + W / 2}" y="${Y + H + 2}" text-anchor="middle" font-size="7.5" fill="#7a8797">运算放大器</text>
+        <text x="${X + g2p(3.4)}" y="${Y + g2p(2.15)}" font-size="8" fill="#5a6472">UA741</text>
         ${opins}</g>`;
       break;
     }

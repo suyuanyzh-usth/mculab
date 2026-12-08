@@ -269,6 +269,23 @@ export class DB {
       UNIQUE(user_id, problem_id)
     );
     CREATE INDEX IF NOT EXISTS idx_submissions_problem ON submissions(problem_id);
+
+    /*
+     * 题库（教师私有素材库）：与"实验项目"分开。
+     *   · 学生永远看不到，也没有对应的学生端接口；
+     *   · preset 指向 schematic.js PRESETS 的键名，前端渲染时生成原理图；
+     *   · published 只在题库内部表示"教师标记为可用"，后续供发布实验/开放题调用。
+     */
+    CREATE TABLE IF NOT EXISTS bank_items (
+      id          TEXT PRIMARY KEY,
+      title       TEXT NOT NULL,
+      statement   TEXT DEFAULT '',
+      starter     TEXT DEFAULT '',
+      preset      TEXT DEFAULT '',
+      published   INTEGER DEFAULT 0,
+      created_at  TEXT DEFAULT (datetime('now', 'localtime')),
+      updated_at  TEXT DEFAULT (datetime('now', 'localtime'))
+    );
     `);
     /*
      * 列级迁移。CREATE TABLE IF NOT EXISTS 只对新库生效，

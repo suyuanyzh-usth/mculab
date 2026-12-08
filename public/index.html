@@ -94,6 +94,7 @@
       <button data-view="qa" class="nav-btn">答疑</button>
       <button data-view="open" class="nav-btn" id="openNavBtn">开放题</button>
       <button data-view="manage" class="nav-btn hidden teacher-only">实验任务</button>
+      <button data-view="bank" class="nav-btn hidden teacher-only" id="bankNavBtn">题库</button>
       <button data-view="subs" class="nav-btn hidden teacher-only" id="subsNavBtn">提交批改</button>
       <button data-view="grade" class="nav-btn hidden teacher-only">成绩册</button>
       <button data-view="teacher" class="nav-btn hidden" id="teacherNavBtn">教师后台</button>
@@ -689,6 +690,18 @@
     </section>
 
     <!-- ======================== 实验任务（教师） ======================== -->
+    <!-- ---------------- 题库（教师私有，学生不可见） ---------------- -->
+    <section class="view hidden" id="view-bank">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>题库</h2>
+          <span class="muted small">教师私有题目库：与「实验项目」分开存放，学生不可见；供发布实验/开放题调用（可控制是否公布原理图与代码）</span>
+          <button class="btn primary sm" id="bankNew">新建题目</button>
+        </div>
+        <div id="bankList" class="bank-list"></div>
+      </div>
+    </section>
+
     <section class="view hidden" id="view-manage">
       <div class="panel flex1">
         <div class="panel-head">

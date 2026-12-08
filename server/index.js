@@ -26,7 +26,7 @@ import crypto from 'node:crypto';
 import { DB, parseStudentTable } from './db.js';
 import { Compiler } from './compile.js';
 import { LLM, SYSTEM_TUTOR, SYSTEM_TEACHER, LocalTutor } from './llm.js';
-import { PROBLEMS, DEFAULT_SETTINGS } from './seed.js';
+import { PROBLEMS, DEFAULT_SETTINGS, BANK_SEED } from './seed.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -108,6 +108,20 @@ function bootstrap() {
       db.setSetting('site_name', '芯跳实验室');
       console.log(`  · 平台名历史值已迁移：${cur} → 芯跳实验室`);
     }
+  }
+
+  // 题库种子：dac_wave 从实验项目移入题库（仅在首次缺条目时插入，之后教师编辑不受影响）
+  for (const b of BANK_SEED) {
+    if (!db.sql.prepare('SELECT 1 FROM bank_items WHERE id=?').get(b.id)) {
+      db.sql.prepare('INSERT INTO bank_items (id,title,statement,starter,preset,published) VALUES (?,?,?,?,?,?)')
+        .run(b.id, b.title, b.statement || '', b.starter || '', b.preset || '', b.published ? 1 : 0);
+      console.log(`  · 题库种子：${b.id}（${b.title}）`);
+    }
+  }
+  // dac_wave 已移入题库：清理实验项目表里的残留（该实验刚加入、无学生提交，删除安全）
+  {
+    const gone = db.sql.prepare("DELETE FROM problems WHERE id='dac_wave'").run().changes;
+    if (gone) console.log('  · 已从实验项目移除 dac_wave（现存放于题库）');
   }
 
   // 教师账号
@@ -2409,8 +2423,40 @@ route('POST', '/api/settings/platform', async (req, res) => {
   sendJSON(res, 200, { ok: true, rosterMatchEffective: rosterMatchMode() });
 });
 
-route('POST', '/api/teacher/announce', async (req, res) => {
-  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  /* ---------------- 题库（教师私有，学生不可见、无学生端接口） ---------------- */
+  route('GET', '/api/teacher/bank', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
+    const rows = db.sql.prepare('SELECT * FROM bank_items ORDER BY updated_at DESC, id').all();
+    sendJSON(res, 200, { items: rows });
+  });
+
+  route('POST', '/api/teacher/bank', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
+    const b = await readJSON(req);
+    const id = String(b.id || 'bank_' + Date.now().toString(36)).slice(0, 60);
+    const title = String(b.title || '').trim();
+    if (!title) { sendJSON(res, 400, { error: '标题不能为空' }); return; }
+    db.sql.prepare(`INSERT INTO bank_items (id,title,statement,starter,preset,published,updated_at)
+      VALUES (?,?,?,?,?,?,datetime('now','localtime'))
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, statement=excluded.statement,
+        starter=excluded.starter, preset=excluded.preset, published=excluded.published,
+        updated_at=datetime('now','localtime')`)
+      .run(id, title, String(b.statement || ''), String(b.starter || ''),
+        String(b.preset || ''), b.published ? 1 : 0);
+    db.logEvent(u.id, 'bank_upsert', { id });
+    sendJSON(res, 200, { ok: true, id });
+  });
+
+  route('POST', '/api/teacher/bank/delete', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
+    const b = await readJSON(req);
+    db.sql.prepare('DELETE FROM bank_items WHERE id=?').run(String(b.id || ''));
+    db.logEvent(u.id, 'bank_delete', { id: String(b.id || '') });
+    sendJSON(res, 200, { ok: true });
+  });
+
+  route('POST', '/api/teacher/announce', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
   db.setSetting('announce', b.text || '');
   sendJSON(res, 200, { ok: true });
