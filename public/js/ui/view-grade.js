@@ -26,6 +26,11 @@ export function init() {
   $('#gradeTable').addEventListener('change', onScoreChange);
   $('#gradeTable').addEventListener('click', onTableClick);
   $('#gradeTable').addEventListener('click', onAiClick);
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'aiSelAll') {
+      document.querySelectorAll('#aiBatchBox .ai-pick').forEach(cb => { cb.checked = e.target.checked; });
+    }
+  });
 }
 
 export async function show() {
@@ -227,7 +232,7 @@ function renderTable() {
   const stageOpts = stages.map(s =>
     `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(s.title)}（权重 ${s.weight}）</option>`).join('');
 
-  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span>' : ''}<br><span class="muted" style="font-weight:400">${it.weight}</span></th>`).join('');
+  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span> <button class="btn sm" data-batch="' + escapeAttr(it.key) + '" title="批量给所有已提交学生出建议（采纳后可改）">批量</button>' : ''}<br><span class="muted" style="font-weight:400">${it.weight}</span></th>`).join('');
   const body = students.map(st => {
     const cells = items.map(it => {
       const v = st.scores[`${stage.key}|${it.key}`];
@@ -262,7 +267,78 @@ function renderTable() {
 }
 
 /** 点击格子旁的 AI 按钮：请求建议分（弹窗展示依据，采纳后才写入） */
+let lastAiBatch = null;
+
+/** 批量 AI 建议：分页拉取所有已提交学生的建议分，表格里逐行可改，勾选后采纳写入成绩 */
+async function aiBatch(item) {
+  if (!activeStage) { toast('先选择环节', 'warn'); return; }
+  const stage = (scheme.stages || []).find(s => s.key === activeStage);
+  if (!stage || !String(stage.key).startsWith('p:')) { toast('该环节未关联实验项目：请用「＋环节」下拉选择实验后重建环节', 'warn'); return; }
+  modal('批量 AI 建议 · ' + item.title, `
+    <div id="aiBatchProg" class="small muted">准备中…</div>
+    <div id="aiBatchBox" style="max-height:46vh;overflow:auto;margin-top:8px"></div>
+    <p class="small muted" style="margin-top:6px">AI 只给建议；勾选后点「采纳选中」才写入分数，写入后仍可在表格里手动修改。</p>`,
+    [{ label: '采纳选中', primary: true, onClick: () => adoptSelected(item) }, { label: '关闭' }]);
+  const box = document.querySelector('#aiBatchBox');
+  const prog = document.querySelector('#aiBatchProg');
+  const rows = [];
+  let offset = 0, done = false;
+  lastAiBatch = rows;
+  while (!done) {
+    let r;
+    try {
+      r = await api('/api/grade/ai-suggest-batch', { method: 'POST', body: { stageKey: activeStage, itemKey: item.key, offset, limit: 6 } });
+    } catch (e) { if (prog) prog.textContent = '批量评分失败：' + e.message; return; }
+    const got = r.rows || [];
+    rows.push(...got);
+    done = !!r.done;
+    offset += got.length;
+    if (prog) prog.textContent = `已评分 ${rows.length} / ${r.total || 0}…`;
+    if (box) box.innerHTML = renderBatchRows(rows);
+    if (!got.length) break;
+  }
+  if (prog) prog.textContent = `完成：共 ${rows.length} 名学生（逐行可改分，勾选后点「采纳选中」）`;
+}
+
+function renderBatchRows(rows) {
+  return '<table class="data-table"><thead><tr><th><input type="checkbox" id="aiSelAll"></th><th>学号</th><th>姓名</th><th>建议分</th><th>依据（摘要）</th><th>风险</th></tr></thead><tbody>'
+    + rows.map((r, i) => `<tr>
+      <td><input type="checkbox" class="ai-pick" data-i="${i}" ${r.score != null ? 'checked' : ''}></td>
+      <td class="small">${esc(r.studentNo || '')}</td><td class="small">${esc(r.name || '')}</td>
+      <td><input class="input sm ai-score-in" data-i="${i}" type="number" min="0" max="100" value="${r.score == null ? '' : r.score}" style="width:62px"></td>
+      <td class="small">${esc(String(r.reason || r.error || '').slice(0, 120))}</td>
+      <td class="small">${esc(String(r.risks || '').slice(0, 80))}</td>
+    </tr>`).join('')
+    + '</tbody></table>';
+}
+
+async function adoptSelected(item) {
+  const rows = lastAiBatch || [];
+  if (!rows.length) { toast('还没有建议结果', 'warn'); return false; }
+  const picks = [...document.querySelectorAll('#aiBatchBox .ai-pick:checked')].map(cb => Number(cb.dataset.i));
+  if (!picks.length) { toast('没有勾选任何学生', 'warn'); return false; }
+  let ok = 0, bad = 0;
+  for (const i of picks) {
+    const r = rows[i]; if (!r) continue;
+    const inp = document.querySelector('#aiBatchBox .ai-score-in[data-i="' + i + '"]');
+    const val = inp && inp.value !== '' ? Number(inp.value) : r.score;
+    if (val == null || Number.isNaN(val)) { bad++; continue; }
+    try {
+      await api('/api/gradebook/score', { method: 'POST', body: { userId: r.userId, stageKey: activeStage, itemKey: item.key, score: val } });
+      ok++;
+    } catch (e) { bad++; }
+  }
+  toast(`已采纳 ${ok} 名学生的分数${bad ? `（${bad} 条失败）` : ''}；可在打分表中继续手动修改`, 'ok');
+  await load(false);
+  return true;
+}
 async function onAiClick(e) {
+  const bbtn = e.target.closest('[data-batch]');
+  if (bbtn) {
+    const it = (scheme.items || []).find(x => x.key === bbtn.dataset.batch);
+    if (it) aiBatch(it);
+    return;
+  }
   const btn = e.target.closest('.ai-btn');
   if (!btn) return;
   const userId = Number(btn.dataset.aiUser);

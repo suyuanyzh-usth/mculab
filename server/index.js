@@ -2311,6 +2311,75 @@ function computeStudent(scheme, scores) {
  * AI 评分建议：对某学生某子项给出 {score, reason, risks}。
  * 只返回建议，不落库——教师看到依据后点"采纳"才写入分数（人工在环，AI 不直接定分）。
  */
+  /*
+   * 批量 AI 建议：对某环节某子项，按 offset/limit 分页给所有已提交学生出建议（不落库）。
+   * 分页是为了避开单次请求超时（每页 ~6 人 ≈ 10 秒内完成）；并发 3 路调用大模型。
+   */
+  route('POST', '/api/grade/ai-suggest-batch', async (req, res) => {
+    const u = requireRole(req, res, 'teacher'); if (!u) return;
+    const b = await readJSON(req);
+    const scheme = loadScheme();
+    const item = (scheme.items || []).find(x => x.key === String(b.itemKey || ''));
+    if (!item) return sendJSON(res, 404, { error: '没有找到该子项' });
+    const mode = AI_MODES[item.mode] || AI_MODES.manual;
+    if (mode.id === 'manual') return sendJSON(res, 400, { error: '该子项是手动评分' });
+    const stageKey = String(b.stageKey || '');
+    const problemId = stageKey.startsWith('p:') ? stageKey.slice(2) : '';
+    if (!problemId) return sendJSON(res, 400, { error: '该环节未关联实验项目' });
+    const prob = db.sql.prepare('SELECT title,statement FROM problems WHERE id=?').get(problemId);
+    const all = db.sql.prepare('SELECT s.*, u.name AS uname, u.username, u.class_name, u.student_no FROM submissions s JOIN users u ON u.id = s.user_id WHERE s.problem_id=? ORDER BY u.class_name, u.student_no').all(problemId);
+    if (!all.length) return sendJSON(res, 200, { rows: [], total: 0, done: true });
+    const offset = Math.max(0, Number(b.offset) || 0);
+    const limit = Math.max(1, Math.min(10, Number(b.limit) || 6));
+    const slice = all.slice(offset, offset + limit);
+    const rubric = String(item.rubric || mode.rubric || '');
+    const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '\n…（已截断）' : t; };
+    const gradeOne = async (sub) => {
+      let schBrief = '（未提交原理图）';
+      if (sub.schematic) { try { const j = JSON.parse(sub.schematic); schBrief = '元件 ' + (j.parts || []).length + ' 个、导线 ' + (j.wires || []).length + ' 条'; } catch { schBrief = '（原理图无法解析）'; } }
+      const prompt = [
+        '题目：《' + (prob ? prob.title : problemId) + '》',
+        '题目要求（节选）：' + cut(prob ? prob.statement : '', 1500),
+        '\n评分维度：' + mode.label,
+        '判定要点（教师规则，严格执行）：' + rubric,
+        '\n学生：' + (sub.uname || sub.username) + '（' + (sub.class_name || '') + ' ' + (sub.student_no || '') + '）',
+        '\n【学生提交的代码】\n' + cut(sub.code || '（未提交代码）', 5000),
+        '\n【原理图摘要】' + schBrief,
+        '\n【实验报告】\n' + cut(sub.report || '（未提交报告）', 3000),
+        '\n【仿真/调试证据摘要】\n' + cut(sub.summary || sub.evidence || '（无证据记录）', 1500),
+        '\n请严格按该维度评分（0-100 整数）。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据", "risks": "可疑点；没有则空字符串"}'
+      ].join('\n');
+      try {
+        const out = await llm.chat([
+          { role: 'system', content: '你是嵌入式课程（8051/STC89C52）的评分助教。评分必须严格依据给定的判定要点，看重证据与具体细节。只输出 JSON。' },
+          { role: 'user', content: prompt }
+        ], { temperature: 0.2, maxTokens: 700, noThinking: true, timeoutMs: 60000 });
+        const text = String((out && out.content) || out || '');
+        const m = text.match(/\{[\s\S]*\}/);
+        let data = null;
+        if (m) { try { data = JSON.parse(m[0]); } catch { } }
+        if (!data || typeof data.score !== 'number') return { error: '返回无法解析' };
+        return { score: Math.max(0, Math.min(100, Math.round(data.score))), reason: String(data.reason || ''), risks: String(data.risks || '') };
+      } catch (e) { return { error: e.message }; }
+    };
+    // 3 路并发
+    const rows = [];
+    for (let i = 0; i < slice.length; i += 3) {
+      const chunk = slice.slice(i, i + 3);
+      const outs = await Promise.all(chunk.map(sub => gradeOne(sub)));
+      chunk.forEach((sub, k) => {
+        rows.push({
+          userId: sub.user_id, name: sub.uname || sub.username, studentNo: sub.student_no || '',
+          className: sub.class_name || '',
+          score: outs[k].score ?? null, reason: outs[k].reason || '', risks: outs[k].risks || '',
+          error: outs[k].error || ''
+        });
+      });
+    }
+    db.logEvent(u.id, 'ai_grade_batch', { problemId, itemKey: item.key, offset, count: rows.length });
+    sendJSON(res, 200, { rows, total: all.length, done: offset + slice.length >= all.length });
+  });
+
 route('POST', '/api/grade/ai-suggest', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
