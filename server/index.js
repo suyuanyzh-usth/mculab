@@ -79,6 +79,32 @@ const db = new DB(process.env.MCULAB_DB || path.join(DATA, 'mculab.db'));
 const compiler = new Compiler();
 const llm = new LLM(db);
 
+/*
+ * 内置"四维评分"框架：子项选择评分方式即启用对应维度的默认判定要点与建议权重。
+ * 教师不需要自己搭这四项——加子项时选方式即可，要点可改，权重可调。
+ * 设计意图（防过度依赖 AI）：结果分权重低、调试证据权重最高，
+ * "AI 一键代做"只能拿到结果分那一小块。
+ */
+const AI_MODES = {
+  manual: { id: 'manual', label: '手动评分', weight: 20, rubric: '' },
+  ai_result: {
+    id: 'ai_result', label: '结果达标（基础分）', weight: 20,
+    rubric: '只核查结果：提交的代码/原理图能否实现题目要求的现象（编译通过、关键功能齐全、现象符合要求）。不评过程与论证，达到要求即给较高分，有硬伤（跑不通/缺功能）给低分。'
+  },
+  ai_evidence: {
+    id: 'ai_evidence', label: '调试过程证据', weight: 40,
+    rubric: '核查调试证据链是否真实完整：编译报错与逐条修正、断点/变量/端口观察记录、示波器或仿真现象截图、问题定位与验证过程。证据缺失、前后矛盾、或明显与最终代码不符（如成品无任何调试痕迹）时给低分。'
+  },
+  ai_reasoning: {
+    id: 'ai_reasoning', label: '方案论证与权衡', weight: 25,
+    rubric: '核查报告中的方案论证：是否说明关键设计取舍（定时/延时方案、采样点数、显示缓冲、中断与查询的选择等）、是否引用本题具体参数做对比、结论是否有依据。泛泛而谈、套话连篇给低分。'
+  },
+  ai_oral: {
+    id: 'ai_oral', label: '口头核验（教师记录）', weight: 15,
+    rubric: '依据教师记录的现场问答表现评分：能否解释自己的关键代码、能否预测参数改动后的现象、被追问时是否理解而非背诵。'
+  }
+};
+
 /* ---------------------------------------------------------------- 初始化 */
 function bootstrap() {
   // 设置默认值
@@ -2281,6 +2307,70 @@ function computeStudent(scheme, scores) {
   return { stageScores, total };
 }
 
+/*
+ * AI 评分建议：对某学生某子项给出 {score, reason, risks}。
+ * 只返回建议，不落库——教师看到依据后点"采纳"才写入分数（人工在环，AI 不直接定分）。
+ */
+route('POST', '/api/grade/ai-suggest', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const scheme = loadScheme();
+  const item = (scheme.items || []).find(x => x.key === String(b.itemKey || ''));
+  if (!item) return sendJSON(res, 404, { error: '没有找到该子项' });
+  const mode = AI_MODES[item.mode] || AI_MODES.manual;
+  if (mode.id === 'manual') return sendJSON(res, 400, { error: '该子项是手动评分，不需要 AI 建议' });
+  // 环节关联的实验：加环节时 key 用 "p:<problemId>"；老的自定义环节无法关联提交
+  const stageKey = String(b.stageKey || '');
+  const problemId = stageKey.startsWith('p:') ? stageKey.slice(2) : '';
+  if (!problemId) return sendJSON(res, 400, { error: '该环节未关联实验项目，无法取到学生提交。请用「＋环节」下拉选择实验后重建环节。' });
+  const stu = db.sql.prepare('SELECT id,username,name,class_name,student_no FROM users WHERE id=?').get(Number(b.userId));
+  if (!stu) return sendJSON(res, 404, { error: '没有找到该学生' });
+  const sub = db.sql.prepare('SELECT * FROM submissions WHERE user_id=? AND problem_id=?').get(stu.id, problemId);
+  if (!sub) return sendJSON(res, 400, { error: '该学生还没有提交此实验的作品（代码/原理图/报告）' });
+  const prob = db.sql.prepare('SELECT title,statement FROM problems WHERE id=?').get(problemId);
+  // 原理图只给摘要（JSON 太大且对评分意义有限）
+  let schBrief = '（未提交原理图）';
+  if (sub.schematic) {
+    try {
+      const j = JSON.parse(sub.schematic);
+      schBrief = '元件 ' + (j.parts || []).length + ' 个、导线 ' + (j.wires || []).length + ' 条';
+    } catch { schBrief = '（原理图数据无法解析）'; }
+  }
+  const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '\n…（共 ' + t.length + ' 字，已截断）' : t; };
+  const rubric = String(item.rubric || mode.rubric || '');
+  const prompt = [
+    '题目：《' + (prob ? prob.title : problemId) + '》',
+    '题目要求（节选）：' + cut(prob ? prob.statement : '', 1500),
+    '\n评分维度：' + mode.label,
+    '判定要点（教师规则，严格执行）：' + rubric,
+    '\n学生：' + (stu.name || stu.username) + '（' + (stu.class_name || '') + ' ' + (stu.student_no || '') + '）',
+    '\n【学生提交的代码】\n' + cut(sub.code || '（未提交代码）', 6000),
+    '\n【原理图摘要】' + schBrief,
+    '\n【实验报告】\n' + cut(sub.report || '（未提交报告）', 4000),
+    '\n【仿真/调试证据摘要】\n' + cut(sub.summary || sub.evidence || '（无证据记录）', 2000),
+    '\n请严格按该维度评分（0-100 整数）。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据（指出具体证据或缺失项）", "risks": "指出可疑点，如疑似套用模板/AI代写/证据与代码不符；没有则写空字符串"}'
+  ].join('\n');
+  try {
+    const out = await llm.chat([
+      { role: 'system', content: '你是嵌入式课程（8051/STC89C52）的评分助教。评分必须严格依据给定的判定要点，看重证据与具体细节，不接受空泛表述。只输出 JSON，不要输出其它文字。' },
+      { role: 'user', content: prompt }
+    ], { temperature: 0.2, maxTokens: 900, noThinking: true, timeoutMs: 90000 });
+    const text = String((out && out.content) || out || '');
+    // 容错解析：取第一个花括号块（模型偶尔会带 json 围栏）
+    const m = text.match(/\{[\s\S]*\}/);
+    let data = null;
+    if (m) { try { data = JSON.parse(m[0]); } catch { } }
+    if (!data || typeof data.score !== 'number') {
+      return sendJSON(res, 502, { error: '大模型返回的不是可解析的评分 JSON', raw: cut(text, 400) });
+    }
+    const score = Math.max(0, Math.min(100, Math.round(data.score)));
+    db.logEvent(u.id, 'ai_grade_suggest', { problemId, itemKey: item.key, userId: stu.id, score });
+    sendJSON(res, 200, { ok: true, score, reason: String(data.reason || ''), risks: String(data.risks || ''), mode: mode.id, itemTitle: item.title });
+  } catch (e) {
+    sendJSON(res, 502, { error: '调用大模型失败：' + e.message });
+  }
+});
+
 route('GET', '/api/gradebook', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const scheme = loadScheme();
@@ -2295,6 +2385,7 @@ route('GET', '/api/gradebook', async (req, res) => {
   }
   sendJSON(res, 200, {
     scheme,
+    aiModes: Object.values(AI_MODES).map(m => ({ id: m.id, label: m.label, weight: m.weight })),
     students: students.map(s => {
       const m = byUser.get(s.id) || { scores: {}, comments: {} };
       const c = computeStudent(scheme, m.scores);
@@ -2314,10 +2405,14 @@ route('POST', '/api/gradebook/scheme', async (req, res) => {
   const stages = Array.isArray(b.stages) ? b.stages : [];
   const items = Array.isArray(b.items) && b.items.length ? b.items : DEFAULT_ITEMS;
   if (!stages.length) return sendJSON(res, 400, { error: '成绩方案至少要有一个环节' });
+  const MODES_SET = new Set(['manual', 'ai_result', 'ai_evidence', 'ai_reasoning', 'ai_oral']);
   const clean = (arr) => arr.map(x => ({
     key: String(x.key || '').slice(0, 64),
     title: String(x.title || x.key || '').slice(0, 80),
-    weight: Math.max(0, Number(x.weight) || 0)
+    weight: Math.max(0, Number(x.weight) || 0),
+    // 评分方式与判定要点（四维评分）；旧方案没有这两个字段 → 按手动评分处理
+    mode: MODES_SET.has(String(x.mode || '')) ? String(x.mode) : 'manual',
+    rubric: String(x.rubric || '').slice(0, 2000)
   })).filter(x => x.key && x.weight >= 0);
   db.sql.prepare('UPDATE grade_scheme SET name=?, pass_score=?, decimals=?, stages=?, items=?, updated_at=? WHERE id=1')
     .run(String(b.name || '成绩方案').slice(0, 60),

@@ -11,17 +11,21 @@ import { $, $$, el, api, toast, modal, confirmBox, esc } from './core.js';
 
 let scheme = null;
 let students = [];
+let aiModes = [];   // 平台内置评分方式（/api/gradebook 返回）
 let activeStage = null;
 
 export function init() {
   $('#btnAddStage').addEventListener('click', () => addRow('stage'));
   $('#btnAddItem').addEventListener('click', () => addRow('item'));
   $('#btnSaveScheme').addEventListener('click', saveScheme);
+  const b4 = $('#btnFourDim');
+  if (b4) b4.addEventListener('click', insertFourDimTemplate);
   $('#btnRefreshGrades').addEventListener('click', () => load(true));
   $('#btnExportGrades').addEventListener('click', exportCsv);
   $('#schemeEditor').addEventListener('click', onSchemeClick);
   $('#gradeTable').addEventListener('change', onScoreChange);
   $('#gradeTable').addEventListener('click', onTableClick);
+  $('#gradeTable').addEventListener('click', onAiClick);
 }
 
 export async function show() {
@@ -33,6 +37,7 @@ async function load(notify) {
     const r = await api('/api/gradebook');
     scheme = r.scheme;
     students = r.students || [];
+    aiModes = r.aiModes || [];
     if (!activeStage || !scheme.stages.some(s => s.key === activeStage)) {
       activeStage = scheme.stages[0] ? scheme.stages[0].key : null;
     }
@@ -59,13 +64,25 @@ function renderScheme() {
       <button class="btn sm" data-act="del">删</button>
     </div>`).join('');
 
-  const itemRows = items.map((s, i) => `
-    <div class="scheme-row" data-kind="item" data-idx="${i}">
+  const itemRows = items.map((s, i) => {
+    const mode = s.mode || 'manual';
+    const modeOpts = (aiModes.length ? aiModes : [{ id: 'manual', label: '手动评分' }])
+      .map(m => `<option value="${m.id}"${m.id === mode ? ' selected' : ''}>${escapeAttr(m.label)}</option>`).join('');
+    const isAi = mode !== 'manual';
+    const rub = escapeAttr(s.rubric || '');
+    return `
+    <div class="scheme-row scheme-item" data-kind="item" data-idx="${i}">
       <span class="small muted" style="width:18px">${i + 1}</span>
-      <input class="input sm" data-field="title" value="${escapeAttr(s.title)}" style="flex:1">
-      <input class="input sm" data-field="weight" type="number" min="0" step="1" value="${s.weight}" style="width:74px">
+      <input class="input sm" data-field="title" value="${escapeAttr(s.title)}" style="flex:1;min-width:120px">
+      <input class="input sm" data-field="weight" type="number" min="0" step="1" value="${s.weight}" style="width:70px">
+      <select class="input sm" data-field="mode" style="width:150px">${modeOpts}</select>
       <button class="btn sm" data-act="del">删</button>
-    </div>`).join('');
+      <div class="rubric-row"${isAi ? '' : ' style="display:none"'}>
+        <textarea class="input sm" data-field="rubric" rows="2"
+          placeholder="判定要点（留空则用该评分方式的内置规则）：告诉 AI 按什么标准打分">${rub}</textarea>
+      </div>
+    </div>`;
+  }).join('');
 
   box.innerHTML = `
     <div class="small muted" style="margin:6px 0 2px">环节（实验/考核项）— 权重合计 ${round1(wSum)}</div>
@@ -73,6 +90,7 @@ function renderScheme() {
     <div class="small muted" style="margin:10px 0 2px">子项（每个环节内部）— 权重合计 ${round1(items.reduce((a, b) => a + (Number(b.weight) || 0), 0))}</div>
     ${itemRows || '<div class="empty">还没有子项</div>'}`;
 
+  bindSchemeInputs();
   $('#schemeSummary').textContent =
     `${stages.length} 个环节 · ${items.length} 个子项 · 及格 ${scheme.passScore} 分 · 保留 ${scheme.decimals} 位小数`;
 }
@@ -140,6 +158,36 @@ function onSchemeClick(e) {
   renderScheme();
 }
 
+/** 一键插入"四维评分"模板（教师不必手动搭这四项） */
+function insertFourDimTemplate() {
+  const preset = [
+    { title: '基础结果', weight: 20, mode: 'ai_result' },
+    { title: '调试过程证据', weight: 40, mode: 'ai_evidence' },
+    { title: '方案论证与权衡', weight: 25, mode: 'ai_reasoning' },
+    { title: '现场口头核验', weight: 15, mode: 'ai_oral' }
+  ];
+  let added = 0;
+  for (const t of preset) {
+    if ((scheme.items || []).some(x => x.title === t.title)) continue;
+    scheme.items.push({ key: 'k' + Date.now().toString(36) + Math.floor(Math.random() * 1000), ...t });
+    added++;
+  }
+  renderScheme();
+  bindSchemeInputs();
+  toast(added ? `已插入 ${added} 个四维评分子项（可改要点与权重），记得点「保存方案」` : '四维子项已存在，未重复插入', added ? 'ok' : 'warn');
+}
+
+/** 评分方式切换时显示/隐藏判定要点输入 */
+function bindSchemeInputs() {
+  document.querySelectorAll('#schemeEditor [data-field=mode]').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const row = sel.closest('.scheme-row');
+      const rb = row.querySelector('.rubric-row');
+      if (rb) rb.style.display = sel.value === 'manual' ? 'none' : '';
+    });
+  });
+}
+
 async function saveScheme() {
   // 从 DOM 读回标题与权重（用户可能刚改过但没触发重新渲染）
   $$('#schemeEditor .scheme-row').forEach(row => {
@@ -179,7 +227,7 @@ function renderTable() {
   const stageOpts = stages.map(s =>
     `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(s.title)}（权重 ${s.weight}）</option>`).join('');
 
-  const head = items.map(it => `<th>${escapeAttr(it.title)}<br><span class="muted" style="font-weight:400">${it.weight}</span></th>`).join('');
+  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span>' : ''}<br><span class="muted" style="font-weight:400">${it.weight}</span></th>`).join('');
   const body = students.map(st => {
     const cells = items.map(it => {
       const v = st.scores[`${stage.key}|${it.key}`];
@@ -211,6 +259,35 @@ function renderTable() {
 
   const sel = $('#stageSelect');
   if (sel) sel.addEventListener('change', () => { activeStage = sel.value; renderTable(); });
+}
+
+/** 点击格子旁的 AI 按钮：请求建议分（弹窗展示依据，采纳后才写入） */
+async function onAiClick(e) {
+  const btn = e.target.closest('.ai-btn');
+  if (!btn) return;
+  const userId = Number(btn.dataset.aiUser);
+  const itemKey = btn.dataset.aiItem;
+  const stage = (scheme.stages || []).find(s => s.key === activeStage);
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await api('/api/grade/ai-suggest', { method: 'POST', body: { userId, itemKey, stageKey: activeStage } });
+    modal('AI 评分建议', `
+      <p><b>${escapeAttr(r.itemTitle || '')}</b>　建议分：<span class="ai-score">${r.score}</span> / 100</p>
+      <p class="small"><b>依据：</b>${escapeAttr(r.reason || '（无）')}</p>
+      <p class="small"><b>风险提示：</b>${escapeAttr(r.risks || '无')}</p>
+      <p class="small muted">AI 只给建议，采纳后才会写入分数；您可以自己改分。</p>`,
+      [{
+        label: '采纳并填入', primary: true, onClick: () => {
+          const inp = document.querySelector('.score-in[data-user="' + userId + '"][data-item="' + itemKey + '"]');
+          if (inp) { inp.value = String(r.score); inp.dispatchEvent(new Event('change', { bubbles: true })); }
+          return true;
+        }
+      }]);
+  } catch (err) {
+    toast('AI 建议失败：' + err.message, 'err');
+  } finally {
+    btn.disabled = false; btn.textContent = 'AI';
+  }
 }
 
 async function onScoreChange(e) {

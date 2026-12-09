@@ -1012,3 +1012,13 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 .fld.chk input { margin-right: 6px; }
 
 .warn-text { color: #b45309; }
+
+
+/* ---------------------------------------------------------------- 成绩册：四维评分 */
+.scheme-row.scheme-item { flex-wrap: wrap; }
+.scheme-row .rubric-row { flex-basis: 100%; margin: 2px 0 0 26px; }
+.scheme-row .rubric-row textarea { width: 100%; font-family: inherit; font-size: 12px; }
+.score-cell { white-space: nowrap; }
+.ai-btn { padding: 2px 6px; margin-left: 4px; font-size: 11px; }
+.pill.ai { background: #eef4ff; color: #185abd; border: 1px solid #c9dcf7; font-size: 10px; padding: 0 4px; }
+.ai-score { font-size: 22px; font-weight: 700; color: #185abd; }
