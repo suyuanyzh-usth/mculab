@@ -248,6 +248,7 @@
             <button class="btn sm" id="btnPause">暂停</button>
             <button class="btn sm" id="btnStep">单步</button>
             <button class="btn sm" id="btnResetSim">复位</button>
+            <div class="row wrap" id="simKeysBar" style="display:none;margin-top:8px"></div>
             <span class="sep"></span>
             <label class="inline" title="录制时长">录制
               <select id="recordSec" class="input sm">
@@ -302,11 +303,11 @@
         </div>
         <div class="os-toolbar">
           <label>时基
-            <input id="osTimebase" type="range" min="0" max="7" step="1" value="5" style="width:130px">
+            <input id="osTimebase" type="range" min="0" max="11" step="1" value="5" style="width:150px">
             <span id="osTimebaseVal" class="muted small">1 ms/格</span>
           </label>
           <label>电压档
-            <input id="osVolt" type="range" min="0" max="4" step="1" value="2" style="width:110px">
+            <input id="osVolt" type="range" min="0" max="8" step="1" value="4" style="width:130px">
             <span id="osVoltVal" class="muted small">2 V/格</span>
           </label>
           <label>触发源

@@ -33,6 +33,7 @@ export function init() {
       const c = state.cpu;
       setStatus(`已装载程序：${r.loaded} 字节 · 入口 0x0000 · 晶振 11.0592 MHz（${(MCU_CYC_PER_SEC / 1e6).toFixed(4)} M 机器周期/秒）`, 'ok');
       redraw(); updatePanels();
+  renderKeyBar();
     } catch (e) { toast('装载失败：' + e.message, 'err'); }
   });
 
@@ -48,6 +49,27 @@ export function show() {
   if (!state.hex) setStatus('尚未装载程序。请先在「代码 IDE」中编译，或在 IDE 里加载 .hex 文件。', 'warn');
 }
 
+
+/** 仿真页按键条：列出电路里的按键，点击即"按一下"（与原理图点击等价） */
+function renderKeyBar() {
+  const bar = $('#simKeysBar'); if (!bar) return;
+  const sim = state.sim;
+  const keys = sim ? sim.components.filter(c => c.type === 'key') : [];
+  if (!keys.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = '';
+  bar.innerHTML = '<span class="small muted">按键（点击 = 按一下）：</span>';
+  keys.forEach((c, i) => {
+    const b = el('button', { class: 'btn sm sim-key', text: (c.props && c.props.label) || ('按键 #' + (i + 1)) });
+    b.addEventListener('click', () => {
+      if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
+      const st = sim.devices.get(c.id); if (!st) return;
+      st.pressed = true;
+      b.classList.add('is-down');
+      setTimeout(() => { st.pressed = false; b.classList.remove('is-down'); }, 130);
+    });
+    bar.append(b);
+  });
+}
 /* ================================================================ 录制现象
  * 学生可以手动录一段（最多 6 秒），提交时随作业一起上传；
  * 不录也没关系，提交那一刻会自动抓 10 帧（约一个 200ms×8 的流水周期）。
@@ -101,6 +123,7 @@ function run() {
   if (!state.hex) { toast('请先编译生成 HEX（IDE → 编译，Ctrl+B）', 'warn'); return; }
   if (!state.cpu.code.some(b => b !== 0)) { loadHexIntoSim(state.hex); }
   state.running = true;
+  renderKeyBar();
   lastT = performance.now();
   acc = 0; renderAcc = 0;
   $('#btnRun').textContent = '运行中…';
