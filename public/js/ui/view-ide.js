@@ -72,6 +72,14 @@ export function init() {
   });
   $('#btnLoadHexFile').addEventListener('click', () => $('#hexFileInput').click());
   const bZip = $('#btnExportZip');
+  const bBankCode = $('#btnSaveToBankCode');
+  if (bBankCode) bBankCode.addEventListener('click', async () => {
+    const code = state.cm ? state.cm.getValue() : '';
+    if (!code.trim()) { toast('编辑器是空的', 'warn'); return; }
+    const p = state.problem;
+    const { saveToBankDialog } = await import('./view-bank.js');
+    saveToBankDialog({ defaultTitle: p ? p.title : '自定义程序', starter: code });
+  });
   if (bZip) bZip.addEventListener('click', () => {
     if (!PROJ) return;
     const files = PROJ.files.filter(f => (f.content || '').trim() || f.name);

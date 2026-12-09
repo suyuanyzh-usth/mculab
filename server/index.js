@@ -2441,15 +2441,24 @@ route('POST', '/api/settings/platform', async (req, res) => {
     const u = requireRole(req, res, 'teacher'); if (!u) return;
     const b = await readJSON(req);
     const id = String(b.id || 'bank_' + Date.now().toString(36)).slice(0, 60);
-    const title = String(b.title || '').trim();
+    const cur = db.sql.prepare('SELECT * FROM bank_items WHERE id=?').get(id);
+    /*
+     * 字段语义：没传的字段保留原值（IDE 只存代码、原理图只存原理图，互不覆盖）；
+     * 传空字符串才是显式清空。以前是全字段覆盖，只存原理图会把已写的起始代码冲掉。
+     */
+    const title = String(b.title ?? cur?.title ?? '').trim();
     if (!title) { sendJSON(res, 400, { error: '标题不能为空' }); return; }
-    db.sql.prepare(`INSERT INTO bank_items (id,title,statement,starter,preset,published,updated_at)
-      VALUES (?,?,?,?,?,?,datetime('now','localtime'))
+    const statement = b.statement != null ? String(b.statement) : (cur?.statement || '');
+    const starter = b.starter != null ? String(b.starter) : (cur?.starter || '');
+    const preset = b.preset != null ? String(b.preset) : (cur?.preset || '');
+    const schematicData = b.schematicData != null ? String(b.schematicData) : (cur?.schematic_data || '');
+    const published = b.published != null ? (b.published ? 1 : 0) : (cur?.published ?? 0);
+    db.sql.prepare(`INSERT INTO bank_items (id,title,statement,starter,preset,published,chapter,difficulty,schematic_data,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,datetime('now','localtime'))
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, statement=excluded.statement,
         starter=excluded.starter, preset=excluded.preset, published=excluded.published,
-        updated_at=datetime('now','localtime')`)
-      .run(id, title, String(b.statement || ''), String(b.starter || ''),
-        String(b.preset || ''), b.published ? 1 : 0);
+        schematic_data=excluded.schematic_data, updated_at=datetime('now','localtime')`)
+      .run(id, title, statement, starter, preset, published, cur?.chapter || '', cur?.difficulty || '', schematicData);
     db.logEvent(u.id, 'bank_upsert', { id });
     sendJSON(res, 200, { ok: true, id });
   });

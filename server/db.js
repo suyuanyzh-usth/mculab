@@ -304,6 +304,8 @@ export class DB {
     // 题库表补章节/难度列（发布为实验时带到 problems）
     this.ensureColumn('bank_items', 'chapter', "TEXT DEFAULT ''");
     this.ensureColumn('bank_items', 'difficulty', "TEXT DEFAULT ''");
+    // 题库条目自带的自定义原理图（JSON 字符串；空则用 preset 键指向的内置预设）
+    this.ensureColumn('bank_items', 'schematic_data', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'revision', 'INTEGER DEFAULT 1');
     this.ensureColumn('submissions', 'evidence', "TEXT DEFAULT ''");
     this.ensureColumn('submissions', 'summary', "TEXT DEFAULT ''");

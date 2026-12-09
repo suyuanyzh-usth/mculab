@@ -75,6 +75,13 @@ export function init() {
   });
   $('#btnDiagnose').addEventListener('click', () => { renderDiag(true); });
   $('#btnExportSvg').addEventListener('click', exportSvg);
+  const bBank = $('#btnSaveToBankSch');
+  if (bBank) bBank.addEventListener('click', async () => {
+    if (!sch || !sch.parts.length) { toast('画布是空的，先画/载入电路再保存', 'warn'); return; }
+    const p = state.problem;
+    const { saveToBankDialog } = await import('./view-bank.js');
+    saveToBankDialog({ defaultTitle: (p ? p.title : '自定义电路'), schematicData: JSON.stringify(sch.toJSON()) });
+  });
   $('#btnSaveSketch').addEventListener('click', saveSketch);
   const bPre = $('#btnSavePresetSch');
   if (bPre) bPre.addEventListener('click', () => { savePresetEdit(true); });

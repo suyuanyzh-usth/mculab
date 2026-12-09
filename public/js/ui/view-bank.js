@@ -171,3 +171,37 @@ async function removeItem(it) {
     await load();
   } catch (e) { toast(e.message, 'err'); }
 }
+
+
+/* ================================================================ 供 IDE / 原理图页调用 */
+/**
+ * 保存到题库弹窗（代码 IDE 与原理图页共用）。
+ * 只传当前手里的东西（starter 或 schematicData），另一个字段不传 = 保留题库里的原值。
+ */
+export async function saveToBankDialog({ defaultTitle = '', starter = null, schematicData = null } = {}) {
+  let items = [];
+  try { const r = await api('/api/teacher/bank'); items = r.items || []; } catch (e) { }
+  const opts = items.map(i => `<option value="${esc(i.id)}">${esc(i.title)}</option>`).join('');
+  const what = [starter != null ? '当前代码作为起始代码' : '', schematicData != null ? '当前原理图作为题目原理图' : ''].filter(Boolean).join('、');
+  modal('保存到题库', `
+    <label class="fld">标题 <input id="bkSaveTitle" value="${esc(defaultTitle)}"></label>
+    <label class="fld">题目说明 <textarea id="bkSaveStatement" rows="3" placeholder="可后补；发布为实验时显示给学生"></textarea></label>
+    <label class="fld">保存到
+      <select id="bkSaveTarget"><option value="">新建题库条目</option>${opts}</select></label>
+    <p class="small muted">将保存${what || '题库条目'}。发布为实验后，学生在题目页点「载入起始代码 / 载入对应预设电路」即可得到。</p>`,
+    [{
+      label: '保存', primary: true, onClick: async () => {
+        const id = $('#bkSaveTarget').value || undefined;
+        const body = { title: $('#bkSaveTitle').value.trim(), statement: $('#bkSaveStatement').value, published: true };
+        if (id) body.id = id;
+        if (starter != null) body.starter = starter;
+        if (schematicData != null) body.schematicData = schematicData;
+        if (!body.title) { toast('请填写标题', 'err'); return false; }
+        try {
+          await api('/api/teacher/bank', { method: 'POST', body });
+          toast(id ? '已更新题库条目' : '已新建题库条目', 'ok');
+          return true;
+        } catch (e) { toast(e.message, 'err'); return false; }
+      }
+    }]);
+}
