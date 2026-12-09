@@ -12,13 +12,16 @@
  * 交互参考 Proteus 示波器：4 通道（A~D）、时基 Time/div、电压档 V/div、
  * 触发源与边沿、触发电平、运行/暂停、清屏。测量栏给出 Vpp 与频率。
  */
-import { $, state, bus } from './core.js';
+import { $, state, bus, toast } from './core.js';
 
 const CH_COLORS = ['#f5c518', '#12b5cb', '#e83e8c', '#2ecc71']; // A黄 B青 C品红 D绿
 const CH_NAMES = ['A', 'B', 'C', 'D'];
 const SAMPLE_US = 19.6;   // 每采样点标称时间：18 机器周期 @ 11.0592MHz
 const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000];   // 时基档位 µs/格
 const VB = [0.5, 1, 2, 5, 10];                          // 电压档位 V/格
+/** draw() 每次实测的通道结果（自适应直接复用这套已验证的测量） */
+let lastMeasure = [];
+/** draw() 每次实测的通道结果（自适应直接复用这套已验证的测量） */
 
 let canvas = null, ctx = null, timer = null;
 let running = true;
@@ -115,6 +118,7 @@ function draw() {
   const n = Math.max(64, Math.min(4000, Math.round(divX * opts.timePerDiv / SAMPLE_US)));
   const list = probes();
   const measures = [];
+  const measureData = [];
   for (const p of list) {
     if (!opts.show[p.ch]) continue;
     let arr = series(p.st, n);
@@ -145,8 +149,12 @@ function draw() {
     const spanMs = (arr.length * SAMPLE_US) / 1000;
     const freq = rises > 0 ? rises / (spanMs / 1000) : 0;
     measures.push(`${CH_NAMES[p.ch]}：Vpp ${(mx - mn).toFixed(2)}V，${freq >= 1 ? 'f≈' + (freq >= 1000 ? (freq / 1000).toFixed(2) + 'kHz' : freq.toFixed(0) + 'Hz') : '直流/静态'}`);
+    measureData.push({ ch: p.ch, vpp: mx - mn, freqHz: freq, periodUs: freq > 0 ? 1e6 / freq : 0 });
+    measureData.push({ ch: p.ch, vpp: mx - mn, freqHz: freq, periodUs: freq > 0 ? 1e6 / freq : 0 });
   }
 
+  lastMeasure = measureData;
+  lastMeasure = measureData;
   const stat = $('#osStat');
   if (stat) stat.textContent = state.sim ? (probes().length ? '采样中' : '原理图里还没有示波器探头') : '仿真未启动——请先到「仿真运行」页启动';
   const m = $('#osMeasure');
@@ -155,39 +163,37 @@ function draw() {
 
 /** 按当前波形自动选择电压档与时基（无信号时在状态栏提示） */
 function autoRange(timeSel, voltSel, syncLabels) {
-  const list = probes().filter(p => opts.show[p.ch]);
-  let best = null, bestVpp = -1;
-  for (const p of list) {
-    const arr = series(p.st, 2000);
-    if (!arr.length) continue;
-    let mn = Infinity, mx = -Infinity;
-    for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; }
-    if (mx - mn > bestVpp) { bestVpp = mx - mn; best = arr; }
+  /*
+   * 自适应直接复用 draw() 的实测结果（Vpp / 频率）——同一套算法：
+   * 优先选"频率可测"且 Vpp 最大的通道定时基；都无周期时取 Vpp 最大者只调电压档。
+   */
+  const list = lastMeasure.length ? lastMeasure : [];
+  if (!list.length) {
+    toast('没有可自适应的信号：请先在仿真中运行电路产生波形', 'warn');
+    return;
   }
-  const stat = $('#osStat');
-  if (!best || bestVpp < 0.05) {
-    if (stat) stat.textContent = '无信号——先在仿真运行中让电路产生波形';
+  const cycle = list.filter(m => m.periodUs > 0).sort((a, b) => b.vpp - a.vpp)[0];
+  const amp = list.slice().sort((a, b) => b.vpp - a.vpp)[0];
+  const chosen = cycle || amp;
+  if (!chosen || chosen.vpp < 0.05) {
+    toast('当前通道没有有效波形', 'warn');
     return;
   }
   // 电压档：峰峰值占约 6 格
-  const targetV = bestVpp / 6;
+  const targetV = chosen.vpp / 6;
   let vi = 0; while (vi < VB.length - 1 && VB[vi] < targetV) vi++;
   opts.voltPerDiv = VB[vi]; if (voltSel) voltSel.value = String(vi);
-  // 时基：过中点的上升沿间隔作为周期，让约 2.5 个周期入屏
-  let mn = Infinity, mx = -Infinity, sum = 0;
-  for (const v of best) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
-  const mid = sum / best.length;
-  const rises = [];
-  for (let i = 1; i < best.length; i++) if (best[i - 1] < mid && best[i] >= mid) rises.push(i);
-  if (rises.length >= 2) {
-    let per = 0;
-    for (let k = 1; k < rises.length; k++) per += rises[k] - rises[k - 1];
-    const periodUs = (per / (rises.length - 1)) * SAMPLE_US;
-    const targetT = periodUs * 2.5 / 10;
+  // 时基：约 2.5 个周期入屏
+  if (chosen.periodUs > 0) {
+    const targetT = chosen.periodUs * 2.5 / 10;
     let ti = 0; while (ti < TB.length - 1 && TB[ti] < targetT) ti++;
     opts.timePerDiv = TB[ti]; if (timeSel) timeSel.value = String(ti);
   }
   syncLabels(); draw();
+  toast(`已自适应：${opts.voltPerDiv} V/格，${fmtTime(opts.timePerDiv)}/格` +
+    (chosen.periodUs > 0
+      ? `（${chosen.freqHz >= 1000 ? (chosen.freqHz / 1000).toFixed(2) + ' kHz' : chosen.freqHz.toFixed(0) + ' Hz'}，取自 ${CH_NAMES[chosen.ch]} 通道）`
+      : '（未检出稳定周期，仅调电压档）'), 'ok');
 }
 
 function fmtTime(us) {
