@@ -17,6 +17,8 @@ import { $, state, bus } from './core.js';
 const CH_COLORS = ['#f5c518', '#12b5cb', '#e83e8c', '#2ecc71']; // A黄 B青 C品红 D绿
 const CH_NAMES = ['A', 'B', 'C', 'D'];
 const SAMPLE_US = 19.6;   // 每采样点标称时间：18 机器周期 @ 11.0592MHz
+const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000];   // 时基档位 µs/格
+const VB = [0.5, 1, 2, 5, 10];                          // 电压档位 V/格
 
 let canvas = null, ctx = null, timer = null;
 let running = true;
@@ -151,6 +153,43 @@ function draw() {
   if (m) m.textContent = measures.length ? measures.join('　|　') : (probes().length ? '探头无信号' : '');
 }
 
+/** 按当前波形自动选择电压档与时基（无信号时在状态栏提示） */
+function autoRange(timeSel, voltSel, syncLabels) {
+  const list = probes().filter(p => opts.show[p.ch]);
+  let best = null, bestVpp = -1;
+  for (const p of list) {
+    const arr = series(p.st, 2000);
+    if (!arr.length) continue;
+    let mn = Infinity, mx = -Infinity;
+    for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; }
+    if (mx - mn > bestVpp) { bestVpp = mx - mn; best = arr; }
+  }
+  const stat = $('#osStat');
+  if (!best || bestVpp < 0.05) {
+    if (stat) stat.textContent = '无信号——先在仿真运行中让电路产生波形';
+    return;
+  }
+  // 电压档：峰峰值占约 6 格
+  const targetV = bestVpp / 6;
+  let vi = 0; while (vi < VB.length - 1 && VB[vi] < targetV) vi++;
+  opts.voltPerDiv = VB[vi]; if (voltSel) voltSel.value = String(vi);
+  // 时基：过中点的上升沿间隔作为周期，让约 2.5 个周期入屏
+  let mn = Infinity, mx = -Infinity, sum = 0;
+  for (const v of best) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+  const mid = sum / best.length;
+  const rises = [];
+  for (let i = 1; i < best.length; i++) if (best[i - 1] < mid && best[i] >= mid) rises.push(i);
+  if (rises.length >= 2) {
+    let per = 0;
+    for (let k = 1; k < rises.length; k++) per += rises[k] - rises[k - 1];
+    const periodUs = (per / (rises.length - 1)) * SAMPLE_US;
+    const targetT = periodUs * 2.5 / 10;
+    let ti = 0; while (ti < TB.length - 1 && TB[ti] < targetT) ti++;
+    opts.timePerDiv = TB[ti]; if (timeSel) timeSel.value = String(ti);
+  }
+  syncLabels(); draw();
+}
+
 function fmtTime(us) {
   if (Math.abs(us) < 1000) return (us / 1).toFixed(0) + 'µs';
   if (Math.abs(us) < 1e6) return (us / 1000).toFixed(us % 1000 ? 1 : 0) + 'ms';
@@ -163,12 +202,46 @@ function bind() {
   if (!canvas) return;
   ctx = canvas.getContext('2d');
 
-  const sel = (id, fn) => { const e = $(id); if (e) e.addEventListener('change', () => { fn(e.value); draw(); }); };
-  sel('#osTimebase', v => { opts.timePerDiv = Number(v); });
-  sel('#osVolt', v => { opts.voltPerDiv = Number(v); });
-  sel('#osTrigCh', v => { opts.trigCh = Number(v); });
-  sel('#osTrigEdge', v => { opts.trigEdge = v; });
-  sel('#osTrigLevel', v => {
+  const timeSel = $('#osTimebase'), voltSel = $('#osVolt');
+  const syncLabels = () => {
+    const tv = $('#osTimebaseVal'), vv = $('#osVoltVal');
+    if (tv) tv.textContent = fmtTime(opts.timePerDiv) + '/格';
+    if (vv) vv.textContent = opts.voltPerDiv + ' V/格';
+  };
+  if (timeSel) {
+    let i = TB.indexOf(opts.timePerDiv); if (i < 0) i = 5;
+    timeSel.value = String(i);
+    timeSel.addEventListener('input', () => { opts.timePerDiv = TB[Number(timeSel.value)]; syncLabels(); draw(); });
+  }
+  if (voltSel) {
+    let i = VB.indexOf(opts.voltPerDiv); if (i < 0) i = 2;
+    voltSel.value = String(i);
+    voltSel.addEventListener('input', () => { opts.voltPerDiv = VB[Number(voltSel.value)]; syncLabels(); draw(); });
+  }
+  syncLabels();
+  // 滚轮缩放：滚轮=时基（上放大/下缩小），Ctrl/⌘+滚轮=电压档
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const dir = e.deltaY > 0 ? -1 : 1;
+    if (e.ctrlKey || e.metaKey) {
+      const i = Math.max(0, Math.min(VB.length - 1, VB.indexOf(opts.voltPerDiv) + dir));
+      opts.voltPerDiv = VB[i]; if (voltSel) voltSel.value = String(i);
+    } else {
+      const i = Math.max(0, Math.min(TB.length - 1, TB.indexOf(opts.timePerDiv) + dir));
+      opts.timePerDiv = TB[i]; if (timeSel) timeSel.value = String(i);
+    }
+    syncLabels(); draw();
+  }, { passive: false });
+  // 自适应：电压档让最大 Vpp 约占 6 格，时基让约 2.5 个周期入屏
+  const autoBtn = $('#osAuto');
+  if (autoBtn) autoBtn.addEventListener('click', () => {
+    try { autoRange(timeSel, voltSel, syncLabels); }
+    catch (e) { const st = $('#osStat'); if (st) st.textContent = '自适应失败：' + e.message; }
+  });
+  const onSel = (id, fn) => { const e = $(id); if (e) e.addEventListener('change', () => { fn(e.value); draw(); }); };
+  onSel('#osTrigCh', v => { opts.trigCh = Number(v); });
+  onSel('#osTrigEdge', v => { opts.trigEdge = v; });
+  onSel('#osTrigLevel', v => {
     opts.trigLevel = Number(v);
     const lv = $('#osTrigLevelVal'); if (lv) lv.textContent = Number(v).toFixed(1) + ' V';
     draw();

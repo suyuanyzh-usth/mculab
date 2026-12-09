@@ -7,7 +7,7 @@
  * 未打分的子项不计入分母；某环节全部未打分则该环节不参与总评。
  * 及格线、保留小数位均可配置（默认 60 分、0 位小数）。
  */
-import { $, $$, el, api, toast, modal, confirmBox } from './core.js';
+import { $, $$, el, api, toast, modal, confirmBox, esc } from './core.js';
 
 let scheme = null;
 let students = [];
@@ -80,12 +80,50 @@ function renderScheme() {
 function escapeAttr(v) { return String(v == null ? '' : v).replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 function round1(v) { return String(Number((Number(v) || 0).toFixed(1))); }
 
-function addRow(kind) {
-  const list = kind === 'stage' ? scheme.stages : scheme.items;
+async function addRow(kind) {
+  if (kind === 'stage') {
+    /*
+     * 加环节：从实验项目与开放题里下拉选择（key 用题目 id，便于成绩单关联提交记录），
+     * 也可选"自定义"手填名称。以前只能加一个"新环节"再手改名字，已做过的实验
+     * 和开放题都对不上号。
+     */
+    let problems = [], opens = [];
+    try { const r = await api('/api/problems'); problems = r.problems || []; } catch (e) { }
+    try { const r = await api('/api/open-problems'); opens = r.problems || r.items || []; } catch (e) { }
+    const opts = problems.map(p => `<option value="p:${esc(p.id)}">实验：${esc(p.title)}</option>`).join('')
+      + opens.map((o, i) => `<option value="o:${esc(o.id ?? i)}">开放题：${esc(o.title || o.name || o.question || ('#' + (i + 1)))}</option>`).join('');
+    modal('添加环节', `<label class="fld">从已有实验/开放题选择（或选"自定义"）
+        <select id="stagePick"><option value="">自定义环节</option>${opts}</select></label>
+      <label class="fld">环节名称 <input id="stageLabel" placeholder="选择实验后自动填入，也可手改"></label>`,
+      [{
+        label: '添加', primary: true, onClick: () => {
+          const pickEl = $('#stagePick');
+          const pick = pickEl ? pickEl.value : '';
+          let title = ($('#stageLabel')?.value || '').trim();
+          if (pick && scheme.stages.some(s => s.key === pick)) { toast('该题目已在成绩构成中', 'warn'); return false; }
+          if (!title) {
+            if (pick) {
+              title = pickEl.options[pickEl.selectedIndex].textContent.replace(/^(实验|开放题)：/, '');
+            } else { toast('请填写环节名称', 'err'); return false; }
+          }
+          scheme.stages.push({ key: pick || ('k' + Date.now().toString(36) + Math.floor(Math.random() * 100)), title, weight: 10 });
+          renderScheme();
+          return true;
+        }
+      }]);
+    setTimeout(() => {
+      const pickEl = $('#stagePick'), lb = $('#stageLabel');
+      if (pickEl && lb) pickEl.addEventListener('change', () => {
+        if (pickEl.value) lb.value = pickEl.options[pickEl.selectedIndex].textContent.replace(/^(实验|开放题)：/, '');
+      });
+    }, 60);
+    return;
+  }
+  const list = scheme.items;
   list.push({
     key: 'k' + Date.now().toString(36) + Math.floor(Math.random() * 100),
-    title: kind === 'stage' ? '新环节' : '新子项',
-    weight: kind === 'stage' ? 10 : 20
+    title: '新子项',
+    weight: 20
   });
   renderScheme();
 }

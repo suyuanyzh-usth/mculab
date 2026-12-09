@@ -808,6 +808,27 @@ function bindCanvas() {
       return;
     }
 
+    /* ---- 仿真运行中点按键：模拟"按一下"（约 0.13 秒的脉冲随后自动松开） ---- */
+    if (partId && state.running && state.sim) {
+      const part = sch.parts.find(x => x.id === partId);
+      if (part && part.type === 'key') {
+        const st = state.sim.devices.get(partId);
+        if (st) {
+          st.pressed = true;
+          render();
+          setStatus('按键已按下（随即松开）——请观察端口电平与波形变化', 'ok');
+          setTimeout(() => {
+            const s2 = state.sim;
+            if (!s2) return;
+            const st2 = s2.devices.get(partId);
+            if (st2) st2.pressed = false;
+            try { render(); } catch { /* 已切走视图时忽略 */ }
+          }, 130);
+          return;
+        }
+      }
+    }
+
     /* ---- 连线：点引脚 ---- */
     if (pinIdx !== undefined && sch.tool === 'wire') {
       const hit = { comp: partId, pin: Number(pinIdx) };

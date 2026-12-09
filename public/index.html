@@ -300,25 +300,12 @@
         </div>
         <div class="os-toolbar">
           <label>时基
-            <select id="osTimebase">
-              <option value="5">5 µs/格</option>
-              <option value="10">10 µs/格</option>
-              <option value="50">50 µs/格</option>
-              <option value="100">100 µs/格</option>
-              <option value="500">500 µs/格</option>
-              <option value="1000" selected>1 ms/格</option>
-              <option value="5000">5 ms/格</option>
-              <option value="10000">10 ms/格</option>
-            </select>
+            <input id="osTimebase" type="range" min="0" max="7" step="1" value="5" style="width:130px">
+            <span id="osTimebaseVal" class="muted small">1 ms/格</span>
           </label>
           <label>电压档
-            <select id="osVolt">
-              <option value="0.5">0.5 V/格</option>
-              <option value="1">1 V/格</option>
-              <option value="2" selected>2 V/格</option>
-              <option value="5">5 V/格</option>
-              <option value="10">10 V/格</option>
-            </select>
+            <input id="osVolt" type="range" min="0" max="4" step="1" value="2" style="width:110px">
+            <span id="osVoltVal" class="muted small">2 V/格</span>
           </label>
           <label>触发源
             <select id="osTrigCh">
@@ -345,6 +332,7 @@
             <label><input type="checkbox" id="osChD" checked> D</label>
           </span>
           <button class="btn sm" id="osRunPause">暂停</button>
+          <button class="btn sm" id="osAuto" title="按当前波形自动选电压档与时基">自适应</button>
           <button class="btn sm ghost" id="osClear">清屏</button>
           <span id="osStat" class="muted small"></span>
         </div>

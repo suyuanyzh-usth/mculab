@@ -97,8 +97,15 @@ function deviceGroups() {
   const parts = state.sch?.parts || [];
   const byType = new Map();
   const out = [];
+  /*
+   * 纯模拟/无源器件没有"数字电平"可观测：电阻、电容、电源、运放、DAC/ADC、稳压管、
+   * 模拟探头、二极管/三极管等出现在通道下拉里全是不可选项（用户反馈"许多都是不可选的"），
+   * 这里直接不列出，只保留有电平意义的数字器件。
+   */
+  const NOT_OBSERVABLE = /^(resistor|resistor_s|resistor_net|capacitor|capacitor_pol|inductor|crystal|vcc|gnd|vcc12|vee12|opamp741|dac0832|adc0808|zener|scopech|diode|npn|pnp)$/;
   parts.forEach((p) => {
     if (!p.def || !p.def.pins || !p.def.pins.length) return;
+    if (NOT_OBSERVABLE.test(p.type)) return;
     if (!byType.has(p.type)) byType.set(p.type, []);
     byType.get(p.type).push(p);
   });
