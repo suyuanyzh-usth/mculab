@@ -970,7 +970,6 @@ export class CircuitSim {
         case 'i2cdev': this.simI2c(c, st); break;
         case 'hc595': this.simHc595(c, st); break;
         case 'adc0808': this.simAdc(c, st); break;
-        case 'oscillo': this.simOscillo(c, st); break;
         case 'matrix': this.simMatrix(c, st); break;
         case 'probe': this.simProbe(c, st); break;
         case 'uartterm': this.simUartTerm(c, st); break;
@@ -1212,6 +1211,8 @@ export class CircuitSim {
     for (const c of this.components) if (simOf(c) === 'dac0832') this.simDac(c, this.devices.get(c.id));
     for (let pass = 0; pass < 2; pass++)
       for (const c of this.components) if (simOf(c) === 'opamp') this.simOpamp(c, this.devices.get(c.id));
+    // 示波器器件采样必须放在模拟阶段（analogNets 已填好）：数字阶段里 analogNets 还没建
+    for (const c of this.components) if (simOf(c) === 'oscillo') this.simOscillo(c, this.devices.get(c.id));
     for (const c of this.components) if (simOf(c) === 'zener') this.simZener(c, this.devices.get(c.id));
     for (const c of this.components) if (simOf(c) === 'scopech') this.simScopeCh(c, this.devices.get(c.id));
   }
@@ -1297,6 +1298,34 @@ export class CircuitSim {
       st.eoc = 1;
     }
     st.enabled = this.pinLevel(c, idx('OE')) === 1;
+  }
+
+  /** 示波器：每刷新周期采样 4 个通道引脚的模拟电压，环形缓冲供浮窗读取 */
+  simOscillo(c, st) {
+    const def = DEVICE_DEFS[c.type];
+    const idx = (n) => def.pins.findIndex(x => x.name === n);
+    if (!st.buf) {
+      st.buf = [new Float32Array(8192), new Float32Array(8192), new Float32Array(8192), new Float32Array(8192)];
+      st.head = 0;
+    }
+    const NAMES = ['CHA', 'CHB', 'CHC', 'CHD'];
+    for (let k = 0; k < 4; k++) {
+      const i = idx(NAMES[k]);
+      let v = 0;
+      if (i >= 0) {
+        // 模拟网络有电压就用模拟值；纯数字网络（接端口/VCC/按键）按数字电平折成 5V/0V，
+        // 否则示波器测数字信号会全是 0（模拟表里没有这些网络）
+        const a = this.analogGet(c, i);
+        if (a != null) v = a;
+        else {
+          const ni = this.analogNetOf(c, i);
+          const net = ni != null && this.netlist ? this.netlist.nets[ni] : null;
+          v = net && net.high ? 5 : 0;
+        }
+      }
+      st.buf[k][st.head] = v;
+    }
+    st.head = (st.head + 1) & 8191;
   }
 
   simProbe(c, st) {

@@ -432,6 +432,26 @@ D2:     DJNZ R6, D2
   ok('H6 旧图纸载入后渲染也无斜段', svgDiagonals(s4) === 0, `${svgDiagonals(s4)} 段`);
 }
 
+/* ============================ H. 示波器器件 ============================ */
+{
+  // 防回归：曾因 simOscillo 方法插入失败（refresh 抛错）导致仿真页画布整片空白
+  const sch = new Schematic();
+  const osc = new Part('oscillo', 10, 10);
+  sch.parts.push(osc);
+  const v5 = new Part('vcc', 4, 12);
+  sch.parts.push(v5);
+  link(sch, v5, 'VCC', osc, 'CHA');
+  const sim = new CircuitSim(sch.netlist);
+  sim.setCircuit(sch.parts, sch.wires);
+  let err = '';
+  try { sim.refresh(); } catch (e) { err = String(e.message || e); }
+  const st = sim.devices.get(osc.id);
+  ok('H1 示波器器件 refresh 不抛错', err === '', err);
+  ok('H2 示波器四通道缓冲已建立', !!(st && st.buf && st.buf.length === 4), st ? Object.keys(st).join(',') : 'no-device');
+  const v = st && st.buf ? st.buf[0].find(x => x !== 0) : undefined;
+  ok('H3 CHA 接 VCC 采样到 5V', v !== undefined && Math.abs(v - 5) < 0.01, 'v=' + v);
+}
+
 /* ============================ 汇总 ============================ */
 console.log('\n===== 原理图 / 网表 / 器件仿真 集成测试 =====\n');
 console.log(out.join('\n'));
