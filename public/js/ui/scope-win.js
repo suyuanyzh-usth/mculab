@@ -1,0 +1,227 @@
+/*
+ * scope-win.js — 示波器浮窗
+ *
+ * 原理图/仿真页里双击「示波器」器件打开：一个可拖拽、可拉伸的浮动窗口，
+ * 波形数据直接取自该器件在仿真里的四个通道采样缓冲（circuit.simOscillo）。
+ * 与原「示波器」独立视图的区别：这里看的是"电路里这台示波器接到的信号"，
+ * 通道就是器件管脚（CHA~CHD），不再依赖额外的探头器件。
+ */
+import { $, state, el, toast } from './core.js';
+
+const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 1000000]; // µs/格
+const VB = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];                                     // V/格
+const CH_COLORS = ['#4ad6a8', '#f6c245', '#7fb0ff', '#ff7ab2'];
+const CH_NAMES = ['A', 'B', 'C', 'D'];
+const SAMPLE_US = 19.6;
+
+let win = null, canvas = null, partId = null, timer = 0, ro = null;
+let opts = { timePerDiv: 1000, voltPerDiv: 2, show: [true, true, true, true] };
+
+export function openScopeWindow(id) {
+  partId = id;
+  if (!win) build();
+  win.style.display = '';
+  win.style.zIndex = String(++zTop);
+  ensureTimer();
+  draw();
+}
+
+let zTop = 3000;
+
+function build() {
+  win = el('div', { class: 'scope-win', id: 'scopeWin' }, [
+    el('div', { class: 'scope-win-bar', id: 'scopeWinBar' }, [
+      el('b', { text: '示波器' }),
+      el('span', { class: 'small muted', text: '双击器件打开 · 拖标题移动 · 拖右下角缩放' }),
+      el('button', { class: 'btn sm ghost', text: '关闭', onclick: closeWin })
+    ]),
+    el('div', { class: 'scope-win-tools' }, [
+      el('label', {}, ['时基 ', el('input', { type: 'range', min: '0', max: '11', step: '1', value: '5', id: 'swTime' }), el('span', { class: 'muted small', id: 'swTimeVal', text: '1ms/格' })]),
+      el('label', {}, ['电压 ', el('input', { type: 'range', min: '0', max: '8', step: '1', value: '4', id: 'swVolt' }), el('span', { class: 'muted small', id: 'swVoltVal', text: '2 V/格' })]),
+      el('span', { class: 'sep' }),
+      ...CH_NAMES.map((n, i) => el('label', { class: 'inline', style: `color:${CH_COLORS[i]}` },
+        [el('input', { type: 'checkbox', checked: true, id: 'swCh' + i, 'data-ch': String(i) }), ' ' + n])),
+      el('button', { class: 'btn sm', id: 'swPause', text: '暂停' }),
+      el('button', { class: 'btn sm', id: 'swAuto', text: '自适应' }),
+      el('button', { class: 'btn sm ghost', id: 'swClear', text: '清屏' })
+    ]),
+    el('div', { class: 'scope-win-body' }, [
+      el('canvas', { id: 'swCanvas' })
+    ]),
+    el('div', { class: 'scope-win-foot small muted', id: 'swMeasure', text: '' })
+  ]);
+  document.body.append(win);
+
+  canvas = $('#swCanvas');
+  // 标题栏拖动
+  const bar = $('#scopeWinBar');
+  let drag = null;
+  bar.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    const r = win.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    bar.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  bar.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    win.style.left = Math.max(0, e.clientX - drag.dx) + 'px';
+    win.style.top = Math.max(0, e.clientY - drag.dy) + 'px';
+    win.style.right = 'auto';
+    win.style.bottom = 'auto';
+  });
+  bar.addEventListener('pointerup', () => { drag = null; });
+
+  // 尺寸变化（拖右下角 resize）时重设画布
+  ro = new ResizeObserver(() => { resizeCanvas(); draw(); });
+  ro.observe(win);
+
+  // 控件
+  const timeEl = $('#swTime'), voltEl = $('#swVolt');
+  timeEl.addEventListener('input', () => { opts.timePerDiv = TB[+timeEl.value]; syncLabels(); draw(); });
+  voltEl.addEventListener('input', () => { opts.voltPerDiv = VB[+voltEl.value]; syncLabels(); draw(); });
+  document.querySelectorAll('#scopeWin [data-ch]').forEach(cb => {
+    cb.addEventListener('change', () => { opts.show[+cb.dataset.ch] = cb.checked; draw(); });
+  });
+  $('#swPause').addEventListener('click', () => {
+    if (timer) { clearInterval(timer); timer = 0; $('#swPause').textContent = '继续'; }
+    else { ensureTimer(); $('#swPause').textContent = '暂停'; }
+  });
+  $('#swClear').addEventListener('click', () => {
+    const st = state.sim?.devices.get(partId);
+    if (st && st.buf) for (const b of st.buf) b.fill(0);
+    draw();
+  });
+  $('#swAuto').addEventListener('click', auto);
+  syncLabels();
+  resizeCanvas();
+}
+
+function closeWin() {
+  if (timer) { clearInterval(timer); timer = 0; }
+  win.style.display = 'none';
+}
+
+function ensureTimer() {
+  if (timer) return;
+  timer = setInterval(draw, 100);
+}
+
+function syncLabels() {
+  const t = $('#swTimeVal'), v = $('#swVoltVal');
+  if (t) t.textContent = fmtT(opts.timePerDiv) + '/格';
+  if (v) v.textContent = opts.voltPerDiv + ' V/格';
+}
+
+function fmtT(us) {
+  if (Math.abs(us) < 1000) return us.toFixed(0) + 'µs';
+  if (Math.abs(us) < 1e6) return (us / 1000).toFixed(us % 1000 ? 1 : 0) + 'ms';
+  return (us / 1e6).toFixed(1) + 's';
+}
+
+function resizeCanvas() {
+  if (!canvas || !win) return;
+  const body = canvas.parentElement;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(200, body.clientWidth - 2), h = Math.max(120, body.clientHeight - 2);
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+  canvas._dpr = dpr;
+}
+
+/** 取某通道最近 n 个采样（按时间顺序） */
+function series(buf, head, n) {
+  const cap = buf.length;
+  const cnt = Math.min(n, cap);
+  const out = new Float32Array(cnt);
+  const start = (head - cnt + cap * 2) % cap;
+  for (let i = 0; i < cnt; i++) out[i] = buf[(start + i) % cap];
+  return out;
+}
+
+function draw() {
+  if (!win || win.style.display === 'none' || !canvas) return;
+  const st = state.sim?.devices.get(partId);
+  const g = canvas.getContext('2d');
+  const dpr = canvas._dpr || 1;
+  const W = canvas.width, H = canvas.height;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = W / dpr, h = H / dpr;
+  // 背板
+  g.fillStyle = '#0c1424';
+  g.fillRect(0, 0, w, h);
+  const GX = 10, GY = 10;
+  g.strokeStyle = '#1e2b44'; g.lineWidth = 1;
+  for (let i = 1; i < GX; i++) { g.beginPath(); g.moveTo(i * w / GX, 0); g.lineTo(i * w / GX, h); g.stroke(); }
+  for (let i = 1; i < GY; i++) { g.beginPath(); g.moveTo(0, i * h / GY); g.lineTo(w, i * h / GY); g.stroke(); }
+  g.strokeStyle = '#2e3f61';
+  g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
+
+  const n = Math.max(64, Math.min(4000, Math.round(GX * opts.timePerDiv / SAMPLE_US)));
+  const meas = [];
+  if (st && st.buf) {
+    for (let k = 0; k < 4; k++) {
+      if (!opts.show[k]) continue;
+      const arr = series(st.buf[k], st.head, n);
+      const y0 = h / 2;
+      const yScale = (h / GY) / Math.max(0.01, opts.voltPerDiv);
+      g.strokeStyle = CH_COLORS[k];
+      g.lineWidth = 1.4;
+      g.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = (i / (arr.length - 1)) * w;
+        const y = y0 - arr[i] * yScale;
+        if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+      // 测量
+      let mn = Infinity, mx = -Infinity, sum = 0, rises = 0;
+      for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+      const mid = sum / arr.length;
+      for (let i = 1; i < arr.length; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
+      const spanUs = arr.length * SAMPLE_US;
+      const f = spanUs > 0 ? rises / (spanUs / 1e6) : 0;
+      meas.push(`CH${CH_NAMES[k]} Vpp ${(mx - mn).toFixed(2)}V${f >= 1 ? ' f≈' + (f >= 1000 ? (f / 1000).toFixed(2) + 'kHz' : f.toFixed(0) + 'Hz') : ''}`);
+    }
+  }
+  // 档位标注（左上）
+  g.fillStyle = '#8aa0b8';
+  g.font = '11px ui-monospace, monospace';
+  g.fillText(opts.voltPerDiv + ' V/格', 8, 14);
+  g.fillText(fmtT(opts.timePerDiv) + '/格', 8, h - 8);
+  const ml = $('#swMeasure');
+  if (ml) ml.textContent = meas.length ? meas.join('   |   ') : '无信号（仿真未运行或通道未接）';
+}
+
+/** 自适应：选"频率可测且 Vpp 最大"的通道定时基/电压档 */
+function auto() {
+  const st = state.sim?.devices.get(partId);
+  if (!st || !st.buf) { toast('先运行仿真再看波形', 'warn'); return; }
+  let best = null, bestVpp = -1, bestF = 0;
+  for (let k = 0; k < 4; k++) {
+    if (!opts.show[k]) continue;
+    const arr = series(st.buf[k], st.head, 2000);
+    let mn = Infinity, mx = -Infinity, sum = 0;
+    for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+    const vpp = mx - mn;
+    if (vpp < 0.05) continue;
+    const mid = sum / arr.length;
+    let rises = 0;
+    for (let i = 1; i < arr.length; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
+    const f = rises / (arr.length * SAMPLE_US / 1e6);
+    if (f > 1 && vpp > bestVpp) { best = arr; bestVpp = vpp; bestF = f; }
+    if (!best && vpp > bestVpp) { best = arr; bestVpp = vpp; bestF = 0; }
+  }
+  if (!best) { toast('当前通道没有有效波形', 'warn'); return; }
+  const targetV = bestVpp / 6;
+  let vi = 0; while (vi < VB.length - 1 && VB[vi] < targetV) vi++;
+  opts.voltPerDiv = VB[vi]; $('#swVolt').value = String(vi);
+  if (bestF > 0) {
+    const periodUs = 1e6 / bestF;
+    const targetT = periodUs * 2.5 / 10;
+    let ti = 0; while (ti < TB.length - 1 && TB[ti] < targetT) ti++;
+    opts.timePerDiv = TB[ti]; $('#swTime').value = String(ti);
+  }
+  syncLabels(); draw();
+  toast(`已自适应：${opts.voltPerDiv} V/格，${fmtT(opts.timePerDiv)}/格` + (bestF > 0 ? `（约 ${bestF >= 1000 ? (bestF / 1000).toFixed(2) + ' kHz' : bestF.toFixed(0) + ' Hz'}）` : ''), 'ok');
+}

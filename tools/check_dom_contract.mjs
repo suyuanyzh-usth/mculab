@@ -11,7 +11,7 @@ const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
 const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
 
 // 由 JS 在模态框里动态创建的元素（不在 index.html 中），以及形如 '#view-' 的模板拼接
-const DYNAMIC = new Set(['pwdOld', 'pwdNew', 'pwdNew2', 'tAns', 'tAnsSend', 'tAnsClose', 'netBarClose', 'stageSelect', 'btnAssignStart', 'btnAssignSubmit', 'schState', 'openCode', 'codeState', 'openReport', 'subsBox', 'openSchInEditor', 'bkTitle', 'bkStatement', 'bkStarter', 'bkPreset', 'bkPub', 'bkOpenSch', 'bkTarget', 'bkShowPreset', 'bkTargetWrap', 'stagePick', 'bkSaveTitle', 'bkSaveStatement', 'bkSaveTarget', 'bkSaveTitle', 'bkSaveStatement', 'bkSaveTarget', 'stageLabel']);
+const DYNAMIC = new Set(['pwdOld', 'pwdNew', 'pwdNew2', 'tAns', 'tAnsSend', 'tAnsClose', 'netBarClose', 'stageSelect', 'btnAssignStart', 'btnAssignSubmit', 'schState', 'openCode', 'codeState', 'openReport', 'subsBox', 'openSchInEditor', 'bkTitle', 'bkStatement', 'bkStarter', 'bkPreset', 'bkPub', 'bkOpenSch', 'bkTarget', 'bkShowPreset', 'bkTargetWrap', 'stagePick', 'bkSaveTitle', 'bkSaveStatement', 'bkSaveTarget', 'bkSaveTitle', 'bkSaveStatement', 'bkSaveTarget', 'stageLabel', 'scopeWin', 'scopeWinBar', 'swTime', 'swTimeVal', 'swVolt', 'swVoltVal', 'swPause', 'swAuto', 'swClear', 'swCanvas', 'swMeasure']);
 const isDynamicPattern = (id) => id === 'view-' || id.endsWith('-');
 
 const files = ['public/js/app.js', ...fs.readdirSync(path.join(ROOT, 'public/js/ui')).map(f => 'public/js/ui/' + f)];

@@ -454,6 +454,17 @@ export const DEVICE_DEFS = {
     ],
     props: { vref: 5 }, sim: 'adc0808'
   },
+  oscillo: {
+    /* 示波器（仪器器件）：4 路通道输入 + 地。仿真中每刷新周期采样各通道引脚电压，
+       双击器件在浮动窗口中查看波形（时基/电压档/触发/自适应均可调）。 */
+    label: '示波器', category: 'instrument', w: 16, h: 12,
+    pins: [
+      p('CHA', 1, 0, 2, 'left', 'a'), p('CHB', 2, 0, 5, 'left', 'a'),
+      p('CHC', 3, 0, 8, 'left', 'a'), p('CHD', 4, 0, 10, 'left', 'a'),
+      p('GND', 5, 0, 9, 'left', 'gnd')
+    ],
+    props: {}, sim: 'oscillo'
+  },
   zener: {
     label: '稳压二极管', category: 'diode', w: 3, h: 2,
     pins: [p('A', 1, 0, 1, 'left'), p('K', 2, 3, 1, 'right')],
@@ -757,6 +768,7 @@ export class CircuitSim {
       case 'dac0832': st.code = 0; st.vout = 0; break;
       case 'opamp': st.vout = 0; st.sat = false; break;
       case 'zener': st.v = 0; st.clamp = 0; break;
+      case 'oscillo': st.head = 0; st.buf = null; break;
       case 'adc0808': st.addr = 0; st.result = 0; st.converting = false; st.convEndAt = 0; st.eoc = 1; st.lastStart = 1; break;
       case 'scopech': st.v = 0; st.buf = new Float32Array(8192); st.head = 0; st.total = 0; break;
       case 'uartterm': st.rx = []; st.txBytes = []; break;
@@ -958,6 +970,7 @@ export class CircuitSim {
         case 'i2cdev': this.simI2c(c, st); break;
         case 'hc595': this.simHc595(c, st); break;
         case 'adc0808': this.simAdc(c, st); break;
+        case 'oscillo': this.simOscillo(c, st); break;
         case 'matrix': this.simMatrix(c, st); break;
         case 'probe': this.simProbe(c, st); break;
         case 'uartterm': this.simUartTerm(c, st); break;

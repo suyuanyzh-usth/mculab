@@ -1636,6 +1636,27 @@ export function renderPart(part, sim, sch) {
         ${opins}</g>`;
       break;
     }
+    case 'oscillo': {
+      /* 示波器：仪器外观（机身 + 屏幕波形 + 4 通道 + 地），双击打开浮动窗口 */
+      let opins = '';
+      for (let i = 0; i < def.pins.length; i++) {
+        const pd = def.pins[i];
+        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const left = pd.side === 'left';
+        const col = pd.kind === 'gnd' ? '#a8c6ff' : (pd.name === 'CHA' ? '#4ad6a8' : pd.name === 'CHB' ? '#f6c245' : pd.name === 'CHC' ? '#7fb0ff' : pd.name === 'CHD' ? '#ff7ab2' : '#ffd9a8');
+        opins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}" font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
+          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}" font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+      }
+      body = `<g ${rot}>
+        <rect x="${X + 4}" y="${Y + 4}" width="${W - 8}" height="${H - 8}" rx="4" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + g2p(2)}" y="${Y + g2p(2)}" width="${g2p(10)}" height="${g2p(7)}" rx="2" fill="#0c1424" stroke="#3d4652"/>
+        <path d="M${X + g2p(3)},${Y + g2p(5.5)} l${g2p(1)},${-g2p(2)} l${g2p(1)},${g2p(3)} l${g2p(1)},${-g2p(2.5)} l${g2p(1)},${g2p(2)} l${g2p(1)},${-g2p(1.5)} l${g2p(1)},${g2p(1)} l${g2p(1)},${g2p(0.5)}" stroke="#4ad6a8" stroke-width="1.2" fill="none"/>
+        <text x="${X + W / 2}" y="${Y + H - 12}" text-anchor="middle" font-size="8.5" font-weight="700" fill="#e6e9ef">示波器</text>
+        <text x="${X + W / 2}" y="${Y + H - 3}" text-anchor="middle" font-size="6.5" fill="#7a8797">双击打开窗口</text>
+        ${opins}</g>`;
+      break;
+    }
     case 'zener': {
       body = `<g ${rot}>
         <line x1="${X + 8}" y1="${Y + 12}" x2="${X + 10}" y2="${Y + 12}" stroke="#8a94a6" stroke-width="1"/>
@@ -2260,10 +2281,11 @@ export const PRESETS = {
     wire(s, op, 'OUT', z, 'K');
     const zGnd = place(s, 'gnd', 84, 16);
     wire(s, z, 'A', zGnd, 'GND');
-    const chA = place(s, 'scopech', 92, 6, { ch: 0, label: 'A' });
-    wire(s, op, 'OUT', chA, 'IN');
-    const chB = place(s, 'scopech', 92, 14, { ch: 1, label: 'B' });
-    wire(s, dac, 'IOUT1', chB, 'IN');
+    /* ---- 示波器（器件）：CHA 接运放输出、CHB 接 DAC 电流输出，双击器件开浮窗 ---- */
+    const osc = place(s, 'oscillo', 88, 4);
+    wire(s, op, 'OUT', osc, 'CHA');
+    wire(s, dac, 'IOUT1', osc, 'CHB');
+    wire(s, dac, 'AGND', osc, 'GND');
 
     s.refresh(); return s;
   },

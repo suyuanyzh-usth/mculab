@@ -20,6 +20,23 @@ export function init() {
   if (rec) rec.addEventListener('click', () => recordPhenomenon(rec));
   $('#btnStep').addEventListener('click', stepOnce);
   $('#btnResetSim').addEventListener('click', resetSim);
+  // 仿真画布双击示波器器件 → 打开浮动示波窗口
+  const simCanvasEl = $('#simCanvas');
+  if (simCanvasEl) {
+    let lastOscPart = null, lastOscAt = 0;
+    simCanvasEl.addEventListener('pointerdown', (e) => {
+      const g = e.target && e.target.closest ? e.target.closest('[data-part]') : null;
+      if (!g) return;
+      const id = g.dataset.part;
+      const part = state.sch && state.sch.parts.find(p => p.id === id);
+      if (!part || part.type !== 'oscillo') return;
+      const now = Date.now();
+      if (lastOscPart === id && now - lastOscAt < 450) {
+        lastOscPart = null; lastOscAt = 0;
+        import('./scope-win.js').then(m => m.openScopeWindow(id));
+      } else { lastOscPart = id; lastOscAt = now; }
+    });
+  }
   $('#speedSelect').addEventListener('change', (e) => { state.speed = Number(e.target.value) || 1; });
 
   bus.on('hex-ready', async ({ hex }) => {
