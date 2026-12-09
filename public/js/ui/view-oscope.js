@@ -16,7 +16,7 @@ import { $, state, bus, toast } from './core.js';
 
 const CH_COLORS = ['#f5c518', '#12b5cb', '#e83e8c', '#2ecc71']; // A黄 B青 C品红 D绿
 const CH_NAMES = ['A', 'B', 'C', 'D'];
-const SAMPLE_US = 19.6;   // 每采样点标称时间：18 机器周期 @ 11.0592MHz
+const SAMPLE_US = 19.6 * 8;   // 与 circuit.js 的 ANALOG_EVERY 对齐：模拟量每 8 次 refresh 采样一次
 const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 1000000];   // 时基档位 µs/格（5µs~1s/格）
 const VB = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];        // 电压档位 V/格（0.1~50V/格）
 /** draw() 每次实测的通道结果（自适应直接复用这套已验证的测量） */

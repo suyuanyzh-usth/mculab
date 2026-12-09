@@ -10,6 +10,7 @@ import { renderSchematic, schematicBounds } from '../schematic/schematic.js';
 const MCU_CYC_PER_SEC = 11059200 / 12;
 let raf = 0, lastT = 0, acc = 0;
 let renderAcc = 0;
+let panelAcc = 0;   // CPU 面板刷新计数（降频到 ~10fps，60fps 更新纯属浪费）
 let autoSwitched = false;
 let cycleBudgetTotal = 0;
 
@@ -191,6 +192,7 @@ function loop(t) {
 
   // 面板刷新节流 ~15fps
   renderAcc += dt;
+  panelAcc += dt;
   if (renderAcc > 1 / 15) { renderAcc = 0; redraw(); updatePanels(); }
 
   // 串口输出 → 串口助手

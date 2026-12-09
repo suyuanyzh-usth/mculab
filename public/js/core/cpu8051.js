@@ -120,7 +120,7 @@ export class CPU8051 {
       txBytes: []                                 // 已发出的字节（供串口助手/终端显示）
     };
     this.events = [];        // {t, pin, v} 引脚跳变事件
-    this.maxEvents = 300000;
+    this.maxEvents = 60000;   // 事件缓冲上限（原 30 万 ≈ 18MB 常驻 + 频繁大搬运，长时间运行会拖垮浏览器）
     this.watchPin = null;
     this.undefinedOpcode = [];
     this.onSfrWrite = null;  // (addr, val, old)
@@ -312,7 +312,8 @@ export class CPU8051 {
     if (this.watchPin !== null && pinId !== this.watchPin) {
       if (pinId !== PIN_TXD && pinId !== PIN_RXD) return;
     }
-    if (this.events.length >= this.maxEvents) this.events.splice(0, this.maxEvents >> 1);
+    // 满额时一次丢掉 3/4（只保留 1/4 最近的）——比 splice 一半的搬运频率低 4 倍
+    if (this.events.length >= this.maxEvents) this.events.splice(0, Math.floor(this.maxEvents * 0.75));
     this.events.push({ t: this.cycles, pin: pinId, v: val });
   }
   setWatchPin(pinId) { this.watchPin = pinId; }

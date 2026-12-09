@@ -20,6 +20,16 @@
 const p = (name, num, dx, dy, side, kind = 'p', alt = '') => ({ name, num, dx, dy, side, kind, alt });
 
 /** STC89C52RC / STC89C51RC  DIP-40（物理引脚号 1..40，逆时针） */
+/*
+ * 模拟量降频：refresh（约每 18 机器周期一次，运行中可达 5 万次/秒）里全量跑
+ * DAC/运放/探头/示波器采样会把主线程拖垮（Map 反复 clear/set + 遍历 + 闭包，
+ * 实测 1.5MB/s 的垃圾分配，长时间运行浏览器卡死）。模拟量不需要 5 万 Hz 分辨率：
+ * 每 8 次 refresh 算一次（≈6.4kHz 采样），一段 8 秒延时波形仍有 5 万个点。
+ * 采样点时间跨度同步为 SAMPLE_US = 19.6 × 8 ≈ 157µs（各处显示必须用这个常量）。
+ */
+export const ANALOG_EVERY = 8;
+const OSC_CH_NAMES = ['CHA', 'CHB', 'CHC', 'CHD'];
+export const SAMPLE_US = 19.6 * ANALOG_EVERY;
 export const MCU_DIP40_PINS = [
   // 左列（自上而下 1..20）
   p('P1.0', 1, 0, 0, 'left'), p('P1.1', 2, 0, 1, 'left'), p('P1.2', 3, 0, 2, 'left'), p('P1.3', 4, 0, 3, 'left'),
@@ -976,8 +986,9 @@ export class CircuitSim {
         default: break;
       }
     }
-    // 4) 模拟量求解（DAC/运放/稳压管/示波器探头）——在数字刷新之后统一算一遍
-    this.simAnalogStage();
+    // 4) 模拟量求解（DAC/运放/稳压管/探头/示波器）——降频 8:1，见 ANALOG_EVERY 注释
+    this._anTick = ((this._anTick || 0) + 1) % ANALOG_EVERY;
+    if (this._anTick === 0) this.simAnalogStage();
     this.emit('deviceChange');
     /*
      * 采样钩子：虚拟仪器的"器件管脚通道"要按网表电平连续采样，
@@ -1300,21 +1311,18 @@ export class CircuitSim {
     st.enabled = this.pinLevel(c, idx('OE')) === 1;
   }
 
-  /** 示波器：每刷新周期采样 4 个通道引脚的模拟电压，环形缓冲供浮窗读取 */
+  /** 示波器：每模拟周期采样 4 个通道引脚的电压，环形缓冲供浮窗读取（索引只查一次） */
   simOscillo(c, st) {
-    const def = DEVICE_DEFS[c.type];
-    const idx = (n) => def.pins.findIndex(x => x.name === n);
     if (!st.buf) {
       st.buf = [new Float32Array(8192), new Float32Array(8192), new Float32Array(8192), new Float32Array(8192)];
       st.head = 0;
+      const def = DEVICE_DEFS[c.type];
+      st.idx = OSC_CH_NAMES.map(n => def.pins.findIndex(x => x.name === n));
     }
-    const NAMES = ['CHA', 'CHB', 'CHC', 'CHD'];
     for (let k = 0; k < 4; k++) {
-      const i = idx(NAMES[k]);
+      const i = st.idx[k];
       let v = 0;
       if (i >= 0) {
-        // 模拟网络有电压就用模拟值；纯数字网络（接端口/VCC/按键）按数字电平折成 5V/0V，
-        // 否则示波器测数字信号会全是 0（模拟表里没有这些网络）
         const a = this.analogGet(c, i);
         if (a != null) v = a;
         else {

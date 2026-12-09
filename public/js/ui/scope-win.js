@@ -12,7 +12,7 @@ const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 10000
 const VB = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];                                     // V/格
 const CH_COLORS = ['#4ad6a8', '#f6c245', '#7fb0ff', '#ff7ab2'];
 const CH_NAMES = ['A', 'B', 'C', 'D'];
-const SAMPLE_US = 19.6;
+const SAMPLE_US = 19.6 * 8;   // 与 circuit.js 的 ANALOG_EVERY 对齐：模拟量每 8 次 refresh 采样一次
 
 let win = null, canvas = null, partId = null, timer = 0, ro = null;
 let opts = { timePerDiv: 1000, voltPerDiv: 2, show: [true, true, true, true] };
@@ -104,7 +104,14 @@ function closeWin() {
 
 function ensureTimer() {
   if (timer) return;
-  timer = setInterval(draw, 100);
+  timer = setInterval(draw, 150);
+  if (!document.__scopeHiddenBound) {
+    document.__scopeHiddenBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && timer) { clearInterval(timer); timer = 0; }
+      else if (!document.hidden && win && win.style.display !== 'none') ensureTimer();
+    });
+  }
 }
 
 function syncLabels() {
@@ -129,14 +136,16 @@ function resizeCanvas() {
   canvas._dpr = dpr;
 }
 
-/** 取某通道最近 n 个采样（按时间顺序） */
-function series(buf, head, n) {
+/** 复用缓冲：每帧 new Float32Array 会产生 0.6MB/s 垃圾（长时间运行拖垮浏览器），固定预分配 */
+const REUSE = [new Float32Array(4096), new Float32Array(4096), new Float32Array(4096), new Float32Array(4096)];
+
+/** 取某通道最近 n 个采样写入复用缓冲（返回实际长度） */
+function seriesInto(buf, head, n, out) {
   const cap = buf.length;
-  const cnt = Math.min(n, cap);
-  const out = new Float32Array(cnt);
+  const cnt = Math.min(n, cap, out.length);
   const start = (head - cnt + cap * 2) % cap;
   for (let i = 0; i < cnt; i++) out[i] = buf[(start + i) % cap];
-  return out;
+  return cnt;
 }
 
 function draw() {
@@ -162,24 +171,25 @@ function draw() {
   if (st && st.buf) {
     for (let k = 0; k < 4; k++) {
       if (!opts.show[k]) continue;
-      const arr = series(st.buf[k], st.head, n);
+      const len = seriesInto(st.buf[k], st.head, n, REUSE[k]);
+      const arr = REUSE[k];
       const y0 = h / 2;
       const yScale = (h / GY) / Math.max(0.01, opts.voltPerDiv);
       g.strokeStyle = CH_COLORS[k];
       g.lineWidth = 1.4;
       g.beginPath();
-      for (let i = 0; i < arr.length; i++) {
-        const x = (i / (arr.length - 1)) * w;
+      for (let i = 0; i < len; i++) {
+        const x = (i / Math.max(1, len - 1)) * w;
         const y = y0 - arr[i] * yScale;
         if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
       }
       g.stroke();
       // 测量
       let mn = Infinity, mx = -Infinity, sum = 0, rises = 0;
-      for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
-      const mid = sum / arr.length;
-      for (let i = 1; i < arr.length; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
-      const spanUs = arr.length * SAMPLE_US;
+      for (let i = 0; i < len; i++) { const v = arr[i]; if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+      const mid = sum / len;
+      for (let i = 1; i < len; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
+      const spanUs = len * SAMPLE_US;
       const f = spanUs > 0 ? rises / (spanUs / 1e6) : 0;
       meas.push(`CH${CH_NAMES[k]} Vpp ${(mx - mn).toFixed(2)}V${f >= 1 ? ' f≈' + (f >= 1000 ? (f / 1000).toFixed(2) + 'kHz' : f.toFixed(0) + 'Hz') : ''}`);
     }
@@ -200,7 +210,8 @@ function auto() {
   let best = null, bestVpp = -1, bestF = 0;
   for (let k = 0; k < 4; k++) {
     if (!opts.show[k]) continue;
-    const arr = series(st.buf[k], st.head, 2000);
+    const alen = seriesInto(st.buf[k], st.head, 2000, REUSE[k]);
+    const arr = REUSE[k].subarray(0, alen);
     let mn = Infinity, mx = -Infinity, sum = 0;
     for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
     const vpp = mx - mn;

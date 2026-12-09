@@ -444,7 +444,8 @@ D2:     DJNZ R6, D2
   const sim = new CircuitSim(sch.netlist);
   sim.setCircuit(sch.parts, sch.wires);
   let err = '';
-  try { sim.refresh(); } catch (e) { err = String(e.message || e); }
+  // 模拟量降频 8:1（ANALOG_EVERY）——刷新 8 次才跑一次模拟阶段
+  try { for (let i = 0; i < 8; i++) sim.refresh(); } catch (e) { err = String(e.message || e); }
   const st = sim.devices.get(osc.id);
   ok('H1 示波器器件 refresh 不抛错', err === '', err);
   ok('H2 示波器四通道缓冲已建立', !!(st && st.buf && st.buf.length === 4), st ? Object.keys(st).join(',') : 'no-device');
