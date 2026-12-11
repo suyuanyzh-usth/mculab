@@ -73,3 +73,31 @@ chmod 600 ~/mculab/data/.backup-cred
 1. **Render 免费实例没有持久磁盘**——每次部署/重启会重建，**不适合作为备份仓**；
 2. 云平台的静态页面有托管层缓存，新接口可能延迟生效——上传失败时脚本只提示、不影响本地备份；
 3. 备份文件含真实学生信息，**不要提交进 Git 仓库**（`data/` 已在 .gitignore 中）。
+
+## 四、灾备恢复（服务器宕机后接管）
+
+有两种恢复方式，任选其一。
+
+**方式 A：新环境离线恢复（推荐）**
+
+```sh
+# 1) 新机器上：克隆代码、准备 data/ 目录、配好 data/.backup-cred（见第二节）
+# 2) 从云平台拉最近快照并写回本地库
+node tools/restore-snapshot.mjs            # 用最新快照（需 Node 22.5+；系统 node 太旧时用
+                                           #  /home/ubuntu/node22/bin/node tools/restore-snapshot.mjs）
+# 3) 启动服务
+```
+
+脚本会先把当前库导出成 `data/backups/pre-offline-restore-*.json.gz`（可回滚），再替换学生与业务数据；
+**教师账号保留**，学生账号（含密码）与提交/成绩/题目全部恢复。
+
+**方式 B：在运行中的服务里恢复（教师 API）**
+
+```sh
+# 教师 token 调接口，name 传快照文件名，confirm 必须为 RESTORE
+curl -X POST https://<地址>/api/admin/restore \
+  -H "Content-Type: application/json" -H "x-mculab-token: <token>" \
+  -d '{"name":"snapshot-YYYYMMDD-HHMM.json.gz","confirm":"RESTORE"}'
+```
+
+**快照不含的内容**：学生仿真录制帧、附件（体积过大）；其余数据完整。

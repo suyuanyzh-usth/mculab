@@ -32,8 +32,8 @@ const q = (sql) => { try { return db.prepare(sql).all(); } catch { return []; } 
 const snap = {
   exportedAt: new Date().toISOString(),
   server: process.env.HOSTNAME || 'unit-server',
-  users: q("SELECT id,username,role,name,class_name,student_no,active,must_change_pwd,created_at,last_login FROM users"),
-  submissions: q('SELECT id,user_id,problem_id,code,schematic,report,summary,status,score,teacher_note,submitted_at,updated_at FROM submissions'),
+  users: q("SELECT id,username,role,name,class_name,student_no,active,must_change_pwd,pwd_salt,pwd_hash,created_at,last_login FROM users"),
+  submissions: q('SELECT id,user_id,problem_id,code,schematic,report,revision,summary,status,score,comment,graded_at,graded_by,returned_at,return_reason,submitted_at,updated_at FROM submissions'),
   grade_scores: q('SELECT * FROM grade_scores'),
   grade_scheme: q('SELECT * FROM grade_scheme'),
   problems: q('SELECT id,chapter,title,statement,starter,preset,published,edited,preset_data FROM problems'),

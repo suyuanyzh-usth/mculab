@@ -2433,6 +2433,99 @@ function computeStudent(scheme, scores) {
 const BACKUP_DIR = path.join(DATA, 'backups');
 function ensureBackupDir() { if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true }); return BACKUP_DIR; }
 
+/* ---------------- 快照导出/恢复：灾备接管 ----------------
+ * 场景：单位服务器宕机或数据损坏 → 在任意一套环境用最近快照恢复出可用系统。
+ * 安全约定：
+ *   · 只替换学生与业务数据，**教师账号永不覆盖**（避免恢复后把自己锁在门外）；
+ *   · 恢复前自动把当前库导出为 pre-restore-<时间>.json.gz 存进 data/backups/，可回滚；
+ *   · 必须显式传 confirm:'RESTORE' 才执行。
+ */
+function nowStamp() {
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+}
+const SNAP_TABLES = [
+  ['submissions', 'SELECT id,user_id,problem_id,code,schematic,report,revision,summary,status,score,comment,graded_at,graded_by,returned_at,return_reason,submitted_at,updated_at FROM submissions'],
+  ['grade_scores', 'SELECT * FROM grade_scores'],
+  ['grade_scheme', 'SELECT * FROM grade_scheme'],
+  ['problems', 'SELECT id,chapter,title,statement,starter,preset,published,edited,preset_data FROM problems'],
+  ['open_problems', 'SELECT * FROM open_problems'],
+  ['open_answers', 'SELECT * FROM open_answers'],
+  ['bank_items', 'SELECT * FROM bank_items'],
+  ['roster', 'SELECT * FROM roster']
+];
+function exportSnapshotNow() {
+  const out = { exportedAt: new Date().toISOString(), users: [], stats: {} };
+  const safe = (sql) => { try { return db.sql.prepare(sql).all(); } catch { return []; } };
+  out.users = safe("SELECT id,username,role,name,class_name,student_no,active,must_change_pwd,pwd_salt,pwd_hash,created_at,last_login FROM users WHERE role='student'");
+  for (const [t, sql] of SNAP_TABLES) out[t] = safe(sql);
+  out.settings = safe("SELECT key,value FROM settings WHERE key NOT LIKE '%key%'");
+  out.stats = { users: out.users.length, submissions: out.submissions.length };
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify(out), 'utf8'), { level: 9 });
+  const name = 'pre-restore-' + nowStamp() + '.json.gz';
+  fs.writeFileSync(path.join(ensureBackupDir(), name), gz);
+  return name;
+}
+
+route('POST', '/api/admin/restore', async (req, res) => {
+  const t = requireRole(req, res, 'teacher'); if (!t) return;
+  const b = await readJSON(req);
+  const name = String(b.name || '').replace(/[^\w.\-]/g, '');
+  const fp = path.join(ensureBackupDir(), name);
+  if (!/\.json\.gz$/.test(name) || !fs.existsSync(fp)) return sendJSON(res, 404, { error: '没有这个快照' });
+  if (b.confirm !== 'RESTORE') return sendJSON(res, 400, { error: '需要显式确认：body 传 confirm:"RESTORE"' });
+  let snap;
+  try { snap = JSON.parse(zlib.gunzipSync(fs.readFileSync(fp)).toString('utf8')); }
+  catch (e) { return sendJSON(res, 400, { error: '快照无法解析：' + e.message }); }
+  if (!Array.isArray(snap.users)) return sendJSON(res, 400, { error: '快照格式不正确（缺 users）' });
+
+  // 1) 先把手头这份库导出，可回滚
+  const preName = exportSnapshotNow();
+
+  // 2) 事务替换：学生与业务数据全量替换，教师账号保留
+  const cols = (arr) => arr.length ? Object.keys(arr[0]).filter(c => c !== '__proto__') : [];
+  const ins = (table, rows) => {
+    if (!rows || !rows.length) return 0;
+    const cs = cols(rows);
+    const sql = `INSERT OR REPLACE INTO ${table} (${cs.join(',')}) VALUES (${cs.map(() => '?').join(',')})`;
+    const st = db.sql.prepare(sql);
+    let n = 0;
+    for (const r of rows) { st.run(...cs.map(c => r[c] === undefined ? null : r[c])); n++; }
+    return n;
+  };
+  const report = {};
+  db.sql.exec('BEGIN');
+  try {
+    db.sql.exec("DELETE FROM users WHERE role='student'");
+    report.users = ins('users', snap.users);
+    db.sql.exec('DELETE FROM grade_scores');
+    db.sql.exec('DELETE FROM submissions');
+    report.submissions = ins('submissions', snap.submissions);
+    report.grade_scores = ins('grade_scores', snap.grade_scores);
+    if (snap.grade_scheme && snap.grade_scheme.length) {
+      const sc = snap.grade_scheme[0];
+      db.sql.prepare('UPDATE grade_scheme SET name=?, pass_score=?, decimals=?, stages=?, items=?, updated_at=? WHERE id=1')
+        .run(sc.name || '成绩方案', sc.pass_score ?? 60, sc.decimals ?? 0, sc.stages || '[]', sc.items || '[]', nowLocal());
+    }
+    for (const [table] of SNAP_TABLES) {
+      if (!['submissions', 'grade_scores', 'grade_scheme'].includes(table) && Array.isArray(snap[table])) {
+        try { db.sql.exec(`DELETE FROM ${table}`); } catch { }
+        report[table] = ins(table, snap[table]);
+      }
+    }
+    db.sql.exec('COMMIT');
+  } catch (e) {
+    try { db.sql.exec('ROLLBACK'); } catch { }
+    return sendJSON(res, 500, { error: '恢复失败已回滚：' + e.message, preBackup: preName });
+  }
+  db.logEvent(t.id, 'snapshot_restore', { name, report });
+  sendJSON(res, 200, {
+    ok: true, restoredFrom: name, preBackup: preName, report,
+    note: '学生账号（含密码）与业务数据已替换；教师账号未动。可让受影响用户重新登录。'
+  });
+});
+
 route('POST', '/api/admin/backup/upload', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
