@@ -321,7 +321,9 @@ const route = (method, pattern, handler, opts = {}) => {
 /* ============ 认证 ============ */
 route('POST', '/api/auth/login', async (req, res) => {
   const { username, password } = await readJSON(req);
-  const u = db.getUserByName(normKey(username));
+  let u = db.getUserByName(normKey(username));
+  // 名单补全后，学生可用学号或姓名当登录名（密码仍是他自己设的）
+  if (!u) u = db.findStudentByNoOrName(String(username || '').trim());
   if (!u || !db.checkPassword(u, String(password || ''))) { db.logEvent(u?.id ?? null, 'login_fail', { username }); return sendJSON(res, 401, { error: '账号或密码错误' }); }
   if (!u.active) return sendJSON(res, 403, { error: '账号已停用，请联系教师' });
   const token = db.createSession(u.id);
@@ -1166,6 +1168,53 @@ route('POST', '/api/teacher/submissions/:id/grade', async (req, res, params) => 
 });
 
 /* ============ 教师端 ============ */
+/*
+ * 学生名单批量补全：按名单逐行匹配平台学生（学号优先，其次账号=学号/账号含学号/姓名唯一），
+ * 命中的学生补齐 学号/姓名/班级（账号与密码绝不动）。apply=false 只出报告不写库。
+ */
+route('POST', '/api/teacher/students/bulk-match', async (req, res) => {
+  const t = requireRole(req, res, 'teacher'); if (!t) return;
+  const b = await readJSON(req);
+  const roster = Array.isArray(b.roster) ? b.roster : [];
+  const apply = b.apply === true;
+  if (!roster.length) return sendJSON(res, 400, { error: '名单为空' });
+  const students = db.sql.prepare("SELECT * FROM users WHERE role='student'").all();
+  const norm = (x) => String(x || '').replace(/\s+/g, '');
+  const byNo = new Map(), byName = new Map();
+  for (const st of students) {
+    if (st.student_no) byNo.set(norm(st.student_no), st);
+    if (st.name) { const arr = byName.get(norm(st.name)) || []; arr.push(st); byName.set(norm(st.name), arr); }
+  }
+  const report = { matched: [], updated: 0, ambiguous: [], unmatchedRoster: [], platformOnly: [] };
+  const used = new Set();
+  for (const r of roster) {
+    const no = norm(r.no), name = norm(r.name), cls = String(r.cls || '').trim();
+    if (!no && !name) continue;
+    let hit = null, how = '';
+    if (no && byNo.has(no)) { hit = byNo.get(no); how = '学号一致'; }
+    if (!hit && no) { const x = students.find(x2 => norm(x2.username) === no); if (x) { hit = x; how = '账号即学号'; } }
+    if (!hit && no) { const x = students.find(x2 => norm(x2.username).includes(no)); if (x) { hit = x; how = '账号含学号'; } }
+    if (!hit && name) {
+      const arr = byName.get(name) || [];
+      if (arr.length === 1) { hit = arr[0]; how = '姓名一致'; }
+      else if (arr.length > 1) { report.ambiguous.push({ no, name, candidates: arr.map(a => a.username), note: '平台内重名' }); continue; }
+    }
+    if (!hit && name) { const x = students.find(x2 => norm(x2.username) === name); if (x) { hit = x; how = '账号即姓名'; } }
+    if (!hit) { report.unmatchedRoster.push({ no, name, cls }); continue; }
+    if (used.has(hit.id)) { report.ambiguous.push({ no, name, candidates: [hit.username], note: '同一账号被多行名单命中' }); continue; }
+    used.add(hit.id);
+    report.matched.push({ username: hit.username, how, no, name, cls, before: { studentNo: hit.student_no || '', name: hit.name || '', className: hit.class_name || '' } });
+    if (apply) {
+      db.sql.prepare('UPDATE users SET student_no=?, name=?, class_name=? WHERE id=?')
+        .run(no || hit.student_no || '', name || hit.name || '', cls || hit.class_name || '', hit.id);
+      report.updated++;
+    }
+  }
+  report.platformOnly = students.filter(x => !used.has(x.id)).map(x => ({ username: x.username, name: x.name || '', studentNo: x.student_no || '' }));
+  db.logEvent(t.id, 'students_bulk_match', { roster: roster.length, matched: report.matched.length, updated: report.updated, apply });
+  sendJSON(res, 200, report);
+});
+
 route('GET', '/api/teacher/students', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   sendJSON(res, 200, { students: db.listStudents(), classes: db.classes() });

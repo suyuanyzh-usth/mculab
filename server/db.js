@@ -492,6 +492,18 @@ export class DB {
 
   /* ---------------------------------------------------------- 用户 */
   getUserByName(username) { return this.sql.prepare('SELECT * FROM users WHERE username = ?').get(username); }
+  /**
+   * 学生用学号或姓名登录（名单补全后学生不必记住自己起的账号）。
+   * 学号精确匹配；姓名必须库内唯一（重名返回 null，避免登错人）。
+   */
+  findStudentByNoOrName(key) {
+    const k = String(key || '').trim();
+    if (!k) return null;
+    const byNo = this.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no = ? LIMIT 1").get(k);
+    if (byNo) return byNo;
+    const byName = this.sql.prepare("SELECT * FROM users WHERE role='student' AND name = ?").all(k);
+    return byName.length === 1 ? byName[0] : null;
+  }
   getUser(id) { return this.sql.prepare('SELECT * FROM users WHERE id = ?').get(id); }
   createUser({ username, password, role, name = '', className = '', studentNo = '', mustChange = 0 }) {
     const { salt, hash } = hashPassword(password);
