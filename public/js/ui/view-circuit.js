@@ -7,6 +7,7 @@ import {
   $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim
 } from './core.js';
 import { DEVICE_DEFS, CATEGORIES } from '../core/circuit.js';
+import { tapKey } from './key-press.js';
 import {
   Schematic, Part, Wire, renderSchematic, schematicBounds, PRESETS, Diagnostics,
   setCrossWarn, loadCrossWarnPref, crossWarnEnabled

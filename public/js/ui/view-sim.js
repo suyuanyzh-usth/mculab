@@ -5,6 +5,7 @@
  */
 import { $, el, api, state, toast, bus, esc, fmtDur, hex2, ensureSim, bindCircuit, loadHexIntoSim, setView } from './core.js';
 import { captureSimFrames } from './submit-work.js';
+import { pressKey } from './key-press.js';
 import { renderSchematic, schematicBounds } from '../schematic/schematic.js';
 
 const MCU_CYC_PER_SEC = 11059200 / 12;
@@ -32,9 +33,10 @@ export function init() {
       const part = state.sch && state.sch.parts.find(p => p.id === id);
       if (!part) return;
 
-      /* 按键器件：按住接通、松开断开（与 Proteus 物理按键一致） */
+      /* 按键器件：全局语义——短按=脉冲(选择)，长按=持续电平 */
       if (part.type === 'key') {
-        setKeyPressed(id, true, g, 180);
+        if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
+        window.__keyRelease = pressKey(state.sim, id, g);
         return;
       }
 
@@ -84,21 +86,6 @@ export function show() {
  * 表现为"波形只走几个周期就停在表尾高电平"。
  * 现在改为 pointerdown/up：按住多久，端口就低多久。
  */
-function setKeyPressed(partId, down, btnEl, holdMs) {
-  if (!state.running && down) { toast('先点「运行」再按按键', 'warn'); return; }
-  const st = state.sim && state.sim.devices ? state.sim.devices.get(partId) : null;
-  if (!st) return;
-  st.pressed = !!down;
-  if (btnEl && btnEl.classList) btnEl.classList.toggle('is-down', !!down);
-  if (down && holdMs) {
-    // 点一下 = 一个足够长的低脉冲，让 CPU 的"松开→按下"边沿检测稳定捕获；
-    // 波形是否持续由程序里的 wave 变量决定（锁存式），与按键保持无关。
-    setTimeout(() => {
-      if (st.pressed) { st.pressed = false; if (btnEl && btnEl.classList) btnEl.classList.remove('is-down'); }
-    }, holdMs);
-  }
-}
-
 /** 仿真页按键条：列出电路里的按键，点击即"按一下"（与原理图点击等价） */
 function renderKeyBar() {
   const bar = $('#simKeysBar'); if (!bar) return;
@@ -111,7 +98,8 @@ function renderKeyBar() {
     const b = el('button', { class: 'btn sm sim-key', text: (c.props && c.props.label) || ('按键 #' + (i + 1)) });
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      setKeyPressed(c.id, true, b, 180);
+      if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
+      window.__keyRelease = pressKey(state.sim, c.id, b);
     });
     bar.append(b);
   });
