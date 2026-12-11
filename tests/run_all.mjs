@@ -44,6 +44,14 @@ console.log('================================================================');
 console.log(` 套件: ${totalPass} 通过 / ${totalFail} 失败 / ${skipped} 跳过`);
 console.log('================================================================');
 
+// 软著材料新鲜度：与代码同步更新，是每轮必做项，漏掉直接判失败
+{
+  const sw = spawnSync(node, [path.join(ROOT, 'tools', 'check_sw_freshness.mjs')], { cwd: ROOT, encoding: 'utf8' });
+  const o = ((sw.stdout || '') + (sw.stderr || '')).trim();
+  if (o) console.log(o);
+  if (sw.status !== 0) totalFail++;
+}
+
 // 可选的 bash 侧前置步骤提示
 if (!fs.existsSync(path.join(ROOT, 'tests', 'fixtures'))) {
   console.log('\n提示：oracle 交叉验证需要先用 bash 生成参照数据：');
