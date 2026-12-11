@@ -32,19 +32,10 @@ export function init() {
       const part = state.sch && state.sch.parts.find(p => p.id === id);
       if (!part) return;
 
-      /*
-       * 点按按键器件：按下 150ms 自动松开（和"按键条"一致的行为）。
-       * 之前这里只处理了示波器双击，点按键完全无反应——学生只能去点页面顶部的按键条，
-       * 而按键条和画布上的按键视觉上是同一个东西，自然被认为是"按键坏了"。
-       */
+      /* 按键器件：按住接通、松开断开（与 Proteus 物理按键一致） */
       if (part.type === 'key') {
-        if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
-        const st = state.sim && state.sim.devices ? state.sim.devices.get(id) : null;
-        if (!st) return;
-        st.pressed = true;
-        const gEl = g;
-        gEl.classList && gEl.classList.add('key-down');
-        setTimeout(() => { st.pressed = false; if (gEl.classList) gEl.classList.remove('key-down'); }, 150);
+        window.__heldKeyId = id;
+        setKeyPressed(id, true, g);
         return;
       }
 
@@ -56,6 +47,19 @@ export function init() {
       } else { lastOscPart = id; lastOscAt = now; }
     });
   }
+
+  /* 松开鼠标/触摸：释放当前按住的按键（含拖出画布、触摸取消） */
+  const releaseKey = () => {
+    if (!window.__heldKeyId) return;
+    setKeyPressed(window.__heldKeyId, false, null);
+    const el = document.querySelector('#simRoot [data-part="' + window.__heldKeyId + '"]');
+    if (el && el.classList) el.classList.remove('key-down');
+    window.__heldKeyId = 0;
+  };
+  simCanvasEl.addEventListener('pointerup', releaseKey);
+  simCanvasEl.addEventListener('pointerleave', releaseKey);
+  simCanvasEl.addEventListener('pointercancel', releaseKey);
+  window.addEventListener('pointerup', releaseKey);
   $('#speedSelect').addEventListener('change', (e) => { state.speed = Number(e.target.value) || 1; });
 
   bus.on('hex-ready', async ({ hex }) => {
@@ -86,6 +90,21 @@ export function show() {
 }
 
 
+/*
+ * 按键的"物理"行为：按下接通、松开断开，电平保持到松开为止。
+ * 之前用 setTimeout 130ms 自动松开（脉冲式），与 Proteus 里按住开关的行为不一致——
+ * 教师教材代码里 while(flag==1) 需要 flag 一直保持，脉冲一松就退出，
+ * 表现为"波形只走几个周期就停在表尾高电平"。
+ * 现在改为 pointerdown/up：按住多久，端口就低多久。
+ */
+function setKeyPressed(partId, down, btnEl) {
+  if (!state.running && down) { toast('先点「运行」再按按键', 'warn'); return; }
+  const st = state.sim && state.sim.devices ? state.sim.devices.get(partId) : null;
+  if (!st) return;
+  st.pressed = !!down;
+  if (btnEl && btnEl.classList) btnEl.classList.toggle('is-down', !!down);
+}
+
 /** 仿真页按键条：列出电路里的按键，点击即"按一下"（与原理图点击等价） */
 function renderKeyBar() {
   const bar = $('#simKeysBar'); if (!bar) return;
@@ -96,12 +115,17 @@ function renderKeyBar() {
   bar.innerHTML = '<span class="small muted">按键（点击 = 按一下）：</span>';
   keys.forEach((c, i) => {
     const b = el('button', { class: 'btn sm sim-key', text: (c.props && c.props.label) || ('按键 #' + (i + 1)) });
-    b.addEventListener('click', () => {
-      if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
-      const st = sim.devices.get(c.id); if (!st) return;
-      st.pressed = true;
-      b.classList.add('is-down');
-      setTimeout(() => { st.pressed = false; b.classList.remove('is-down'); }, 130);
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      window.__heldKeyId = c.id;
+      setKeyPressed(c.id, true, b);
+    });
+    b.addEventListener('pointerup', () => {
+      window.__heldKeyId = 0;
+      setKeyPressed(c.id, false, b);
+    });
+    b.addEventListener('pointerleave', () => {
+      if (window.__heldKeyId === c.id) { window.__heldKeyId = 0; setKeyPressed(c.id, false, b); }
     });
     bar.append(b);
   });
