@@ -921,6 +921,8 @@ export class CircuitSim {
 
   /* -------------------------------------------------- 器件刷新 */
   refresh() {
+    // 每轮求解前恢复端口外部掩码（器件循环会按当前状态重新拉低；按键松开即恢复高）
+    if (this.cpu && this.cpu.portExt) { for (let p = 0; p < 5; p++) this.cpu.portExt[p] = 0xFF; }
     const nets = this.netlist.nets;
     // 1) 先判定每个网络的"被拉低"状态（按键/开关/三极管等）
     for (const n of nets) { n.low = n.hasGnd; n.high = n.hasVcc; }
@@ -998,9 +1000,24 @@ export class CircuitSim {
     if (this.onRefresh) { try { this.onRefresh(this); } catch { /* 采样异常不能影响仿真 */ } }
   }
 
+  /*
+   * 把某个器件的引脚网络标记为低电平。
+   * 除了给网表置 low（供 netLevel 计算），还要把接在该网络上的 **MCU 引脚**
+   * 写进 cpu.portExt（0 = 被外部拉低）——否则 CPU 读 P1 仍是锁存器的 FF。
+   * 按键、拨码开关、矩阵键盘都走这里，一处修好全部生效。
+   */
   markNetLow(c, pinIdx) {
-    const n = this.netlist.nets[this.netlist.netOf(this.netlist.pinNet, c.id, pinIdx)];
-    if (n) n.low = true;
+    const ni = this.netlist.netOf(this.netlist.pinNet, c.id, pinIdx);
+    const n = this.netlist.nets[ni];
+    if (!n) return;
+    n.low = true;
+    const cpu = this.cpu;
+    if (cpu && cpu.portExt) {
+      for (const m of n.members) {
+        const pid = this.pinIdOf(m.comp && m.comp.id ? m.comp.id : m.comp, m.pin);
+        if (pid !== null) cpu.portExt[(pid >> 3) & 7] &= ~(1 << (pid & 7)) & 0xFF;
+      }
+    }
   }
   pinLevel(c, pinIdx) {
     const n = this.netlist.netOf(this.netlist.pinNet, c.id, pinIdx);

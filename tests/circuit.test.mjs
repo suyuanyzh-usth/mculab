@@ -453,6 +453,25 @@ D2:     DJNZ R6, D2
   ok('H3 CHA 接 VCC 采样到 5V', v !== undefined && Math.abs(v - 5) < 0.01, 'v=' + v);
 }
 
+/* ============================ I. 按键拉低端口（防回归） ============================ */
+{
+  // 曾经的缺陷：按键只设 net.low，CPU 读 P1 仍是锁存器 FF，学生按按键程序没反应。
+  // 修法：markNetLow 同步写 cpu.portExt；每轮 refresh 恢复。
+  const sch = PRESETS.dac_wave();
+  const sim = new CircuitSim(sch.netlist);
+  const cpu = new CPU8051();
+  sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires); cpu.reset();
+  const keys = sch.parts.filter(x => x.type === 'key');
+  sim.run(2000);
+  ok('I1 未按键 P1 = 0xFF', (cpu.readSfr(0x90) & 0xFF) === 0xFF);
+  sim.devices.get(keys[0].id).pressed = true; sim.run(2000);
+  ok('I2 按键按下后 CPU 读到低电平（P1=0xFE）', (cpu.readSfr(0x90) & 0xFF) === 0xFE, '实际 0x' + (cpu.readSfr(0x90) & 0xFF).toString(16));
+  sim.devices.get(keys[0].id).pressed = false; sim.run(2000);
+  ok('I3 松开后恢复高电平（P1=0xFF）', (cpu.readSfr(0x90) & 0xFF) === 0xFF);
+  sim.devices.get(keys[2].id).pressed = true; sim.run(2000);
+  ok('I4 按下 P1.2 不影响其他位（P1=0xFB）', (cpu.readSfr(0x90) & 0xFF) === 0xFB);
+}
+
 /* ============================ 汇总 ============================ */
 console.log('\n===== 原理图 / 网表 / 器件仿真 集成测试 =====\n');
 console.log(out.join('\n'));

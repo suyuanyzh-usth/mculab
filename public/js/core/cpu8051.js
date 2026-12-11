@@ -268,6 +268,10 @@ export class CPU8051 {
     return v & 0xFF;
   }
   readPort(port) { return this.pinValue(port); }
+  /*
+   * 读引脚：端口电平（portExt 已经把"外部拉低"算进去了）。
+   * 按键/拨码/键盘通过 CircuitSim.markNetLow → cpu.portExt 把位拉低，这里自然读到 0。
+   */
   readPin(pinId) { return (this.pinValue((pinId >> 3) & 7) >> (pinId & 7)) & 1; }
 
   setPortExt(port, mask) {
