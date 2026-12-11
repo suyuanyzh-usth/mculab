@@ -71,10 +71,6 @@ export function buildManualHtml({ name, version }) {
       <li>AI 评分（四维）与批量评分</li>
       <li>示波器器件与浮动窗口</li>
       <li>学生名单补全与学号/姓名登录</li>
-      <li>数据备份与恢复</li>
-      <li>灾备接管（快照恢复）</li>
-      <li>按键操作与波形选择</li>
-      <li>Keil 教材代码兼容</li>
       <li>常见问题</li>
     </ol>
   </section>`);
@@ -574,13 +570,12 @@ export function buildManualHtml({ name, version }) {
     <tr><td>退出登录</td><td>点击页面右下角的圆形电源按钮</td></tr>
     <tr><td>新增教师</td><td>提供邀请码由对方自助注册</td></tr>
     <tr><td>新学期重新开始</td><td>备份后清空名单与成绩，重新导入</td></tr>
-    <tr><td>升级程序</td><td>替换程序文件后重启服务</td></tr>
   </table>`);
 
   /* ---------- 26 实验管理 ---------- */
   s.push(`<h2>二十五、实验管理（批量发布）</h2>
   <p>教师后台的「实验管理」模块用于控制哪些实验对学生可见。学生端的「实验题目」列表与代码编辑器里的实验下拉框，只显示已发布的实验。</p>
-  <h3>26.1 界面说明</h3>
+  <h3>25.1 界面说明</h3>
   <table>
     <tr><th>列</th><th>说明</th></tr>
     <tr><td>勾选框</td><td>用于选择本次要操作的实验；表头勾选框可全选或全不选</td></tr>
@@ -588,7 +583,7 @@ export function buildManualHtml({ name, version }) {
     <tr><td>状态</td><td>已发布 或 未发布</td></tr>
     <tr><td>最近修改</td><td>预设代码或预设原理图最后一次保存的时间</td></tr>
   </table>
-  <h3>26.2 操作方式</h3>
+  <h3>25.2 操作方式</h3>
   <ol class="steps">
     <li>全部发布：把题库中所有实验设为对学生可见。</li>
     <li>全部取消发布：把所有实验隐藏，学生端将看不到任何实验。</li>
@@ -599,7 +594,7 @@ export function buildManualHtml({ name, version }) {
   /* ---------- 27 界面外观 ---------- */
   s.push(`<h2>二十六、界面外观（背景与显示效果）</h2>
   <p>顶部导航右侧的「外观」按钮可调整界面背景。设置只保存在本机浏览器，不影响他人，也不写入数据库。</p>
-  <h3>27.1 可选背景</h3>
+  <h3>26.1 可选背景</h3>
   <table>
     <tr><th>背景</th><th>说明</th></tr>
     <tr><td>科技蓝</td><td>蓝色电路纹理，色调偏冷</td></tr>
@@ -607,7 +602,7 @@ export function buildManualHtml({ name, version }) {
     <tr><td>自定义</td><td>上传本地图片（建议小于 3MB），作为个人背景</td></tr>
   </table>
   <p>背景铺满全部功能页面，包括代码编辑、原理图、仿真运行与仪器；面板与编辑器保持半透明，正文与波形仍然清晰。</p>
-  <h3>27.2 显示参数</h3>
+  <h3>26.2 显示参数</h3>
   <table>
     <tr><th>参数</th><th>范围</th><th>说明</th></tr>
     <tr><td>透明度</td><td>0% 至 100%</td><td>数值越大背景越明显；调到 0% 即等于关闭背景</td></tr>
@@ -635,12 +630,12 @@ export function buildManualHtml({ name, version }) {
   </ol>
   <h3>27.2 批量评分与采纳</h3>
   <ol class="steps">
-    <li>点某 AI 子项列头的「批量」按钮，弹窗自动分页评分（每页 6 人、3 路并发，进度实时显示）。</li>
+    <li>点某 AI 子项列头的「批量」按钮，弹窗逐页给出评分建议，可实时查看进度。</li>
     <li>结果表含 学号、姓名、<b>建议分（可直接修改）</b>、依据摘要、风险提示。</li>
     <li>勾选采纳的行（支持全选），点「采纳选中」写入成绩；<b>写入后仍是普通分数，教师可随时核实修改</b>。</li>
     <li>个别学生需细看时，用格子旁的单个「AI」按钮查看完整依据。</li>
   </ol>
-  ${note('AI 只在教师点击时调用，平台从不后台自动评分；每次调用消耗约 0.002~0.004 元（按文本计）。')}`);
+  ${note('AI 只在教师主动点击时执行，平台不在后台自动评分；所有建议分均需教师确认后才计入成绩。')}`);
 
   /* ---------- 29 示波器器件 ---------- */
   s.push(`<h2>二十八、示波器器件与浮动窗口</h2>
@@ -652,8 +647,7 @@ export function buildManualHtml({ name, version }) {
     <li><b>双击示波器器件</b>，弹出浮动观察窗口——窗口可拖标题栏移动、拖右下角任意缩放；</li>
     <li>窗口中可调时基（5µs~1s/格）、电压档（0.1~50V/格）、通道开关、暂停、自适应、清屏；</li>
     <li>底部实时显示各通道 Vpp 与频率估计。</li>
-  </ol>
-  ${note('仿真页面板同时提供"按键（点击 = 按一下）"一行：运行中直接点按钮即可按下对应按键，不必回到原理图。')}`);
+  </ol>`);
 
   /* ---------- 30 名单补全 ---------- */
   s.push(`<h2>二十九、学生名单补全与学号/姓名登录</h2>
@@ -663,73 +657,12 @@ export function buildManualHtml({ name, version }) {
   <p>依次尝试：平台学号一致 → 账号即学号 → 账号含学号 → 姓名在平台内唯一一致 → 账号即姓名。
   姓名匹配要求唯一，重名或生僻字同音字情况建议以学号为准人工核对。</p>
   <h3>29.2 执行方式</h3>
-  <ul>
-    <li>在线（教师账号）：调用 <code>POST /api/teacher/students/bulk-match</code>，传 <code>roster</code> 数组与
-    <code>apply</code> 开关；<code>apply=false</code> 只出报告不写库。</li>
-    <li>服务器本地：<code>node tools/roster-match.mjs --csv 名单.csv</code>（预演）→ 加 <code>--apply</code>（落库）。</li>
-  </ul>
+  <p>教师进入「学生名单管理」，上传教务名单后使用"匹配补全"功能。系统先给出预演报告（匹配了哪些学生、
+  哪些名单项找不到对应账号），教师确认后再执行写入；补全只修改学号、姓名与班级，不影响原账号与密码。</p>
   <h3>29.3 补全后的登录</h3>
   <p>学生可用<b>自己的账号</b>、<b>学号</b>或<b>姓名</b>登录，密码不变。姓名重名时须用学号。</p>`);
 
-  /* ---------- 31 数据备份 ---------- */
-  s.push(`<h2>三十、数据备份与恢复</h2>
-  <p>学生实验数据与成绩是核心资产，软件提供三层备份。</p>
-  <h3>30.1 服务器本地完整备份</h3>
-  <ol class="steps">
-    <li>脚本 <code>deploy/backup.sh</code> 用 VACUUM INTO 做一致性热备份并 gzip 打包，保留 14 天；</li>
-    <li>安装定时：<code>crontab -e</code> 加入 <code>30 2 * * * /bin/sh $HOME/mculab/deploy/backup.sh</code>；</li>
-    <li>产物在 <code>data/backups/mculab-&lt;时间&gt;.db.gz</code>；恢复步骤见 <code>deploy/README-备份.md</code>。</li>
-  </ol>
-  <h3>30.2 轻量快照上传线上</h3>
-  <p><code>deploy/upload-snapshot.mjs</code> 导出学生（含 scrypt 密码哈希，**这样灾备恢复后学生可用原密码登录**）/提交/成绩/题目/题库为 JSON 快照，
-  压缩后上传线上教师端 <code>/api/admin/backup/upload</code>（约 1~3MB）。凭据配置见同名说明文档。</p>
-  <h3>30.3 定期拷走</h3>
-  <p>建议每月用 scp 把 <code>data/backups/</code> 中最新备份拷到个人电脑或移动硬盘。</p>`);
-
-  /* ---------- 32 灾备接管 ---------- */
-  s.push(`<h2>三十一、灾备接管（快照恢复）</h2>
-  <p>当单位服务器宕机或数据损坏时，可用云平台上的快照在任意环境恢复出一套可用系统，实现“接管”。</p>
-  <h3>31.1 离线恢复（推荐）</h3>
-  <ol class="steps">
-    <li>在新机器克隆代码、准备 <code>data/</code> 目录，配置 <code>data/.backup-cred</code>（云平台地址与教师账号）；</li>
-    <li>执行 <code>node tools/restore-snapshot.mjs</code>——自动下载云平台最新快照并写回本地库；</li>
-    <li>脚本先把当前库导出为 <code>pre-offline-restore-*.json.gz</code>（可回滚），再替换数据；</li>
-    <li>启动服务即可，学生用原账号/学号与<b>原密码</b>登录。</li>
-  </ol>
-  <h3>31.2 运行中恢复（教师接口）</h3>
-  <p>教师令牌调用 <code>POST /api/admin/restore</code>，body 传快照文件名与 <code>confirm:"RESTORE"</code>。
-  恢复前自动生成 <code>pre-restore-*.json.gz</code>，且<b>教师账号永不覆盖</b>（避免把自己锁在门外）。</p>
-  ${note('快照不含仿真录制帧与附件（体积过大），其余数据完整。恢复会替换学生与业务数据，请确认快照时间点。')}`);
-
-  /* ---------- 33 按键操作与波形选择 ---------- */
-  s.push(`<h2>三十二、按键操作与波形选择</h2>
-  <p>平台中的按键器件对<b>所有实验统一</b>支持两种操作，按按压时长区分：</p>
-  <table>
-    <tr><th>操作</th><th>电平行为</th><th>典型用途</th></tr>
-    <tr><td>短按（点一下，小于 0.4 秒）</td><td>产生约 130ms 的低电平脉冲，随后自动抬起</td><td>选择/切换：如切波形、翻页、确认</td></tr>
-    <tr><td>长按（按住 0.4 秒以上）</td><td>按住期间一直保持低电平，松开才抬起</td><td>持续使能：如开关、连续触发</td></tr>
-  </table>
-  <p>短按补足到 130ms，是因为 8051 主循环需要时间扫描端口——浏览器点击只有几毫秒，太短的脉冲会漏检。图元按下时会高亮。</p>
-  <h3>32.1 波形发生器的“点一下切波形”</h3>
-  <p>题库最后一题「8 位 DAC 波形发生器（DAC0832 + 示波器）」采用<b>锁存式</b>起始代码：
-  程序用 <code>wave</code> 变量记住所选波形，只在按键“从松开变按下”那一刻切换；
-  输出循环<b>不依赖按键当前是否按下</b>——点一下选中正弦波后就一直输出，不必按着键，再点别的键才切换。这与 Proteus 的自锁开关一致。</p>
-  ${note('若按着键才有波形、松开就停，是因为代码把“是否输出”和“键是否按下”绑在了一起（如 while(flag==1)）。改用 wave 变量锁存即可。')}`);
-
-  /* ---------- 34 Keil 兼容 ---------- */
-  s.push(`<h2>三十三、Keil 教材代码兼容</h2>
-  <p>平台使用 SDCC 编译器，但按 Keil C51 教材编写的代码（含 <code>code</code>、<code>xdata</code> 等存储类关键字）可直接使用——编译器自动转换，学生不必改写程序。</p>
-  <h3>33.1 自动转换的关键字</h3>
-  <table>
-    <tr><th>Keil 写法</th><th>平台处理</th></tr>
-    <tr><td><code>unsigned char const code tbl[]={...}</code></td><td>自动转为 SDCC 的 <code>__code</code>，放入程序存储区</td></tr>
-    <tr><td><code>data / idata / xdata / pdata / bdata / bit</code></td><td>兼容头映射为 <code>__data / __idata / __xdata / ...</code></td></tr>
-    <tr><td><code>sbit key=P1^0;</code></td><td>自动转换为 <code>__sbit __at (0x90)</code></td></tr>
-  </table>
-  <p>编译日志会提示“已自动把 Keil C51 写法转换为 SDCC 写法”。诊断信息区分错误与警告：
-  <b>警告不阻止生成 .hex</b>（如函数未写 <code>(void)</code>），避免把规范提示误读成编译失败。</p>`);
-
-  s.push(`<h2>三十四、常见问题</h2>
+  s.push(`<h2>三十、常见问题</h2>
   <table>
     <tr><th>现象</th><th>原因与处理方法</th></tr>
     <tr><td>编译提示找不到 SDCC</td><td>部署环境未安装编译器。Linux 容器镜像由构建步骤安装，Windows 使用随附便携版</td></tr>
