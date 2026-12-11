@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>芯跳实验室 V1.1 用户手册</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>芯跳实验室 V1.2 用户手册</title>
 <style>
   @page { size: A4; margin: 18mm 16mm 16mm; }
   * { box-sizing: border-box; }
@@ -39,7 +39,7 @@
     <h2>用 户 手 册</h2>
     <table class="cover-tb">
       <tr><th>软件名称</th><td>芯跳实验室</td></tr>
-      <tr><th>版本号</th><td>V1.1</td></tr>
+      <tr><th>版本号</th><td>V1.2</td></tr>
       <tr><th>文档类型</th><td>软件说明书</td></tr>
       <tr><th>适用对象</th><td>授课教师、学生</td></tr>
     </table>
@@ -77,6 +77,9 @@
       <li>示波器器件与浮动窗口</li>
       <li>学生名单补全与学号/姓名登录</li>
       <li>数据备份与恢复</li>
+      <li>灾备接管（快照恢复）</li>
+      <li>按键操作与波形选择</li>
+      <li>Keil 教材代码兼容</li>
       <li>常见问题</li>
     </ol>
   </section><h2>一、软件概述</h2>
@@ -721,10 +724,44 @@
     <li>产物在 <code>data/backups/mculab-&lt;时间&gt;.db.gz</code>；恢复步骤见 <code>deploy/README-备份.md</code>。</li>
   </ol>
   <h3>30.2 轻量快照上传线上</h3>
-  <p><code>deploy/upload-snapshot.mjs</code> 导出学生（不含密码）/提交/成绩/题目/题库为 JSON 快照，
+  <p><code>deploy/upload-snapshot.mjs</code> 导出学生（含 scrypt 密码哈希，**这样灾备恢复后学生可用原密码登录**）/提交/成绩/题目/题库为 JSON 快照，
   压缩后上传线上教师端 <code>/api/admin/backup/upload</code>（约 1~3MB）。凭据配置见同名说明文档。</p>
   <h3>30.3 定期拷走</h3>
-  <p>建议每月用 scp 把 <code>data/backups/</code> 中最新备份拷到个人电脑或移动硬盘。</p><h2>三十一、常见问题</h2>
+  <p>建议每月用 scp 把 <code>data/backups/</code> 中最新备份拷到个人电脑或移动硬盘。</p><h2>三十一、灾备接管（快照恢复）</h2>
+  <p>当单位服务器宕机或数据损坏时，可用云平台上的快照在任意环境恢复出一套可用系统，实现“接管”。</p>
+  <h3>31.1 离线恢复（推荐）</h3>
+  <ol class="steps">
+    <li>在新机器克隆代码、准备 <code>data/</code> 目录，配置 <code>data/.backup-cred</code>（云平台地址与教师账号）；</li>
+    <li>执行 <code>node tools/restore-snapshot.mjs</code>——自动下载云平台最新快照并写回本地库；</li>
+    <li>脚本先把当前库导出为 <code>pre-offline-restore-*.json.gz</code>（可回滚），再替换数据；</li>
+    <li>启动服务即可，学生用原账号/学号与<b>原密码</b>登录。</li>
+  </ol>
+  <h3>31.2 运行中恢复（教师接口）</h3>
+  <p>教师令牌调用 <code>POST /api/admin/restore</code>，body 传快照文件名与 <code>confirm:"RESTORE"</code>。
+  恢复前自动生成 <code>pre-restore-*.json.gz</code>，且<b>教师账号永不覆盖</b>（避免把自己锁在门外）。</p>
+  <div class="note"><b>注意</b>快照不含仿真录制帧与附件（体积过大），其余数据完整。恢复会替换学生与业务数据，请确认快照时间点。</div><h2>三十二、按键操作与波形选择</h2>
+  <p>平台中的按键器件对<b>所有实验统一</b>支持两种操作，按按压时长区分：</p>
+  <table>
+    <tr><th>操作</th><th>电平行为</th><th>典型用途</th></tr>
+    <tr><td>短按（点一下，小于 0.4 秒）</td><td>产生约 130ms 的低电平脉冲，随后自动抬起</td><td>选择/切换：如切波形、翻页、确认</td></tr>
+    <tr><td>长按（按住 0.4 秒以上）</td><td>按住期间一直保持低电平，松开才抬起</td><td>持续使能：如开关、连续触发</td></tr>
+  </table>
+  <p>短按补足到 130ms，是因为 8051 主循环需要时间扫描端口——浏览器点击只有几毫秒，太短的脉冲会漏检。图元按下时会高亮。</p>
+  <h3>32.1 波形发生器的“点一下切波形”</h3>
+  <p>题库最后一题「8 位 DAC 波形发生器（DAC0832 + 示波器）」采用<b>锁存式</b>起始代码：
+  程序用 <code>wave</code> 变量记住所选波形，只在按键“从松开变按下”那一刻切换；
+  输出循环<b>不依赖按键当前是否按下</b>——点一下选中正弦波后就一直输出，不必按着键，再点别的键才切换。这与 Proteus 的自锁开关一致。</p>
+  <div class="note"><b>注意</b>若按着键才有波形、松开就停，是因为代码把“是否输出”和“键是否按下”绑在了一起（如 while(flag==1)）。改用 wave 变量锁存即可。</div><h2>三十三、Keil 教材代码兼容</h2>
+  <p>平台使用 SDCC 编译器，但按 Keil C51 教材编写的代码（含 <code>code</code>、<code>xdata</code> 等存储类关键字）可直接使用——编译器自动转换，学生不必改写程序。</p>
+  <h3>33.1 自动转换的关键字</h3>
+  <table>
+    <tr><th>Keil 写法</th><th>平台处理</th></tr>
+    <tr><td><code>unsigned char const code tbl[]={...}</code></td><td>自动转为 SDCC 的 <code>__code</code>，放入程序存储区</td></tr>
+    <tr><td><code>data / idata / xdata / pdata / bdata / bit</code></td><td>兼容头映射为 <code>__data / __idata / __xdata / ...</code></td></tr>
+    <tr><td><code>sbit key=P1^0;</code></td><td>自动转换为 <code>__sbit __at (0x90)</code></td></tr>
+  </table>
+  <p>编译日志会提示“已自动把 Keil C51 写法转换为 SDCC 写法”。诊断信息区分错误与警告：
+  <b>警告不阻止生成 .hex</b>（如函数未写 <code>(void)</code>），避免把规范提示误读成编译失败。</p><h2>三十四、常见问题</h2>
   <table>
     <tr><th>现象</th><th>原因与处理方法</th></tr>
     <tr><td>编译提示找不到 SDCC</td><td>部署环境未安装编译器。Linux 容器镜像由构建步骤安装，Windows 使用随附便携版</td></tr>
