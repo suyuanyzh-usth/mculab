@@ -34,8 +34,7 @@ export function init() {
 
       /* 按键器件：按住接通、松开断开（与 Proteus 物理按键一致） */
       if (part.type === 'key') {
-        window.__heldKeyId = id;
-        setKeyPressed(id, true, g);
+        setKeyPressed(id, true, g, 180);
         return;
       }
 
@@ -48,18 +47,6 @@ export function init() {
     });
   }
 
-  /* 松开鼠标/触摸：释放当前按住的按键（含拖出画布、触摸取消） */
-  const releaseKey = () => {
-    if (!window.__heldKeyId) return;
-    setKeyPressed(window.__heldKeyId, false, null);
-    const el = document.querySelector('#simRoot [data-part="' + window.__heldKeyId + '"]');
-    if (el && el.classList) el.classList.remove('key-down');
-    window.__heldKeyId = 0;
-  };
-  simCanvasEl.addEventListener('pointerup', releaseKey);
-  simCanvasEl.addEventListener('pointerleave', releaseKey);
-  simCanvasEl.addEventListener('pointercancel', releaseKey);
-  window.addEventListener('pointerup', releaseKey);
   $('#speedSelect').addEventListener('change', (e) => { state.speed = Number(e.target.value) || 1; });
 
   bus.on('hex-ready', async ({ hex }) => {
@@ -97,12 +84,19 @@ export function show() {
  * 表现为"波形只走几个周期就停在表尾高电平"。
  * 现在改为 pointerdown/up：按住多久，端口就低多久。
  */
-function setKeyPressed(partId, down, btnEl) {
+function setKeyPressed(partId, down, btnEl, holdMs) {
   if (!state.running && down) { toast('先点「运行」再按按键', 'warn'); return; }
   const st = state.sim && state.sim.devices ? state.sim.devices.get(partId) : null;
   if (!st) return;
   st.pressed = !!down;
   if (btnEl && btnEl.classList) btnEl.classList.toggle('is-down', !!down);
+  if (down && holdMs) {
+    // 点一下 = 一个足够长的低脉冲，让 CPU 的"松开→按下"边沿检测稳定捕获；
+    // 波形是否持续由程序里的 wave 变量决定（锁存式），与按键保持无关。
+    setTimeout(() => {
+      if (st.pressed) { st.pressed = false; if (btnEl && btnEl.classList) btnEl.classList.remove('is-down'); }
+    }, holdMs);
+  }
 }
 
 /** 仿真页按键条：列出电路里的按键，点击即"按一下"（与原理图点击等价） */
@@ -117,15 +111,7 @@ function renderKeyBar() {
     const b = el('button', { class: 'btn sm sim-key', text: (c.props && c.props.label) || ('按键 #' + (i + 1)) });
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      window.__heldKeyId = c.id;
-      setKeyPressed(c.id, true, b);
-    });
-    b.addEventListener('pointerup', () => {
-      window.__heldKeyId = 0;
-      setKeyPressed(c.id, false, b);
-    });
-    b.addEventListener('pointerleave', () => {
-      if (window.__heldKeyId === c.id) { window.__heldKeyId = 0; setKeyPressed(c.id, false, b); }
+      setKeyPressed(c.id, true, b, 180);
     });
     bar.append(b);
   });
