@@ -89,7 +89,7 @@ const KEIL_BITBASE = {
   P0: 0x80, P1: 0x90, P2: 0xA0, P3: 0xB0,
   TCON: 0x88, SCON: 0x98, IE: 0xA8, IP: 0xB8, PSW: 0xD0, ACC: 0xE0, B: 0xF0
 };
-const TYPE_ALT = 'unsigned\\s+char|unsigned\\s+int|unsigned\\s+long|unsigned\\s+short|char|int|long|short|float';
+const TYPE_ALT = 'unsigned\\s+char|unsigned\\s+int|unsigned\\s+long|unsigned\\s+short|char|int|long|short|float|const';   // 含 const：兼容 'unsigned char const code' 写法
 
 export function keilToSdcc(src) {
   const changes = [];
@@ -430,7 +430,7 @@ export class Compiler {
         }
       }
     };
-    parseDiag(r.stderr, true);
+    parseDiag(r.stderr, false);   // SDCC 的警告写在 stderr，不能一律当错误
     parseDiag(r.stdout, false);
 
     if (!fs.existsSync(ihx)) {
