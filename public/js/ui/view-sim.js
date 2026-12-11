@@ -30,7 +30,25 @@ export function init() {
       if (!g) return;
       const id = g.dataset.part;
       const part = state.sch && state.sch.parts.find(p => p.id === id);
-      if (!part || part.type !== 'oscillo') return;
+      if (!part) return;
+
+      /*
+       * 点按按键器件：按下 150ms 自动松开（和"按键条"一致的行为）。
+       * 之前这里只处理了示波器双击，点按键完全无反应——学生只能去点页面顶部的按键条，
+       * 而按键条和画布上的按键视觉上是同一个东西，自然被认为是"按键坏了"。
+       */
+      if (part.type === 'key') {
+        if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
+        const st = state.sim && state.sim.devices ? state.sim.devices.get(id) : null;
+        if (!st) return;
+        st.pressed = true;
+        const gEl = g;
+        gEl.classList && gEl.classList.add('key-down');
+        setTimeout(() => { st.pressed = false; if (gEl.classList) gEl.classList.remove('key-down'); }, 150);
+        return;
+      }
+
+      if (part.type !== 'oscillo') return;
       const now = Date.now();
       if (lastOscPart === id && now - lastOscAt < 450) {
         lastOscPart = null; lastOscAt = 0;
