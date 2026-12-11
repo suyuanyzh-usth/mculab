@@ -1047,3 +1047,10 @@ body.has-app-bg .sim-stage svg { background: transparent; }
 .scope-win-body { flex: 1; min-height: 0; padding: 6px; }
 .scope-win-body canvas { display: block; width: 100%; height: 100%; border-radius: 6px; }
 .scope-win-foot { padding: 4px 12px 8px; color: #8aa0b8; }
+
+
+/* 成绩构成编辑区独立滚动（面板 overflow:hidden 会把超出的环节/子项直接裁掉） */
+#schemeEditor { overflow-y: auto; flex: 1; min-height: 0; padding-right: 4px; }
+#schemeEditor .scheme-row { margin-bottom: 6px; }
+/* 成绩册表格区滚动 */
+#gradeTable { overflow: auto; flex: 1; min-height: 0; }

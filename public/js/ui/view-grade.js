@@ -179,7 +179,9 @@ function insertFourDimTemplate() {
   }
   renderScheme();
   bindSchemeInputs();
-  toast(added ? `已插入 ${added} 个四维评分子项（可改要点与权重），记得点「保存方案」` : '四维子项已存在，未重复插入', added ? 'ok' : 'warn');
+  if (!added) { toast('四维子项已存在，未重复插入', 'warn'); return; }
+  // 自动保存：否则打分表看不到 AI 列与「批量」按钮（用户不必再点一次）
+  saveScheme({ silent: true }).then(() => toast(`已插入 ${added} 个四维评分子项并自动保存——打分表列头现在有 AI/批量按钮，可改要点与权重后再次保存`, 'ok'));
 }
 
 /** 评分方式切换时显示/隐藏判定要点输入 */
@@ -193,7 +195,7 @@ function bindSchemeInputs() {
   });
 }
 
-async function saveScheme() {
+async function saveScheme(opts = {}) {
   // 从 DOM 读回标题与权重（用户可能刚改过但没触发重新渲染）
   $$('#schemeEditor .scheme-row').forEach(row => {
     const kind = row.dataset.kind, idx = Number(row.dataset.idx);
