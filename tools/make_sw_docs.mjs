@@ -16,8 +16,8 @@ import { buildManualHtml } from './manual.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'build', 'sw');
-const SOFT_NAME = '微控制器教学仿真实验平台';
-const VERSION = 'V1.0';
+const SOFT_NAME = '芯跳实验室';
+const VERSION = 'V1.1';
 const LINES_PER_PAGE = 50;
 const MAX_COLS = 108;          // 单行最大字符数（超出折行，保证每页 50 行不变）
 const PAGES = 60;              // 前 30 + 后 30
