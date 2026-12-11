@@ -2429,6 +2429,41 @@ function computeStudent(scheme, scores) {
     sendJSON(res, 200, { rows, total: all.length, done: offset + slice.length >= all.length });
   });
 
+/* ---------------- 数据备份：单位服务器每日上传快照 / 教师查看下载 ---------------- */
+const BACKUP_DIR = path.join(DATA, 'backups');
+function ensureBackupDir() { if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { recursive: true }); return BACKUP_DIR; }
+
+route('POST', '/api/admin/backup/upload', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const name = String(b.name || '').replace(/[^\w.\-]/g, '').slice(0, 80);
+  const data = String(b.dataBase64 || '');
+  if (!/\.(json|gz)$/.test(name) || data.length < 64) return sendJSON(res, 400, { error: '参数不合法' });
+  fs.writeFileSync(path.join(ensureBackupDir(), name), Buffer.from(data, 'base64'));
+  db.logEvent(u.id, 'backup_upload', { name, bytes: Math.round(data.length * 0.75) });
+  sendJSON(res, 200, { ok: true, name, bytes: Math.round(data.length * 0.75) });
+});
+
+route('GET', '/api/admin/backups', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const dir = ensureBackupDir();
+  const files = fs.readdirSync(dir).filter(n => /\.(json|gz)$/.test(n)).map(n => {
+    const st = fs.statSync(path.join(dir, n));
+    return { name: n, size: st.size, mtime: st.mtime.toISOString() };
+  }).sort((a, b) => b.mtime.localeCompare(a.mtime)).slice(0, 90);
+  sendJSON(res, 200, { files });
+});
+
+route('GET', '/api/admin/backup/:name', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const name = String(params.name || '').replace(/[^\w.\-]/g, '');
+  const fp = path.join(ensureBackupDir(), name);
+  if (!fs.existsSync(fp)) return sendJSON(res, 404, { error: '没有这个备份' });
+  res.setHeader('Content-Type', /\.gz$/.test(name) ? 'application/gzip' : 'application/json');
+  res.setHeader('Content-Disposition', 'attachment; filename="' + name + '"');
+  fs.createReadStream(fp).pipe(res);
+});
+
 route('POST', '/api/grade/ai-suggest', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
