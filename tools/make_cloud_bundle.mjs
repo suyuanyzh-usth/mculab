@@ -67,8 +67,20 @@ if (fs.existsSync(LINUX_SDCC)) {
   console.warn('  ! 未找到 toolchain/sdcc-linux，云端将无法编译 C');
 }
 
-// 云端需要可写的数据目录占位
-fs.mkdirSync(path.join(OUT, 'data'), { recursive: true });
+/*
+ * 云端需要可写的数据目录占位，但**绝不能把数据库打进包里**。
+ * 事故记录：曾在 cloud/ 下本地启动过一次服务，生成了空的 data/mculab.db；
+ * 下一次发布把这个空库上传，覆盖了线上真实数据（学生账号与提交全部丢失）。
+ * 这里每次打包前强制清掉 data 下的数据库与编译临时目录。
+ */
+const cloudData = path.join(OUT, 'data');
+fs.mkdirSync(cloudData, { recursive: true });
+for (const f of fs.readdirSync(cloudData)) {
+  if (/\.db(-shm|-wal)?$/i.test(f) || f === 'build' || f === 'backups') {
+    try { fs.rmSync(path.join(cloudData, f), { recursive: true, force: true }); } catch { }
+  }
+}
+console.log('  ✓ 已清除 cloud/data 下的数据库（避免覆盖线上数据）');
 
 console.log(`  ✓ cloud/ 已生成：${files} 个文件，${(bytes / 1024 / 1024).toFixed(2)} MB`);
 console.log('  下一步：用发布工具发布 cloud/ 目录');
