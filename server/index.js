@@ -2453,7 +2453,24 @@ const SNAP_TABLES = [
   ['open_problems', 'SELECT * FROM open_problems'],
   ['open_answers', 'SELECT * FROM open_answers'],
   ['bank_items', 'SELECT * FROM bank_items'],
-  ['roster', 'SELECT * FROM roster']
+  ['roster', 'SELECT * FROM roster'],
+  /*
+   * 以下为学情与作业数据：早先的快照清单漏了它们，导致"恢复后学生和提交回来了，
+   * 但尝试次数、作业发布、打开事件、互动答题、报告都还是空的"。
+   * 恢复时必须一并替换，否则学情统计与教师端数据不完整。
+   * （sessions 不纳入：恢复旧会话既无意义也有安全风险。）
+   */
+  ['assignments', 'SELECT * FROM assignments'],
+  ['assignment_events', 'SELECT * FROM assignment_events'],
+  ['attempts', 'SELECT * FROM attempts'],
+  ['questions', 'SELECT * FROM questions'],
+  ['answers', 'SELECT * FROM answers'],
+  ['sketches', 'SELECT * FROM sketches'],
+  ['events', 'SELECT * FROM events'],
+  ['reports', 'SELECT * FROM reports'],
+  ['open_submissions', 'SELECT * FROM open_submissions'],
+  ['kb_docs', 'SELECT * FROM kb_docs'],
+  ['teacher_invites', 'SELECT * FROM teacher_invites']
 ];
 function exportSnapshotNow() {
   const out = { exportedAt: new Date().toISOString(), users: [], stats: {} };
@@ -2495,10 +2512,35 @@ route('POST', '/api/admin/restore', async (req, res) => {
     return n;
   };
   const report = {};
+  /*
+   * 外键约束处理：SQLite 规定 PRAGMA foreign_keys 只能**在事务之外**修改。
+   * 之前直接 BEGIN 后按表逐个删除，会被子表外键挡住，报
+   * "FOREIGN KEY constraint failed" 并整体回滚。这里先关外键再开事务，
+   * 恢复完成后无论成败都恢复原设置。
+   */
+  let fkWasOn = 0;
+  try { fkWasOn = Number(db.sql.prepare('PRAGMA foreign_keys').get()?.foreign_keys) || 0; } catch { }
+  try { db.sql.exec('PRAGMA foreign_keys = OFF'); } catch { }
   db.sql.exec('BEGIN');
   try {
     db.sql.exec("DELETE FROM users WHERE role='student'");
     report.users = ins('users', snap.users);
+    /*
+     * 教师账号：只按 username 回写密码与资料，**不删除**现有教师行。
+     * 用户要求"教师密码一并恢复"，这样密码回到备份时状态，同时万一备份里
+     * 没有某个教师，也不会把当前唯一的管理员删掉。
+     */
+    if (Array.isArray(snap.teachers)) {
+      let tn = 0;
+      for (const t of snap.teachers) {
+        try {
+          const r = db.sql.prepare('UPDATE users SET pwd_salt=?, pwd_hash=?, name=?, must_change_pwd=? WHERE username=? AND role=?')
+            .run(t.pwd_salt ?? null, t.pwd_hash ?? null, t.name ?? null, t.must_change_pwd ?? 0, t.username, 'teacher');
+          if (r.changes) tn++;
+        } catch { }
+      }
+      report.teachers = tn;
+    }
     db.sql.exec('DELETE FROM grade_scores');
     db.sql.exec('DELETE FROM submissions');
     report.submissions = ins('submissions', snap.submissions);
@@ -2515,14 +2557,17 @@ route('POST', '/api/admin/restore', async (req, res) => {
       }
     }
     db.sql.exec('COMMIT');
+    report.fk_restored = true;
   } catch (e) {
     try { db.sql.exec('ROLLBACK'); } catch { }
+    try { if (fkWasOn) db.sql.exec('PRAGMA foreign_keys = ON'); } catch { }
     return sendJSON(res, 500, { error: '恢复失败已回滚：' + e.message, preBackup: preName });
   }
+  try { if (fkWasOn) db.sql.exec('PRAGMA foreign_keys = ON'); } catch { }
   db.logEvent(t.id, 'snapshot_restore', { name, report });
   sendJSON(res, 200, {
     ok: true, restoredFrom: name, preBackup: preName, report,
-    note: '学生账号（含密码）与业务数据已替换；教师账号未动。可让受影响用户重新登录。'
+    note: '学生账号（含密码）、业务数据、学情记录与成绩方案已替换；教师密码按快照回写（账号保留）。'
   });
 });
 
