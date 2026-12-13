@@ -1882,7 +1882,11 @@ route('GET', '/api/teacher/assignments/:id/progress', async (req, res, params) =
     const m = byUser.get(e.user_id);
     if (!m[e.kind]) m[e.kind] = e.at;
   }
-  const students = db.sql.prepare("SELECT id,username,name,class_name,student_no FROM users WHERE role='student' ORDER BY class_name, student_no").all();
+  /*
+   * 只列出启用的学生：重复注册/测试账号停用后，不应再出现在成绩册里
+   * （否则同一人会以两行出现，学号列还会露出注册时乱填的班级名）。
+   */
+  const students = db.sql.prepare("SELECT id,username,name,class_name,student_no FROM users WHERE role='student' AND COALESCE(active,1)=1 ORDER BY class_name, student_no").all();
   sendJSON(res, 200, {
     assignment: rowToAssignment(a),
     rows: students.map(s => {
@@ -2665,7 +2669,11 @@ route('POST', '/api/grade/ai-suggest', async (req, res) => {
 route('GET', '/api/gradebook', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const scheme = loadScheme();
-  const students = db.sql.prepare("SELECT id,username,name,class_name,student_no FROM users WHERE role='student' ORDER BY class_name, student_no").all();
+  /*
+   * 只列出启用的学生：重复注册/测试账号停用后，不应再出现在成绩册里
+   * （否则同一人会以两行出现，学号列还会露出注册时乱填的班级名）。
+   */
+  const students = db.sql.prepare("SELECT id,username,name,class_name,student_no FROM users WHERE role='student' AND COALESCE(active,1)=1 ORDER BY class_name, student_no").all();
   const rows = db.sql.prepare('SELECT * FROM grade_scores').all();
   const byUser = new Map();
   for (const r of rows) {
