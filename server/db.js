@@ -733,7 +733,12 @@ export class DB {
  */
 export function parseStudentTable(text) {
   const raw = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const lines = raw.split('\n').map(l => l.trim()).filter(Boolean);
+  /*
+   * 只去行尾空白，**不能用 l.trim()**：学号为空的行以分隔符开头（如 "\t李佳杭\t电信24-1班"），
+   * 整行 trim 会把前导 Tab 削掉，导致后续所有列左移一格——姓名被当成学号、班级被当成姓名。
+   * 这是"导入后名单列错位"的根源。列内空白由 split() 里逐列 trim 处理。
+   */
+  const lines = raw.split('\n').map(l => l.replace(/[ \t]+$/, '')).filter(l => l.trim().length > 0);
   if (!lines.length) return { rows: [], header: [] };
   const split = (l) => (l.includes('\t') ? l.split('\t') : (l.split(',').length > 1 ? l.split(',') : l.split(/\s{2,}|\s/))).map(s => s.trim().replace(/^["']|["']$/g, ''));
   const headerCells = split(lines[0]).map(h => h.toLowerCase().replace(/\s+/g, ''));
