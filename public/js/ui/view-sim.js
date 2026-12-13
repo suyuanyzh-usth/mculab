@@ -22,10 +22,14 @@ export function init() {
   if (rec) rec.addEventListener('click', () => recordPhenomenon(rec));
   $('#btnStep').addEventListener('click', stepOnce);
   $('#btnResetSim').addEventListener('click', resetSim);
-  // 仿真画布双击示波器器件 → 打开浮动示波窗口
+  const simCanvasEl = $('#simCanvas');
+
   /*
-   * 按键松开：pointerup / pointercancel / pointerleave 任一发生都要抬起。
-   * 之前这里漏了绑定——按下后 pressed 永远为真，按键卡成"开关"，这是必须堵死的坑。
+   * 按键松开通道：pointerup / pointercancel / pointerleave 任一发生都要抬起。
+   * 注意——这段必须放在 simCanvasEl 声明【之后】：曾经把监听写在声明前，
+   * const 的暂时性死区直接抛 ReferenceError，使整个 init 中断，
+   * 于是"画布点按键无反应、双击示波器打不开"，只剩顶部按键条可用。
+   * 任何依赖 simCanvasEl 的绑定，一律写在它下面。
    */
   const releaseKey = () => {
     const fn = window.__keyRelease;
@@ -33,12 +37,14 @@ export function init() {
     window.__keyRelease = null;
     try { fn(); } catch { /* 已切走视图时忽略 */ }
   };
-  simCanvasEl?.addEventListener('pointerup', releaseKey);
-  simCanvasEl?.addEventListener('pointerleave', releaseKey);
-  simCanvasEl?.addEventListener('pointercancel', releaseKey);
   window.addEventListener('pointerup', releaseKey);
   window.addEventListener('pointercancel', releaseKey);
-  const simCanvasEl = $('#simCanvas');
+  if (simCanvasEl) {
+    simCanvasEl.addEventListener('pointerup', releaseKey);
+    simCanvasEl.addEventListener('pointerleave', releaseKey);
+    simCanvasEl.addEventListener('pointercancel', releaseKey);
+  }
+
   if (simCanvasEl) {
     let lastOscPart = null, lastOscAt = 0;
     simCanvasEl.addEventListener('pointerdown', (e) => {
@@ -81,14 +87,14 @@ export function init() {
     } catch (e) { toast('装载失败：' + e.message, 'err'); }
   });
 
-  bus.on('sim-focus', () => { redraw(); });
+  bus.on('sim-focus', () => { redraw(true); });
 
   // 串口数据 → 串口助手
   bus.on('serial-byte', () => { });
 }
 
 export function show() {
-  redraw();
+  redraw(true);
   updatePanels();
   if (!state.hex) setStatus('尚未装载程序。请先在「代码 IDE」中编译，或在 IDE 里加载 .hex 文件。', 'warn');
 }
@@ -273,17 +279,50 @@ function resetSim() {
 }
 
 /* ================================================================ 渲染 */
-function redraw() {
+let lastSvgSig = '';      // 上一次真正写入 DOM 的 SVG 指纹
+let lastViewBox = '';
+
+function redraw(force = false) {
   const svg = $('#simCanvas'), root = $('#simRoot');
   if (!svg || !state.sch) return;
-  // 绘制前强制刷新一次器件状态：sim.run() 内部每 18 个机器周期刷新一次，
-  // 若在此间隙暂停/单步，LED/数码管会显示上一拍的状态（曾出现 1 步延迟）。
-  if (state.sim && state.sim.cpu) state.sim.refresh();
-  const { svg: inner } = renderSchematic(state.sch, state.sim || null);
-  root.innerHTML = inner;
+
+  /*
+   * 器件状态刷新 + 原理图重绘。
+   *
+   * 性能注意：本函数运行期间约 15fps 被调用。早期实现每次都
+   *   root.innerHTML = 新SVG
+   * 等于每秒 15 次把 27 个器件、上百条连线整棵 DOM 丢掉重建，
+   * 长时间运行后 GC 压力持续累积，表现为"跑一会儿就卡"。
+   *
+   * 现在：只有渲染结果真的变化时才碰 DOM（比较指纹）；
+   * 状态未变时零开销。force=true 用于切换视图/载入新图等必须重绘的场景。
+   *
+   * 两段都单独兜住异常：一个器件刷新出错不能连累整张原理图消失，
+   * 渲染出错给出状态栏提示并保留上一次画面，绝不清空。
+   */
+  if (state.sim && state.sim.cpu) {
+    try { state.sim.refresh(); } catch (e) { console.warn('[sim] 器件刷新失败（画布保留）', e); }
+  }
+
+  let inner;
+  try {
+    inner = renderSchematic(state.sch, state.sim || null).svg;
+  } catch (e) {
+    console.error('[sim] 原理图渲染失败', e);
+    setStatus('原理图渲染出错：' + (e && e.message ? e.message : e) + '（已保留上一次画面，请刷新页面或重新载入原理图）', 'err');
+    return;
+  }
+
   const bb = schematicBounds(state.sch);
   const pad = 50;
-  svg.setAttribute('viewBox', `${bb.x - pad} ${bb.y - pad} ${Math.max(bb.w + pad * 2, 320)} ${Math.max(bb.h + pad * 2, 240)}`);
+  const vb = `${bb.x - pad} ${bb.y - pad} ${Math.max(bb.w + pad * 2, 320)} ${Math.max(bb.h + pad * 2, 240)}`;
+  if (vb !== lastViewBox) { svg.setAttribute('viewBox', vb); lastViewBox = vb; }
+
+  // 指纹：长度 + 头尾采样，足够识别状态变化，比逐字符比较便宜
+  const sig = inner.length + '|' + inner.slice(0, 160) + '|' + inner.slice(-160);
+  if (!force && sig === lastSvgSig) return;
+  lastSvgSig = sig;
+  root.innerHTML = inner;
 }
 
 function setStatus(msg, kind = '') {

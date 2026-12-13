@@ -136,6 +136,18 @@ export function keilToSdcc(src) {
 }
 
 
+/** 删除临时编译目录：Windows 句柄延迟时重试 */
+function cleanDirWithRetry(dir, tries = 15) {
+  const attempt = (n) => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      if (n > 1) setTimeout(() => attempt(n - 1), 150);
+    }
+  };
+  attempt(tries);
+}
+
 export class Compiler {
   constructor(opts = {}) {
     this.sdccDir = opts.sdccDir || path.resolve(import.meta.dirname, '..', 'toolchain', 'sdcc');
@@ -156,6 +168,14 @@ export class Compiler {
     this.platformInc = opts.platformInc || path.resolve(import.meta.dirname, '..', 'platform', 'include');
     this.workRoot = opts.workRoot || path.resolve(import.meta.dirname, '..', 'data', 'build');
     this.timeoutMs = opts.timeoutMs || 30000;
+    // 启动清理：历史遗留的编译临时目录会累积成千上万个，最终 SDCC 连临时文件都建不了
+    try {
+      if (fs.existsSync(this.workRoot)) {
+        for (const n of fs.readdirSync(this.workRoot)) {
+          try { fs.rmSync(path.join(this.workRoot, n), { recursive: true, force: true }); } catch { }
+        }
+      }
+    } catch { }
     this.available = null;             // 探测结果缓存
     this.probeError = null;
     if (!fs.existsSync(this.workRoot)) fs.mkdirSync(this.workRoot, { recursive: true });
@@ -252,8 +272,31 @@ export class Compiler {
    */
   async compile(source, opts = {}) {
     const name = (opts.name || 'main').replace(/[^\w.-]/g, '_');
+    /*
+     * 每次编译建一个独立临时目录，用完必须删。
+     * 曾经的缺陷：只建不删 —— 长时间使用后 data/build 累积上千个目录、数百 MB，
+     * 最终 SDCC 连临时文件都创建不了（退出码 5 且无任何输出），
+     * 表现为"跑一会儿就编译失败"。用 try/finally 保证任何出口都清理。
+     */
     const dir = fs.mkdtempSync(path.join(this.workRoot, name + '-'));
+    try {
+      return await this._compileIn(dir, name, source, opts);
+    } finally {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { }
+    }
+  }
+
+  /** 编译主体：目录由 compile() 创建与清理，本方法只管编译 */
+  async _compileIn(dir, name, source, opts = {}) {
     const errors = [], warnings = [], log = [];
+    /*
+     * Windows 上的 SDCC（MINGW 构建）在 cwd 为深层临时目录时，对带盘符的绝对路径
+     * （-I C:\...）处理异常：cc1 报 Broken pipe 或直接以退出码 5 静默退出。
+     * 实测：cwd 设为项目根 + 全部路径用相对形式（platform/include、data/build/xxx/x.c）则稳定。
+     * Linux 上相对路径同样有效，因此统一采用。
+     */
+    const ROOT = path.resolve(import.meta.dirname, '..');
+    const rel = (x) => { const r = path.relative(ROOT, x); return r && !r.startsWith('..') ? r : x; };
 
     // ---------- 通路②：内置汇编器 ----------
     if (ASSEMBLY_MARK.test(source) && opts.forceAssembler !== false) {
@@ -396,20 +439,20 @@ export class Compiler {
       '--iram-size', String(opts.iramSize || 128),
       '--code-size', String(opts.codeSize || 8192),
       '--std-c11', '--opt-code-speed',
-      '-o', ihx
+      '-o', rel(ihx)
     ];
     for (const inc of opts.includes || []) args.push('-I', inc);
     // 工程自身的头文件就在临时目录里（#include "xxx.h"）
-    if (multi) args.push('-I', dir);
-    // 平台头文件目录必须始终在包含路径中（提供 intrins.h 等）
-    if (this.platformInc && fs.existsSync(this.platformInc)) args.push('-I', this.platformInc);
+    if (multi) args.push('-I', rel(dir));
+    // 平台头文件目录（提供 reg51.h/reg52.h/intrins.h 等）
+    if (this.platformInc && fs.existsSync(this.platformInc)) args.push('-I', rel(this.platformInc));
     for (const d of opts.defines || []) args.push('-D', d);
-    for (const sf of srcFiles) args.push(sf);
+    for (const sf of srcFiles) args.push(rel(sf));
 
     log.push('$ ' + args.slice(1).join(' '));
     let r;
     try {
-      r = await this.run(args, dir, this.timeoutMs);
+      r = await this.run(args, ROOT, this.timeoutMs);
     } catch (e) {
       return {
         ok: false, via: 'sdcc', errors: [{ line: 0, msg: '编译进程启动失败：' + e.message + '（若运行环境禁止派生子进程，请改用内置汇编器通路或直接加载 .hex）' }],
