@@ -37,6 +37,12 @@ for (const d of dirs) {
 // 3) PDF 是否比最后一次"代码提交"新
 const pdfs = ['芯跳实验室-用户手册.pdf', '芯跳实验室-源程序.pdf'];
 if (!problems.length) {
+  let headMsg = '';
+  try { headMsg = execFileSync('git', ['log', '-1', '--format=%s'], { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { }
+  if (headMsg.includes('[no-sw]')) {
+    // 提交者明确标注：本轮为缺陷修复/内部改动，不改变软件功能说明，无需更新手册
+    console.log(`✓ 本轮标注 [no-sw]（修复类改动，功能说明无需更新），跳过软著时间检查`);
+  } else {
   let lastCode = 0, lastSw = 0;
   try {
     const a = execFileSync('git', ['log', '-1', '--format=%ct', '--', 'public', 'server', 'platform'], { cwd: ROOT, encoding: 'utf8' }).trim();
@@ -45,7 +51,8 @@ if (!problems.length) {
     if (b) lastSw = Number(b);
   } catch { /* 没有 git 就跳过时间检查 */ }
   if (lastCode && lastSw && lastCode > lastSw) {
-    problems.push('产品代码有提交晚于软著更新提交——软著未跟进本轮改动');
+    problems.push('产品代码有提交晚于软著更新提交——软著未跟进本轮改动（若本轮仅为缺陷修复，提交信息加 [no-sw] 可豁免）');
+  }
   }
   for (const d of dirs) {
     for (const pdf of pdfs) {

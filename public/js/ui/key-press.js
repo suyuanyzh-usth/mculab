@@ -20,6 +20,7 @@
 
 const SHORT_MS = 400;      // 超过这个时长算"长按"
 const MIN_PULSE_MS = 130;  // 短按保证的最小低电平宽度
+const HARD_LIMIT_MS = 4000; // 兜底：任何情况下按住超过这个时长都强制抬起（防事件丢失导致卡死）
 
 /**
  * 开始一次按键（在 pointerdown / click 时调用）
@@ -39,10 +40,13 @@ export function pressKey(sim, partId, el) {
 
   let timer = null;
   let ended = false;
+  // 兜底定时器：即使 pointerup/leave 事件全部丢失，也一定会抬起，不会卡成"开关"
+  const hard = setTimeout(() => { if (!ended) { ended = true; st.pressed = false; if (el && el.classList) el.classList.remove('is-down'); } }, HARD_LIMIT_MS);
 
   const finish = () => {
     if (ended) return;
     ended = true;
+    clearTimeout(hard);
     if (timer) { clearTimeout(timer); timer = null; }
     const held = Date.now() - t0;
     if (held < SHORT_MS) {

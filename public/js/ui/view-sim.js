@@ -23,6 +23,21 @@ export function init() {
   $('#btnStep').addEventListener('click', stepOnce);
   $('#btnResetSim').addEventListener('click', resetSim);
   // 仿真画布双击示波器器件 → 打开浮动示波窗口
+  /*
+   * 按键松开：pointerup / pointercancel / pointerleave 任一发生都要抬起。
+   * 之前这里漏了绑定——按下后 pressed 永远为真，按键卡成"开关"，这是必须堵死的坑。
+   */
+  const releaseKey = () => {
+    const fn = window.__keyRelease;
+    if (!fn) return;
+    window.__keyRelease = null;
+    try { fn(); } catch { /* 已切走视图时忽略 */ }
+  };
+  simCanvasEl?.addEventListener('pointerup', releaseKey);
+  simCanvasEl?.addEventListener('pointerleave', releaseKey);
+  simCanvasEl?.addEventListener('pointercancel', releaseKey);
+  window.addEventListener('pointerup', releaseKey);
+  window.addEventListener('pointercancel', releaseKey);
   const simCanvasEl = $('#simCanvas');
   if (simCanvasEl) {
     let lastOscPart = null, lastOscAt = 0;
@@ -99,8 +114,13 @@ function renderKeyBar() {
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
+      // 先释放上一次（快速连点不同键时不残留）
+      if (window.__keyRelease) { const prev = window.__keyRelease; window.__keyRelease = null; prev(); }
       window.__keyRelease = pressKey(state.sim, c.id, b);
     });
+    // 松手立即抬起（与全局 releaseKey 互为保险）
+    b.addEventListener('pointerup', () => { const fn = window.__keyRelease; if (fn) { window.__keyRelease = null; fn(); } });
+    b.addEventListener('pointerleave', () => { const fn = window.__keyRelease; if (fn) { window.__keyRelease = null; fn(); } });
     bar.append(b);
   });
 }
