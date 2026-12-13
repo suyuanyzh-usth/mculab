@@ -234,7 +234,12 @@ function renderTable() {
   const stageOpts = stages.map(s =>
     `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(s.title)}（权重 ${s.weight}）</option>`).join('');
 
-  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span> <button class="btn sm" data-batch="' + escapeAttr(it.key) + '" title="批量给所有已提交学生出建议（采纳后可改）">批量</button>' : ''}<br><span class="muted" style="font-weight:400">${it.weight}</span></th>`).join('');
+  /*
+   * 列头的数字是"权重"，不是这一格的满分 —— 输入框永远是 0–100 百分制，
+   * 最终由 computeStudent() 按权重折算。早期列头只写一个数字，
+   * 老师容易误以为"权重 20 就最多只能填 20 分"。
+   */
+  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span> <button class="btn sm" data-batch="' + escapeAttr(it.key) + '" title="批量给所有已提交学生出建议（采纳后可改）">批量</button>' : ''}<br><span class="muted" style="font-weight:400" title="权重 ${it.weight}：本格填 0–100 百分制，系统按权重折算">权 ${it.weight}</span></th>`).join('');
   const body = students.map(st => {
     const cells = items.map(it => {
       const v = st.scores[`${stage.key}|${it.key}`];
@@ -258,7 +263,7 @@ function renderTable() {
     <div class="row" style="gap:10px;align-items:center;margin:4px 0 8px">
       <label class="small">当前环节</label>
       <select class="input sm" id="stageSelect" style="max-width:280px">${stageOpts}</select>
-      <span class="small muted">输入 0–100，留空表示未评分</span>
+      <span class="small muted">每格填 0–100 分（列头数字是权重，不是满分），留空表示未评分</span>
     </div>
     <table class="data-table">
       <thead><tr><th>班级</th><th>学号</th><th>姓名</th>${head}<th>环节得分</th><th>总评</th><th>判定</th><th></th></tr></thead>
