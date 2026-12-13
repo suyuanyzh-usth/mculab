@@ -15,6 +15,11 @@ let panelAcc = 0;   // CPU 面板刷新计数（降频到 ~10fps，60fps 更新�
 let autoSwitched = false;
 let cycleBudgetTotal = 0;
 
+/*
+ * 按键交互统一入口：只在仿真画布的按键器件上点。
+ * 曾经的顶部"按键条"与画布按键并存，两套事件逻辑容易不同步（一个能用一个不能），
+ * 且学生分不清该点哪个——已移除按键条，画布按键是唯一入口。
+ */
 export function init() {
   $('#btnRun').addEventListener('click', () => state.running ? pause() : run());
   $('#btnPause').addEventListener('click', pause);
@@ -31,7 +36,26 @@ export function init() {
    * 于是"画布点按键无反应、双击示波器打不开"，只剩顶部按键条可用。
    * 任何依赖 simCanvasEl 的绑定，一律写在它下面。
    */
-  const releaseKey = () => {
+  /*
+ * 按键切换波形后清空示波器缓冲。
+ * 缓冲容量 8192 点 ≈ 1.28 秒，不清空的话按下按键后要等一个多秒旧波形走完，
+ * 学生看到的是"按了没反应"或"很久才变"。清空后屏幕约一个时基宽度（几毫秒）
+ * 就重新填满新波形，响应即时。
+ */
+function clearScopeBuffers() {
+  const sim = state.sim;
+  if (!sim || !sim.components) return;
+  for (const c of sim.components) {
+    if (c.type !== 'oscillo') continue;
+    const st = sim.devices.get(c.id);
+    if (st && Array.isArray(st.buf)) {
+      for (const b of st.buf) if (b && b.fill) b.fill(0);
+      st.head = 0;
+    }
+  }
+}
+
+const releaseKey = () => {
     const fn = window.__keyRelease;
     if (!fn) return;
     window.__keyRelease = null;
@@ -58,6 +82,7 @@ export function init() {
       if (part.type === 'key') {
         if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
         window.__keyRelease = pressKey(state.sim, id, g);
+        clearScopeBuffers();
         return;
       }
 
@@ -83,7 +108,6 @@ export function init() {
       const c = state.cpu;
       setStatus(`已装载程序：${r.loaded} 字节 · 入口 0x0000 · 晶振 11.0592 MHz（${(MCU_CYC_PER_SEC / 1e6).toFixed(4)} M 机器周期/秒）`, 'ok');
       redraw(); updatePanels();
-  renderKeyBar();
     } catch (e) { toast('装载失败：' + e.message, 'err'); }
   });
 
@@ -108,28 +132,6 @@ export function show() {
  * 现在改为 pointerdown/up：按住多久，端口就低多久。
  */
 /** 仿真页按键条：列出电路里的按键，点击即"按一下"（与原理图点击等价） */
-function renderKeyBar() {
-  const bar = $('#simKeysBar'); if (!bar) return;
-  const sim = state.sim;
-  const keys = sim ? sim.components.filter(c => c.type === 'key') : [];
-  if (!keys.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
-  bar.style.display = '';
-  bar.innerHTML = '<span class="small muted">按键（点击 = 按一下）：</span>';
-  keys.forEach((c, i) => {
-    const b = el('button', { class: 'btn sm sim-key', text: (c.props && c.props.label) || ('按键 #' + (i + 1)) });
-    b.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      if (!state.running) { toast('先点「运行」再按按键', 'warn'); return; }
-      // 先释放上一次（快速连点不同键时不残留）
-      if (window.__keyRelease) { const prev = window.__keyRelease; window.__keyRelease = null; prev(); }
-      window.__keyRelease = pressKey(state.sim, c.id, b);
-    });
-    // 松手立即抬起（与全局 releaseKey 互为保险）
-    b.addEventListener('pointerup', () => { const fn = window.__keyRelease; if (fn) { window.__keyRelease = null; fn(); } });
-    b.addEventListener('pointerleave', () => { const fn = window.__keyRelease; if (fn) { window.__keyRelease = null; fn(); } });
-    bar.append(b);
-  });
-}
 /* ================================================================ 录制现象
  * 学生可以手动录一段（最多 6 秒），提交时随作业一起上传；
  * 不录也没关系，提交那一刻会自动抓 10 帧（约一个 200ms×8 的流水周期）。
@@ -183,7 +185,6 @@ function run() {
   if (!state.hex) { toast('请先编译生成 HEX（IDE → 编译，Ctrl+B）', 'warn'); return; }
   if (!state.cpu.code.some(b => b !== 0)) { loadHexIntoSim(state.hex); }
   state.running = true;
-  renderKeyBar();
   lastT = performance.now();
   acc = 0; renderAcc = 0;
   $('#btnRun').textContent = '运行中…';

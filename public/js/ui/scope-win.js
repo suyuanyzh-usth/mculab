@@ -8,7 +8,7 @@
  */
 import { $, state, el, toast } from './core.js';
 
-const TB = [5, 10, 50, 100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 1000000]; // µs/格
+const TB = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000]; // µs/格
 const VB = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50];                                     // V/格
 const CH_COLORS = ['#4ad6a8', '#f6c245', '#7fb0ff', '#ff7ab2'];
 const CH_NAMES = ['A', 'B', 'C', 'D'];
@@ -24,6 +24,13 @@ export function openScopeWindow(id) {
   win.style.zIndex = String(++zTop);
   ensureTimer();
   draw();
+  /*
+   * 打开即自适应一次。
+   * 默认时基（或上次遗留的时基）常与信号频率不匹配——例如 195Hz 的正弦周期 5.1ms，
+   * 若时基停在 50µs/格，屏幕 500µs 里只有 1/10 个周期，看上去就像"波形不动"。
+   * 这里延迟半秒（等缓冲有数据）再按实际频率自动匹配时基与电压档。
+   */
+  setTimeout(() => { try { auto(true); } catch { } }, 700);
 }
 
 let zTop = 3000;
@@ -36,7 +43,7 @@ function build() {
       el('button', { class: 'btn sm ghost', text: '关闭', onclick: closeWin })
     ]),
     el('div', { class: 'scope-win-tools' }, [
-      el('label', {}, ['时基 ', el('input', { type: 'range', min: '0', max: '11', step: '1', value: '5', id: 'swTime' }), el('span', { class: 'muted small', id: 'swTimeVal', text: '1ms/格' })]),
+      el('label', {}, ['时基 ', el('input', { type: 'range', min: '0', max: '16', step: '1', value: '7', id: 'swTime' }), el('span', { class: 'muted small', id: 'swTimeVal', text: '1ms/格' })]),
       el('label', {}, ['电压 ', el('input', { type: 'range', min: '0', max: '8', step: '1', value: '4', id: 'swVolt' }), el('span', { class: 'muted small', id: 'swVoltVal', text: '2 V/格' })]),
       el('span', { class: 'sep' }),
       ...CH_NAMES.map((n, i) => el('label', { class: 'inline', style: `color:${CH_COLORS[i]}` },
@@ -92,7 +99,7 @@ function build() {
     if (st && st.buf) for (const b of st.buf) b.fill(0);
     draw();
   });
-  $('#swAuto').addEventListener('click', auto);
+  $('#swAuto').addEventListener('click', () => auto(false));
   syncLabels();
   resizeCanvas();
 }
@@ -204,7 +211,7 @@ function draw() {
 }
 
 /** 自适应：选"频率可测且 Vpp 最大"的通道定时基/电压档 */
-function auto() {
+function auto(silent = false) {
   const st = state.sim?.devices.get(partId);
   if (!st || !st.buf) { toast('先运行仿真再看波形', 'warn'); return; }
   let best = null, bestVpp = -1, bestF = 0;
@@ -227,12 +234,18 @@ function auto() {
   const targetV = bestVpp / 6;
   let vi = 0; while (vi < VB.length - 1 && VB[vi] < targetV) vi++;
   opts.voltPerDiv = VB[vi]; $('#swVolt').value = String(vi);
-  if (bestF > 0) {
+  /*
+   * 频率合理性保护：
+   * 若测得的频率低到 2Hz 以下（周期 >0.5s），几乎一定是采样不足造成的误判
+   * （例如页面在后台被浏览器限速、或信号还没稳定），此时代入会把时基拉到
+   * 100ms/格这种"屏幕上什么都看不见"的档位。这种情况不调时基，保留当前值。
+   */
+  if (bestF >= 2) {
     const periodUs = 1e6 / bestF;
     const targetT = periodUs * 2.5 / 10;
     let ti = 0; while (ti < TB.length - 1 && TB[ti] < targetT) ti++;
     opts.timePerDiv = TB[ti]; $('#swTime').value = String(ti);
   }
   syncLabels(); draw();
-  toast(`已自适应：${opts.voltPerDiv} V/格，${fmtT(opts.timePerDiv)}/格` + (bestF > 0 ? `（约 ${bestF >= 1000 ? (bestF / 1000).toFixed(2) + ' kHz' : bestF.toFixed(0) + ' Hz'}）` : ''), 'ok');
+  if (!silent) toast(`已自适应：${opts.voltPerDiv} V/格，${fmtT(opts.timePerDiv)}/格` + (bestF > 0 ? `（约 ${bestF >= 1000 ? (bestF / 1000).toFixed(2) + ' kHz' : bestF.toFixed(0) + ' Hz'}）` : ''), 'ok');
 }
