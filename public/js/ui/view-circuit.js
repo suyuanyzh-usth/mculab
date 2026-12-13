@@ -1359,6 +1359,33 @@ function editPartProps(part) {
     inputs.__val = inp; lab.append(inp); wrap.append(lab);
   }
 
+  /*
+   * 运放（UA741）专属参数：放大倍数 / 饱和电压 / 工作模式。
+   * 仿真核心本来就读 c.props.gain / vsat / mode（见 circuit.js 的 simOpamp），
+   * 但此前属性面板没有对应入口，老师和学生都改不了——这里补上。
+   * 说明：inv 模式下 vo = -gain × Vin，noninv 下 vo = gain × (V+ − V−)，
+   * 输出被 ±vsat 钳位（对应运放供电电压与稳压管限幅）。
+   */
+  if (part.type === 'opamp741') {
+    const labGain = el('label', {}, ['放大倍数 Gain（反相/同相均生效，>0）']);
+    const inpGain = el('input', { class: 'input', type: 'number', min: '0.1', max: '1000', step: '0.5',
+      value: String(part.props.gain ?? 1), placeholder: '如 2 / 5 / 10' });
+    inputs.__gain = inpGain; labGain.append(inpGain); wrap.append(labGain);
+
+    const labVsat = el('label', {}, ['输出饱和电压 ±Vsat（V，模拟供电/限幅）']);
+    const inpVsat = el('input', { class: 'input', type: 'number', min: '0.5', max: '30', step: '0.5',
+      value: String(part.props.vsat ?? 12), placeholder: '如 9.1 / 12 / 15' });
+    inputs.__vsat = inpVsat; labVsat.append(inpVsat); wrap.append(labVsat);
+
+    const labMode = el('label', {}, ['工作模式']);
+    const selMode = el('select', { class: 'input' });
+    for (const [v, t] of [['inv', '反相放大（−Gain×Vin）'], ['noninv', '同相放大（Gain×(V+−V−)）'], ['buffer', '电压跟随（Vout=V+）']]) {
+      selMode.append(el('option', { value: v, text: t }));
+    }
+    selMode.value = part.props.mode || 'inv';
+    inputs.__mode = selMode; labMode.append(selMode); wrap.append(labMode);
+  }
+
   if (part.type === 'led') {
     const lab = el('label', {}, ['发光颜色']);
     const sel = el('select', { class: 'input' });
@@ -1414,6 +1441,19 @@ function applyProps(part, inputs, schema) {
     if (t) part.props.text = t;
   }
   if (inputs.__color) part.props.color = inputs.__color.value;
+
+  if (inputs.__gain) {
+    const g = Number(inputs.__gain.value);
+    if (!isFinite(g) || g <= 0) { toast('放大倍数必须大于 0', 'err'); return false; }
+    part.props.gain = g;
+    part.props.text = '×' + g + (part.props.mode === 'inv' ? ' 反相' : part.props.mode === 'noninv' ? ' 同相' : ' 跟随');
+  }
+  if (inputs.__vsat) {
+    const v = Number(inputs.__vsat.value);
+    if (!isFinite(v) || v <= 0) { toast('饱和电压必须大于 0', 'err'); return false; }
+    part.props.vsat = v;
+  }
+  if (inputs.__mode) part.props.mode = inputs.__mode.value;
 
   sch.refresh();
   try { bindCircuit(sch); } catch { /* 参数不影响逻辑仿真，绑定失败不阻断 */ }
