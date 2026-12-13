@@ -281,6 +281,16 @@ function resetSim() {
 
 /* ================================================================ 渲染 */
 let lastSvgSig = '';      // 上一次真正写入 DOM 的 SVG 指纹
+
+/** 全串 FNV-1a 哈希：覆盖每一位字符，避免中间区域变化被漏检 */
+function sigOf(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return str.length + ':' + (h >>> 0);
+}
 let lastViewBox = '';
 
 function redraw(force = false) {
@@ -319,8 +329,10 @@ function redraw(force = false) {
   const vb = `${bb.x - pad} ${bb.y - pad} ${Math.max(bb.w + pad * 2, 320)} ${Math.max(bb.h + pad * 2, 240)}`;
   if (vb !== lastViewBox) { svg.setAttribute('viewBox', vb); lastViewBox = vb; }
 
-  // 指纹：长度 + 头尾采样，足够识别状态变化，比逐字符比较便宜
-  const sig = inner.length + '|' + inner.slice(0, 160) + '|' + inner.slice(-160);
+  // 指纹：整串 FNV-1a 哈希。
+  // 早期版本只取"长度+头尾各160字符"，按键/指示灯这类图案在 SVG 中间，
+  // 状态一变指纹却没变 → 被误判为无变化而跳过重绘，表现为"按下按键图形没有反应"。
+  const sig = sigOf(inner);
   if (!force && sig === lastSvgSig) return;
   lastSvgSig = sig;
   root.innerHTML = inner;
