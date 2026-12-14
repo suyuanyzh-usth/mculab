@@ -185,6 +185,14 @@ export function init() {
 }
 
 export function show() {
+  // 题库条目「在原理图中打开（手绘）」暂存的 JSON：切到本视图时载入一次
+  if (state.bankSchematicJson) {
+    const raw = state.bankSchematicJson;
+    state.bankSchematicJson = null;
+    try {
+      if (loadPresetData(raw)) toast('已载入题库条目的原理图（可继续编辑，改完点「保存到题库」）', 'ok');
+    } catch (e) { toast('题库原理图载入失败：' + e.message, 'err'); }
+  }
   render();
   if (sch.parts.length) fitView();
 }

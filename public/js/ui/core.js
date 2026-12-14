@@ -170,6 +170,8 @@ export const state = {
   hex: '',
   hexMeta: null,
   sch: null,
+  /** 题库条目「在原理图中打开」时暂存的手绘原理图 JSON（消费后置空） */
+  bankSchematicJson: null,
   sim: null,
   cpu: null,
   la: null,

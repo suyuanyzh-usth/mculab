@@ -58,15 +58,44 @@ function render() {
 
 function viewItem(it) {
   const hasSch = it.preset && PRESETS[it.preset];
+  const hasDrawn = !!(it.schematic_data && it.schematic_data.trim());
+  let schHtml = '';
+  if (hasDrawn) {
+    schHtml = `<p class="small muted">已保存手绘原理图（${it.schematic_data.length} 字节）。</p>` +
+      `<pre class="code-block" style="max-height:160px;overflow:auto">${esc(schBrief(it.schematic_data))}</pre>` +
+      `<button class="btn sm" id="bkOpenDrawn">在原理图中打开（手绘）</button>`;
+  } else if (hasSch) {
+    schHtml = `<p class="small muted">预设「${esc(it.preset)}」。` +
+      `<button class="btn sm" id="bkOpenSch">在原理图编辑器中打开</button></p>`;
+  } else {
+    schHtml = '<p class="small muted">（该条目暂无原理图）</p>';
+  }
   modal(it.title, `
     <div class="bank-view"><b>题目说明</b><pre>${esc(it.statement || '（无）')}</pre>
     <b>起始代码</b><pre>${esc(it.starter || '（无）')}</pre>
-    <b>原理图</b>${hasSch
-      ? `<p class="small muted">预设「${esc(it.preset)}」——发布为实验后，学生在题目页点「载入对应预设电路」即可得到。` +
-        `<button class="btn sm" id="bkOpenSch" style="margin-left:8px">在原理图编辑器中打开</button></p>`
-      : '<p class="small muted">（该条目暂无原理图预设）</p>'}</div>`);
-  const btn = $('#bkOpenSch');
-  if (btn) btn.addEventListener('click', () => openInEditor(it));
+    <b>原理图</b>${schHtml}</div>`);
+  const b1 = $('#bkOpenDrawn');
+  if (b1) b1.addEventListener('click', () => openDrawnInEditor(it));
+  const b2 = $('#bkOpenSch');
+  if (b2) b2.addEventListener('click', () => openInEditor(it));
+}
+
+/** 手绘原理图的人类可读摘要（元件/导线数量），避免把整段 JSON 铺满对话框 */
+function schBrief(json) {
+  try {
+    const j = typeof json === 'string' ? JSON.parse(json) : json;
+    const parts = (j.parts || []).map(p => p.type || '?');
+    return `元件 ${parts.length} 个：${parts.slice(0, 12).join('、')}${parts.length > 12 ? '…' : ''}
+导线 ${(j.wires || []).length} 条`;
+  } catch { return '（原理图数据无法解析）'; }
+}
+
+/** 打开题库条目的手绘原理图（而非内置预设） */
+function openDrawnInEditor(it) {
+  if (!it.schematic_data) { toast('该条目没有手绘原理图', 'warn'); return; }
+  state.bankSchematicJson = it.schematic_data;
+  setView('circuit');
+  toast('已载入题库条目的原理图', 'ok');
 }
 
 /** 在原理图编辑器中打开题库条目的预设（预设下拉是全量的，塞值触发 change 即可） */
@@ -134,6 +163,7 @@ function editItem(it) {
     <label class="fld">标题 <input id="bkTitle" value="${esc(it?.title || '')}"></label>
     <label class="fld">原理图预设（PRESETS 键，可留空）
       <select id="bkPreset"><option value="">（无）</option>${presetOpts}</select></label>
+    ${it && it.schematic_data ? `<p class="small muted">该条目已保存手绘原理图（${it.schematic_data.length} 字节）：${esc(schBrief(it.schematic_data))}。在原理图编辑器里改完点「保存到题库」即可更新，此处不会覆盖它。</p>` : ''}
     <label class="fld">题目说明 <textarea id="bkStatement" rows="6">${esc(it?.statement || '')}</textarea></label>
     <label class="fld">起始代码 <textarea id="bkStarter" rows="8">${esc(it?.starter || '')}</textarea></label>
     <label class="fld chk"><input type="checkbox" id="bkPub" ${(!it || it.published) ? 'checked' : ''}> 启用（供发布实验/开放题调用）</label>`,
