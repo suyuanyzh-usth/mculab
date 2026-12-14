@@ -1133,7 +1133,7 @@ route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
   if (!r) return sendJSON(res, 404, { error: '提交不存在' });
   sendJSON(res, 200, {
     submission: {
-      id: r.id, problemId: r.problem_id, username: r.username, name: r.name,
+      id: r.id, problemId: r.problem_id, userId: r.user_id, username: r.username, name: r.name,
       className: r.class_name, studentNo: r.student_no, revision: r.revision,
       code: r.code, files: r.files, schematic: r.schematic, report: r.report, evidence: r.evidence || '',
       summary: (() => { try { return JSON.parse(r.summary || '{}'); } catch { return {}; } })(),
@@ -1165,6 +1165,69 @@ route('POST', '/api/teacher/submissions/:id/grade', async (req, res, params) => 
   const r = db.gradeSubmission(params.id, { score, comment: b.comment, teacherId: u.id });
   db.logEvent(u.id, 'submission_grade', { id: params.id, score });
   sendJSON(res, 200, { ok: true, submission: { id: r.id, score: r.score, comment: r.comment, gradedAt: r.graded_at } });
+});
+
+/*
+ * 批改页与成绩册共用同一套评分（grade_scores，权重满分制）。
+ * 早期批改页写 submissions.score（0–100），成绩册写 grade_scores（权重分），
+ * 两张表两套口径互不相通 —— 老师在批改页打的分成绩册看不到，反之亦然。
+ * 以下两个接口让批改页直接读写成绩册的子项分数，批改与成绩册成为同一份数据。
+ */
+
+/** 读某学生在某实验环节的各子项分数（键为 itemKey → 分数），供批改页预填 */
+route('GET', '/api/teacher/submission-grade-items', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const problemId = String(new URL(req.url, 'http://x').searchParams.get('problemId') || '');
+  const userId = Number(new URL(req.url, 'http://x').searchParams.get('userId') || 0);
+  if (!problemId || !userId) return sendJSON(res, 400, { error: '缺少 problemId / userId' });
+  const scheme = loadScheme();
+  // 环节 key 历史上两种格式并存（'led_flow' 与 'p:led_flow'），都兼容
+  let stageKey = 'p:' + problemId;
+  let stage = (scheme.stages || []).find(x => x.key === stageKey);
+  if (!stage) { stageKey = problemId; stage = (scheme.stages || []).find(x => x.key === stageKey); }
+  if (!stage) return sendJSON(res, 200, { stageKey: 'p:' + problemId, items: [], scores: {} });
+  const items = (scheme.items || []).map(x => ({ key: x.key, title: x.title, weight: x.weight, mode: x.mode || 'manual' }));
+  const scores = {};
+  for (const it of items) {
+    const row = db.sql.prepare('SELECT score FROM grade_scores WHERE user_id=? AND stage_key=? AND item_key=?')
+      .get(userId, stageKey, it.key);
+    if (row && row.score != null) scores[it.key] = row.score;
+  }
+  sendJSON(res, 200, { stageKey, items, scores });
+});
+
+/** 写某学生在某实验环节的多维分数（只写传入的子项，未传的不动；传 null 表示清除） */
+route('POST', '/api/teacher/submission-grade-items', async (req, res, params) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const problemId = String(b.problemId || '');
+  const userId = Number(b.userId || 0);
+  const scores = b.scores && typeof b.scores === 'object' ? b.scores : null;
+  if (!problemId || !userId || !scores) return sendJSON(res, 400, { error: '参数不完整' });
+  const scheme = loadScheme();
+  let stageKey = 'p:' + problemId;
+  if (!(scheme.stages || []).some(x => x.key === stageKey)) stageKey = problemId;
+  const itemMap = new Map((scheme.items || []).map(x => [x.key, x]));
+  const st = db.sql.prepare(`INSERT INTO grade_scores (user_id,stage_key,item_key,score,comment,updated_at)
+    VALUES (?,?,?,?,?,?)
+    ON CONFLICT(user_id,stage_key,item_key) DO UPDATE SET score=excluded.score, updated_at=excluded.updated_at`);
+  let n = 0;
+  for (const [itemKey, val] of Object.entries(scores)) {
+    const it = itemMap.get(itemKey);
+    if (!it) continue;
+    if (val === '' || val === null) {
+      db.sql.prepare('DELETE FROM grade_scores WHERE user_id=? AND stage_key=? AND item_key=?').run(userId, stageKey, itemKey);
+      n++; continue;
+    }
+    const v = Number(val);
+    const max = Math.max(0, Number(it.weight) || 100);
+    if (!isFinite(v) || v < 0 || v > max)
+      return sendJSON(res, 400, { error: `「${it.title}」分数应在 0–${max} 之间` });
+    st.run(userId, stageKey, itemKey, v, '', nowLocal());
+    n++;
+  }
+  db.logEvent(u.id, 'submission_grade_items', { problemId, userId, count: n });
+  sendJSON(res, 200, { ok: true, updated: n, stageKey });
 });
 
 /* ============ 教师端 ============ */

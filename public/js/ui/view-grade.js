@@ -2,9 +2,9 @@
  * view-grade.js — 成绩册（教师）
  * ------------------------------------------------------------------
  * 结构（教师可自定义）：
- *   环节（实验）权重 → 环节得分 = Σ(子项权重 × 子项分) / Σ子项权重
- *   总分 = Σ(环节权重 × 环节得分) / Σ环节权重
- * 未打分的子项不计入分母；某环节全部未打分则该环节不参与总评。
+ *   环节（实验）：子项格子填的数就是得分，满分=该项权重
+ *   环节得分 = Σ(该环节各子项分)；总分 = Σ(环节权重 × 环节得分) / Σ环节权重
+ * 未打分的子项当 0；某环节全部未打分则该环节不参与总评。
  * 及格线、保留小数位均可配置（默认 60 分、0 位小数）。
  */
 import { $, $$, el, api, toast, modal, confirmBox, esc } from './core.js';
@@ -256,7 +256,7 @@ function renderTable() {
       <td><b>${ss == null ? '—' : ss}</b></td>
       <td>${st.total == null ? '—' : st.total}</td>
       <td>${st.pass === null || st.pass === undefined ? '—' : (st.pass ? '<span class="pill ok">及格</span>' : '<span class="pill err">不及格</span>')}</td>
-      <td><button class="btn sm" data-detail="${st.id}">详情</button></td>
+      <td><button class="btn sm" data-submit="${st.id}" title="预览该学生在本环节的最新提交">提交</button> <button class="btn sm" data-detail="${st.id}">详情</button></td>
     </tr>`;
   }).join('');
 
@@ -399,10 +399,53 @@ function box_scroll() { const b = $('#gradeTable'); return b ? b.scrollTop : 0; 
 function restore_scroll(v) { const b = $('#gradeTable'); if (b) b.scrollTop = v; }
 
 function onTableClick(e) {
+  const subBtn = e.target.closest('[data-submit]');
+  if (subBtn) {
+    const st = students.find(s => s.id === Number(subBtn.dataset.submit));
+    if (st) previewStudentSubmission(st);
+    return;
+  }
   const btn = e.target.closest('[data-detail]');
   if (!btn) return;
   const st = students.find(s => s.id === Number(btn.dataset.detail));
   if (st) showDetail(st);
+}
+
+/* 在成绩册里直接预览学生本环节的最新提交，便于当场对照打分。
+ * 数据源与"提交批改"页完全相同（submissions），不引入第二套记录。 */
+async function previewStudentSubmission(st) {
+  const problemId = String(activeStage || '').replace(/^p:/, '');
+  if (!problemId) { toast('请先选择一个实验环节', 'warn'); return; }
+  const wrap = el('div', { class: 'md small' });
+  modal('提交预览 · ' + (st.name || st.username) + ' · ' + problemTitleOf(problemId), wrap, [{ label: '关闭' }]);
+  wrap.textContent = '加载中…';
+  try {
+    // 列表接口按实验返回全部提交，取该学生版本号最高的一条
+    const r = await api('/api/teacher/submissions?problemId=' + encodeURIComponent(problemId));
+    const mine = (r.submissions || []).filter(x => x.userId === st.id || x.user_id === st.id)
+      .sort((a, b) => (b.revision || 1) - (a.revision || 1));
+    const latest = mine[0];
+    if (!latest) { wrap.textContent = '该学生在本实验还没有提交记录。'; return; }
+    const d = await api('/api/teacher/submissions/' + latest.id);
+    const s = d.submission;
+    const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '\n…（已截断）' : t; };
+    wrap.innerHTML = `
+      <p>${esc(s.name || s.username)} · ${esc(s.className || '')} · 第 ${s.revision} 版 · ${esc(s.updatedAt || s.submittedAt || '')}</p>
+      <div class="submit-summary">
+        <div><b>代码</b>${s.code ? '已提交' : '未提交'}</div>
+        <div><b>原理图</b>${s.schematic ? '已提交' : '未提交'}</div>
+        <div><b>报告</b>${s.report ? String(s.report).replace(/\s/g, '').length + ' 字' : '未提交'}</div>
+      </div>
+      <p class="small" style="margin-top:8px"><b>代码</b></p>
+      <pre class="code-block">${esc(cut(s.code || '（无）', 6000))}</pre>
+      <p class="small"><b>报告</b></p>
+      <pre class="code-block">${esc(cut(s.report || '（无）', 4000))}</pre>
+      ${s.comment ? `<div class="diag-item ok"><b>教师评语</b>${esc(s.comment)}</div>` : ''}`;
+  } catch (err) { wrap.textContent = '加载失败：' + err.message; }
+}
+
+function problemTitleOf(id) {
+  try { return (scheme.stages || []).find(x => x.key === 'p:' + id)?.title || id; } catch { return id; }
 }
 
 function showDetail(st) {

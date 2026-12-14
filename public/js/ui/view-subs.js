@@ -214,26 +214,69 @@ function summaryNum(s, key) {
 }
 
 /* ---------------------------------------------------------------- 评分 */
+/*
+ * 批改页与成绩册共用同一份评分数据（grade_scores，权重满分制）。
+ * 早期这里写 submissions.score（0–100），与成绩册的 grade_scores 完全脱节；
+ * 现在改为多维打分：维度与成绩册一致，每格以权重为满分，允许只填其中几项。
+ */
 async function gradeSubmission(id) {
   let detail = null;
   try { detail = (await api('/api/teacher/submissions/' + id)).submission; } catch { }
+  const problemId = detail?.problemId || '';
+  const userId = detail?.userId || detail?.user_id || 0;
+  let meta = { items: [], scores: {} };
+  try {
+    meta = await api('/api/teacher/submission-grade-items?problemId=' + encodeURIComponent(problemId) + '&userId=' + userId);
+  } catch { }
+  const items = meta.items || [];
+  const cur = meta.scores || {};
+
   const wrap = el('div', { class: 'props-form' });
-  const scoreInp = el('input', { class: 'input', type: 'number', min: '0', max: '100', placeholder: '0~100，可留空' });
-  if (detail?.score != null) scoreInp.value = String(detail.score);
-  const cmtInp = el('textarea', { class: 'code-edit', rows: 4 });
+  wrap.append(el('p', { class: 'small muted',
+    text: `${detail?.name || ''} · ${problemTitle(problemId)} · 第 ${detail?.revision || 1} 版` }));
+
+  const inputs = {};
+  if (items.length) {
+    wrap.append(el('p', { class: 'small muted', text: '按成绩册维度打分，每格满分=该项权重；只填其中几项也可以，留空表示不评分。' }));
+    for (const it of items) {
+      const max = Math.max(0, Number(it.weight) || 0);
+      const inp = el('input', { class: 'input', type: 'number', min: '0', max: String(max), step: '0.5', placeholder: '0~' + max });
+      if (cur[it.key] != null) inp.value = String(cur[it.key]);
+      inputs[it.key] = inp;
+      wrap.append(el('label', {}, [`${it.title}（满分 ${max}）`]), inp);
+    }
+  } else {
+    // 该实验尚未纳入成绩册环节时，回退到旧的单一总分（保持功能可用）
+    const inp = el('input', { class: 'input', type: 'number', min: '0', max: '100', placeholder: '0~100，可留空' });
+    if (detail?.score != null) inp.value = String(detail.score);
+    inputs.__legacy = inp;
+    wrap.append(el('p', { class: 'small muted', text: '该实验暂未纳入成绩册环节，可先按 0–100 记录总分。' }), el('label', {}, ['分数']), inp);
+  }
+
+  const cmtInp = el('textarea', { class: 'code-edit', rows: 3 });
   cmtInp.value = detail?.comment || '';
-  wrap.append(
-    el('p', { class: 'small muted', text: `${detail?.name || ''} · ${problemTitle(detail?.problemId || '')} · 第 ${detail?.revision || 1} 版` }),
-    el('label', {}, ['分数']), scoreInp,
-    el('label', {}, ['评语（学生端可见）']), cmtInp
-  );
-  modal('评分', wrap, [
+  wrap.append(el('label', {}, ['评语（学生端可见）']), cmtInp);
+
+  modal('评分 · ' + problemTitle(problemId), wrap, [
+    { label: '预览提交', onClick: () => { viewSubmission(id); } },
     { label: '取消' },
     {
       label: '保存评分', primary: true, onClick: async () => {
         try {
-          await api(`/api/teacher/submissions/${id}/grade`, { method: 'POST', body: { score: scoreInp.value, comment: cmtInp.value } });
-          toast('评分已保存', 'ok');
+          if (items.length) {
+            const scores = {};
+            for (const it of items) scores[it.key] = inputs[it.key].value;
+            await api('/api/teacher/submission-grade-items', { method: 'POST',
+              body: { problemId, userId, scores } });
+          } else {
+            await api(`/api/teacher/submissions/${id}/grade`, { method: 'POST',
+              body: { score: inputs.__legacy.value, comment: cmtInp.value } });
+            return;   // 旧接口已保存评语
+          }
+          // 评语仍写 submissions（学生端展示位），与多维分数互不冲突
+          await api(`/api/teacher/submissions/${id}/grade`, { method: 'POST',
+            body: { score: '', comment: cmtInp.value } });
+          toast('评分已保存（成绩册同步）', 'ok');
           await load();
         } catch (e) { toast(e.message, 'err'); return false; }
       }
