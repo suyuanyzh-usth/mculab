@@ -155,6 +155,56 @@ function seriesInto(buf, head, n, out) {
   return cnt;
 }
 
+/**
+ * 固定测量窗口：频率/周期测量专用，长度不随显示时基变化。
+ * 早期直接用"显示窗口内的上升沿数量 ÷ 窗口时长"测频，窗口边界经常截断半个周期，
+ * 数出的沿会少一个或多一个；窗口长度又跟时基绑定，于是调节时基或波形滚动时
+ * 读数在 40/54/60Hz 之间乱跳。改为峰值提取 + 固定窗口后读数稳定且与缩放无关。
+ */
+const FREQ_LEN = 2000;                                    // 固定采样点数 ≈ 313ms
+const FREQ_REUSE = [0, 1, 2, 3].map(() => new Float32Array(FREQ_LEN));
+const stableFreq = [0, 0, 0, 0];   // 上次稳定读数，用于阻尼滤波
+
+/**
+ * 从波形的"高电平平台中心"提取周期，用中位数抗毛刺。
+ * @returns {{freq:number, periodUs:number}|null} 无有效波形/不足一个周期时返回 null
+ */
+function estimateFreq(arr, len) {
+  if (len < 32) return null;
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < len; i++) { const v = arr[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+  const amp = mx - mn;
+  if (amp < 0.05) return null;                            // 近似直流，无波形
+  const high = mn + amp * 0.7;                            // 峰值判定阈值（70% 幅度）
+  const peaks = [];
+  let i = 0;
+  while (i < len) {
+    if (arr[i] > high) {
+      let j = i;
+      while (j < len && arr[j] > high) j++;
+      // 平台中心作为峰位：对方波/梯形这类平顶波形比取最大值点稳定得多
+      peaks.push((i + j - 1) / 2);
+      i = j;
+    } else i++;
+  }
+  if (peaks.length < 2) return null;                      // 窗口内不足一个完整周期
+  const gaps = [];
+  for (let p = 1; p < peaks.length; p++) gaps.push(peaks[p] - peaks[p - 1]);
+  gaps.sort((a, b) => a - b);
+  const med = gaps[Math.floor(gaps.length / 2)];
+  if (!med || med < 2) return null;
+  const periodUs = med * SAMPLE_US;
+  return { freq: 1e6 / periodUs, periodUs };
+}
+
+/** 从某通道环形缓冲取固定窗口并测频（与 opts.timePerDiv 无关） */
+function measureChannel(st, k) {
+  const buf = st?.buf?.[k];
+  if (!buf) return null;
+  const len = seriesInto(buf, st.head, FREQ_LEN, FREQ_REUSE[k]);
+  return estimateFreq(FREQ_REUSE[k], len);
+}
+
 function draw() {
   if (!win || win.style.display === 'none' || !canvas) return;
   const st = state.sim?.devices.get(partId);
@@ -191,13 +241,17 @@ function draw() {
         if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
       }
       g.stroke();
-      // 测量
-      let mn = Infinity, mx = -Infinity, sum = 0, rises = 0;
-      for (let i = 0; i < len; i++) { const v = arr[i]; if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
-      const mid = sum / len;
-      for (let i = 1; i < len; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
-      const spanUs = len * SAMPLE_US;
-      const f = spanUs > 0 ? rises / (spanUs / 1e6) : 0;
+      // 测量：Vpp 用显示窗口，频率用固定窗口峰值提取（读数不随缩放/滚动变化）
+      let mn = Infinity, mx = -Infinity;
+      for (let i = 0; i < len; i++) { const v = arr[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      const fm = measureChannel(st, k);
+      const raw = fm ? fm.freq : 0;
+      // 读数阻尼：与上次稳定值偏差 >25% 时只信新值一次确认（缓冲切换残留期），
+      // 否则小幅平滑。避免按键切换波形的瞬间频率读数乱跳。
+      const prev = stableFreq[k] || 0;
+      const f = raw > 0 && prev > 0 && Math.abs(raw / prev - 1) < 0.25
+        ? prev * 0.6 + raw * 0.4 : raw;
+      stableFreq[k] = f;
       meas.push(`CH${CH_NAMES[k]} Vpp ${(mx - mn).toFixed(2)}V${f >= 1 ? ' f≈' + (f >= 1000 ? (f / 1000).toFixed(2) + 'kHz' : f.toFixed(0) + 'Hz') : ''}`);
     }
   }
@@ -219,14 +273,13 @@ function auto(silent = false) {
     if (!opts.show[k]) continue;
     const alen = seriesInto(st.buf[k], st.head, 2000, REUSE[k]);
     const arr = REUSE[k].subarray(0, alen);
-    let mn = Infinity, mx = -Infinity, sum = 0;
-    for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; sum += v; }
+    let mn = Infinity, mx = -Infinity;
+    for (const v of arr) { if (v < mn) mn = v; if (v > mx) mx = v; }
     const vpp = mx - mn;
     if (vpp < 0.05) continue;
-    const mid = sum / arr.length;
-    let rises = 0;
-    for (let i = 1; i < arr.length; i++) if (arr[i - 1] < mid && arr[i] >= mid) rises++;
-    const f = rises / (arr.length * SAMPLE_US / 1e6);
+    // 与 draw() 用同一套峰值测频，避免"读数与自适应选档互相矛盾"
+    const fm = measureChannel(st, k);
+    const f = fm ? fm.freq : 0;
     if (f > 1 && vpp > bestVpp) { best = arr; bestVpp = vpp; bestF = f; }
     if (!best && vpp > bestVpp) { best = arr; bestVpp = vpp; bestF = 0; }
   }

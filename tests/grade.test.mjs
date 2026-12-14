@@ -131,32 +131,33 @@ try {
   ok('11 教师可自定义成绩构成', setScheme.s === 200 && setScheme.d.scheme.stages.length === 2, JSON.stringify(setScheme.d).slice(0, 80));
 
   const sid = (gb0.d.students[0] || {}).id;
-  // s1: func 80, circuit 60 → 0.4*80+0.6*60 = 68
-  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'func', score: 80 });
-  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'circuit', score: 60 });
-  // s2: func 90 only → 环节分 90（只按已打分项归一）
-  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's2', itemKey: 'func', score: 90 });
+  /* 权重满分制：子项填的数就是得分，func 满分40、circuit 满分60 */
+  // s1: func 32 + circuit 48 = 80
+  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'func', score: 32 });
+  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'circuit', score: 48 });
+  // s2: func 36 only → 环节分 36（未打分的子项当 0）
+  await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's2', itemKey: 'func', score: 36 });
 
   const gb1 = await req('GET', '/api/gradebook');
   const st = (gb1.d.students || [])[0];
-  ok('12 环节得分按子项权重加权（0.4×80+0.6×60=68）', st && st.stageScores.s1 === 68, String(st && st.stageScores.s1));
-  ok('13 只打了一个子项时按已打分项归一（=90）', st && st.stageScores.s2 === 90, String(st && st.stageScores.s2));
-  // 总分 = (2×68 + 1×90) / 3 = 75.33 → 保留 0 位 = 75
-  ok('14 总分按环节权重加权并按位数取整（75）', st && st.total === 75, String(st && st.total));
+  ok('12 环节得分=各子项分直接相加（32+48=80）', st && st.stageScores.s1 === 80, String(st && st.stageScores.s1));
+  ok('13 只打一个子项时该子项分即环节分（=36）', st && st.stageScores.s2 === 36, String(st && st.stageScores.s2));
+  // 总分 = (2×80 + 1×36) / 3 = 65.33 → 保留 0 位 = 65
+  ok('14 总分按环节权重加权并按位数取整（65）', st && st.total === 65, String(st && st.total));
   ok('15 及格判定基于及格线 60', st && st.pass === true, String(st && st.pass));
 
   const me = await (async () => { await asStudent(); return req('GET', '/api/gradebook/me'); })();
-  ok('16 学生能查到自己的成绩与总分', me.s === 200 && me.d.total === 75, `HTTP ${me.s} total=${me.d && me.d.total}`);
+  ok('16 学生能查到自己的成绩与总分', me.s === 200 && me.d.total === 65, `HTTP ${me.s} total=${me.d && me.d.total}`);
 
-  // 清空一个子项 → 重新归一
+  // 清空一个子项 → 只剩 func 32 分
   await asTeacher();
   await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'circuit', score: '' });
   const gb2 = await req('GET', '/api/gradebook');
-  ok('17 清空子项后重新计算（s1=80）', gb2.d.students[0].stageScores.s1 === 80, String(gb2.d.students[0].stageScores.s1));
+  ok('17 清空子项后重新计算（s1=32）', gb2.d.students[0].stageScores.s1 === 32, String(gb2.d.students[0].stageScores.s1));
 
-  // 越界分数被拒
-  const bad = await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'func', score: 120 });
-  ok('18 越界分数（120）被拒绝', bad.s === 400, `HTTP ${bad.s}`);
+  // 越界分数被拒（func 满分 40，填 41 应拒绝）
+  const bad = await req('POST', '/api/gradebook/score', { userId: sid, stageKey: 's1', itemKey: 'func', score: 41 });
+  ok('18 越界分数（41>满分40）被拒绝', bad.s === 400, `HTTP ${bad.s}`);
 
   // 未发布任务对学生的可见性
   await asTeacher();

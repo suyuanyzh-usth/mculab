@@ -2340,19 +2340,29 @@ function roundTo(v, decimals) {
 }
 
 /** 由"扁平的打分表"计算某学生的环节分与总分 */
+/*
+ * 评分规则（2026-12-14 起）：**子项格子里填的就是得分，以该子项权重为满分**。
+ * 例：子项「基础结果」权重 20 → 老师填 0~20，填 15 就是 15 分。
+ * 环节得分 = 该环节所有子项分数之和（未打分的子项当 0，不参与满分分母）；
+ * 总评     = Σ(环节权重 × 环节得分) / Σ环节权重。
+ * 早期版本是"格子填 0–100 百分制再按权重折算"，两者口径相反，已按教师要求改为权重满分制。
+ */
 function computeStudent(scheme, scores) {
   const stageScores = {};
   let wSum = 0, acc = 0;
   for (const st of scheme.stages) {
-    let iSum = 0, iAcc = 0, has = false;
+    let s = 0, has = false;
     for (const it of scheme.items) {
       const v = scores[`${st.key}|${it.key}`];
       if (v == null) continue;
-      has = true; iSum += it.weight; iAcc += it.weight * v;
+      has = true;
+      // 兼容历史数据：旧百分制分数按权重折算，避免分数超过子项满分
+      const max = Math.max(0, Number(it.weight) || 0);
+      s += (v > max && max > 0) ? (v * max / 100) : v;
     }
     if (!has) { stageScores[st.key] = null; continue; }
-    const sc = iAcc / iSum;
-    stageScores[st.key] = roundTo(sc, 1);
+    const sc = roundTo(s, 1);
+    stageScores[st.key] = sc;
     const w = Number(st.weight) || 0;
     if (w > 0) { wSum += w; acc += w * sc; }
   }
@@ -2400,7 +2410,9 @@ function computeStudent(scheme, scores) {
         '\n【原理图摘要】' + schBrief,
         '\n【实验报告】\n' + cut(sub.report || '（未提交报告）', 3000),
         '\n【仿真/调试证据摘要】\n' + cut(sub.summary || sub.evidence || '（无证据记录）', 1500),
-        '\n请严格按该维度评分（0-100 整数）。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据", "risks": "可疑点；没有则空字符串"}'
+        '\n【重要·评分口径】本维度满分为 ' + (Number(item?.weight) || 100) + ' 分（即该子项权重）。' +
+        '请严格按此满分给分：score 必须是 0 ~ ' + (Number(item?.weight) || 100) + ' 的数（可含小数），' +
+        '不要按百分制给分，也不要给超过满分的分数。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据", "risks": "可疑点；没有则空字符串"}'
       ].join('\n');
       try {
         const out = await llm.chat([
@@ -2643,7 +2655,9 @@ route('POST', '/api/grade/ai-suggest', async (req, res) => {
     '\n【原理图摘要】' + schBrief,
     '\n【实验报告】\n' + cut(sub.report || '（未提交报告）', 4000),
     '\n【仿真/调试证据摘要】\n' + cut(sub.summary || sub.evidence || '（无证据记录）', 2000),
-    '\n请严格按该维度评分（0-100 整数）。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据（指出具体证据或缺失项）", "risks": "指出可疑点，如疑似套用模板/AI代写/证据与代码不符；没有则写空字符串"}'
+    '\n【重要·评分口径】本维度满分为 ' + (Number(item?.weight) || 100) + ' 分（即该子项权重）。' +
+      '请严格按此满分给分：score 必须是 0 ~ ' + (Number(item?.weight) || 100) + ' 的数（可含小数），' +
+      '不要按百分制给分，也不要给超过满分的分数。只输出 JSON：{"score": 分数, "reason": "两三句话说明给分依据（指出具体证据或缺失项）", "risks": "指出可疑点，如疑似套用模板/AI代写/证据与代码不符；没有则写空字符串"}'
   ].join('\n');
   try {
     const out = await llm.chat([
@@ -2732,7 +2746,14 @@ route('POST', '/api/gradebook/score', async (req, res) => {
     return sendJSON(res, 200, { ok: true, cleared: true });
   }
   const score = Number(raw);
-  if (!isFinite(score) || score < 0 || score > 100) return sendJSON(res, 400, { error: '分数应在 0–100 之间' });
+  /*
+   * 权重满分制：分数上限取该子项的权重（如权重 20 就填 0~20）。
+   * 从 scheme 里按 itemKey 找到对应子项，取其 weight 作为上限；找不到时回退 100。
+   */
+  const item = loadScheme().items.find(x => x.key === itemKey);
+  const maxScore = Math.max(0, Number(item?.weight ?? 100)) || 100;
+  if (!isFinite(score) || score < 0 || score > maxScore)
+    return sendJSON(res, 400, { error: `分数应在 0–${maxScore} 之间（该子项权重为 ${maxScore}）` });
   db.sql.prepare(`INSERT INTO grade_scores (user_id,stage_key,item_key,score,comment,updated_at)
     VALUES (?,?,?,?,?,?)
     ON CONFLICT(user_id,stage_key,item_key) DO UPDATE SET score=excluded.score, comment=excluded.comment, updated_at=excluded.updated_at`)

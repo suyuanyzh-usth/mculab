@@ -235,16 +235,17 @@ function renderTable() {
     `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(s.title)}（权重 ${s.weight}）</option>`).join('');
 
   /*
-   * 列头的数字是"权重"，不是这一格的满分 —— 输入框永远是 0–100 百分制，
-   * 最终由 computeStudent() 按权重折算。早期列头只写一个数字，
-   * 老师容易误以为"权重 20 就最多只能填 20 分"。
+   * 权重满分制（2026-12-14）：列头的数字就是这一格的满分——权重 20 就填 0~20。
+   * 环-节得分=各子项分之和，总评按环节权重折算。
+   * 早期版本是"填 0–100 百分制再折算"，口径相反，已按教师要求改为权重满分制。
    */
-  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span> <button class="btn sm" data-batch="' + escapeAttr(it.key) + '" title="批量给所有已提交学生出建议（采纳后可改）">批量</button>' : ''}<br><span class="muted" style="font-weight:400" title="权重 ${it.weight}：本格填 0–100 百分制，系统按权重折算">权 ${it.weight}</span></th>`).join('');
+  const head = items.map(it => `<th>${escapeAttr(it.title)}${(it.mode || 'manual') !== 'manual' ? ' <span class="pill ai">AI</span> <button class="btn sm" data-batch="' + escapeAttr(it.key) + '" title="批量给所有已提交学生出建议（采纳后可改）">批量</button>' : ''}<br><span class="muted" style="font-weight:400" title="满分 ${it.weight} 分（即该项权重）：本格填 0–${it.weight}">满 ${it.weight}</span></th>`).join('');
   const body = students.map(st => {
     const cells = items.map(it => {
       const v = st.scores[`${stage.key}|${it.key}`];
+      const maxScore = Math.max(0, Number(it.weight) || 0);
       return `<td><input class="input sm score-in" data-user="${st.id}" data-stage="${escapeAttr(stage.key)}" data-item="${escapeAttr(it.key)}"
-        type="number" min="0" max="100" step="1" value="${v == null ? '' : v}" style="width:62px"></td>`;
+        type="number" min="0" max="${maxScore}" step="0.5" value="${v == null ? '' : v}" style="width:62px" title="满分 ${maxScore} 分"></td>`;
     }).join('');
     const ss = st.stageScores ? st.stageScores[stage.key] : null;
     return `<tr>
@@ -263,7 +264,7 @@ function renderTable() {
     <div class="row" style="gap:10px;align-items:center;margin:4px 0 8px">
       <label class="small">当前环节</label>
       <select class="input sm" id="stageSelect" style="max-width:280px">${stageOpts}</select>
-      <span class="small muted">每格填 0–100 分（列头数字是权重，不是满分），留空表示未评分</span>
+      <span class="small muted">每格填 0–该项满分（列头数字即满分，如"满 20"填 0–20分），留空表示未评分</span>
     </div>
     <table class="data-table">
       <thead><tr><th>班级</th><th>学号</th><th>姓名</th>${head}<th>环节得分</th><th>总评</th><th>判定</th><th></th></tr></thead>
@@ -301,18 +302,18 @@ async function aiBatch(item) {
     done = !!r.done;
     offset += got.length;
     if (prog) prog.textContent = `已评分 ${rows.length} / ${r.total || 0}…`;
-    if (box) box.innerHTML = renderBatchRows(rows);
+    if (box) box.innerHTML = renderBatchRows(rows, Number(item.weight) || 100);
     if (!got.length) break;
   }
   if (prog) prog.textContent = `完成：共 ${rows.length} 名学生（逐行可改分，勾选后点「采纳选中」）`;
 }
 
-function renderBatchRows(rows) {
+function renderBatchRows(rows, maxScore) {
   return '<table class="data-table"><thead><tr><th><input type="checkbox" id="aiSelAll"></th><th>学号</th><th>姓名</th><th>建议分</th><th>依据（摘要）</th><th>风险</th></tr></thead><tbody>'
     + rows.map((r, i) => `<tr>
       <td><input type="checkbox" class="ai-pick" data-i="${i}" ${r.score != null ? 'checked' : ''}></td>
       <td class="small">${esc(r.studentNo || '')}</td><td class="small">${esc(r.name || '')}</td>
-      <td><input class="input sm ai-score-in" data-i="${i}" type="number" min="0" max="100" value="${r.score == null ? '' : r.score}" style="width:62px"></td>
+      <td><input class="input sm ai-score-in" data-i="${i}" type="number" min="0" max="${Math.max(0, Number(maxScore) || 100)}" value="${r.score == null ? '' : r.score}" style="width:62px"></td>
       <td class="small">${esc(String(r.reason || r.error || '').slice(0, 120))}</td>
       <td class="small">${esc(String(r.risks || '').slice(0, 80))}</td>
     </tr>`).join('')
