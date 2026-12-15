@@ -496,7 +496,7 @@ export const DEVICE_DEFS = {
   terminal: {
     label: '接线端子', category: 'power', w: 3, h: 3,
     pins: [p('T', 1, 0, 1, 'left', 'i')],
-    props: { text: 'P20' }, sim: 'none'
+    props: { text: '' }, sim: 'none'
   }
 };
 
@@ -554,6 +554,25 @@ export class Netlist {
         this.union(this.key(w.a.comp, w.a.pin), this.key(w.b.comp, w.b.pin));
       }
     }
+    /*
+     * 接线端子按网络名相连：两个端子若 props.text 相同（如都是 P0.6），
+     * 即使没有导线直接相连，也视为同一网络 —— 这是"网络标号"的语义。
+     * 未在 build 的这部分处理前，端子只是画了个圆点的孤立引脚。
+     */
+    const byName = new Map();
+    for (const c of components) {
+      if (c.type !== 'terminal') continue;
+      const nm = String(c.props?.text || '').trim();
+      if (!nm) continue;                       // 空名不参与合并
+      if (!byName.has(nm)) byName.set(nm, []);
+      byName.get(nm).push(c);
+    }
+    for (const [, group] of byName) {
+      for (let i = 1; i < group.length; i++) {
+        this.union(this.key(group[0].id, 0), this.key(group[i].id, 0));
+      }
+    }
+
     /* 接线结点：找出所有经过该点的导线，把它们各自的"代表引脚"并到一起。
      * 一条导线可能只经过结点而端点在别处，因此取每条导线在该点附近的实际端点做 union。 */
     if (junctions.length) {

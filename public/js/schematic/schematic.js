@@ -933,6 +933,20 @@ export class Schematic {
         c.netNames[def.pins[i].name] = this.netLabel(nIdx);
       }
     }
+    /*
+     * 接线端子自动取所连网络的端口名（如 P0.6）：端子不是装饰标签，
+     * 而是绑定到真实网络的引出点。仅当端子尚未被用户显式指定网络名时自动继承。
+     * 不再写死 P20，也不显示物理脚号——全平台只用端口名一种口径。
+     */
+    for (const c of this.parts) {
+      if (c.type !== 'terminal') continue;
+      const nIdx = this.netlist.netOf(this.netlist.pinNet, c.id, 0);
+      if (nIdx === undefined) continue;
+      const label = this.netLabel(nIdx);
+      if (label && !/^N\d+$/.test(label) && label !== this.gndNetName && label !== this.vccNetName) {
+        c.props.text = label;   // 自动绑定端口名
+      }
+    }
   }
   netLabel(idx) {
     if (idx === undefined) return '-';
@@ -1506,7 +1520,7 @@ export function renderPart(part, sim, sch) {
     case 'terminal': {
       /* 接线端子：实心圆点 + 网络名，放在任意位置表示该网络在此引出。
        * 引脚 T 在左侧 (Y+1)，圆点画在引脚右端，文字在圆点右侧——与用户案例的 P20~P27 一致。 */
-      const name = part.props?.text || 'P';
+      const name = part.props?.text || '?';   // 未绑定网络时显示占位符，不再默认 P20
       const py = Y + g2p(def.pins[0].dy);
       body = `<g ${rot}>
         <line x1="${X}" y1="${py}" x2="${X + 20}" y2="${py}" stroke="#1a7f37" stroke-width="2"/>

@@ -1456,13 +1456,31 @@ function editPartProps(part) {
     inputs.__color = sel; lab.append(sel); wrap.append(lab);
   }
 
-  const labText = el('label', {}, [part.type === 'terminal'
-    ? '端子名称（图上圆点旁显示，如 P20 / VOUT / GND）'
-    : '图上显示文字（留空或保持不变则按数值自动生成）']);
-  const inpText = el('input', { class: 'input', value: part.props.text || '',
-    placeholder: part.type === 'terminal' ? '如 P20 / VOUT / AIN' : '如 220Ω / 10µF' });
-  inputs.__text = inpText; inputs.__origText = part.props.text || '';
-  labText.append(inpText); wrap.append(labText);
+  if (part.type === 'terminal') {
+    /* 端子是网络标号：候选来自图中已有网络名（MCU 端口名等），选中即真正电气相连。 */
+    const names = new Set();
+    if (state.sch) {
+      for (const n of state.sch.netlist.nets) {
+        const nm = state.sch.netLabel(n.index);
+        if (nm && nm !== '-' && !/^N\d+$/.test(nm) && nm !== 'VCC' && nm !== 'GND') names.add(nm);
+      }
+      for (const p of state.sch.parts) {
+        if (p.type === 'terminal' && p.props?.text) names.add(p.props.text);
+      }
+    }
+    names.delete(part.props.text || '');
+    const labT = el('label', {}, ['网络名（端子绑定到该网络，同名端子自动相连）']);
+    const inpT = el('input', { class: 'input', list: 'termNetList', value: part.props.text || '', placeholder: '如 P0.6 / P2.0' });
+    const dl = el('datalist', { id: 'termNetList' });
+    for (const nm of [...names].sort()) dl.append(el('option', { value: nm }));
+    inputs.__text = inpT; inputs.__origText = part.props.text || '';
+    labT.append(inpT, dl); wrap.append(labT);
+  } else {
+    const labText = el('label', {}, ['图上显示文字（留空或保持不变则按数值自动生成）']);
+    const inpText = el('input', { class: 'input', value: part.props.text || '', placeholder: '如 220Ω / 10µF' });
+    inputs.__text = inpText; inputs.__origText = part.props.text || '';
+    labText.append(inpText); wrap.append(labText);
+  }
 
   wrap.append(el('div', {
     class: 'props-note',
