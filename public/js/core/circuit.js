@@ -422,12 +422,13 @@ export const DEVICE_DEFS = {
     /* 引脚按 DIP-20 实物排布：左列 1(CS)~10(DGND) 从上到下，右列 20(VCC)~11(IOUT1) 从上到下 */
     label: 'DAC0832', category: 'module', w: 10, h: 12,
     pins: [
-      p('CS', 1, 0, 0, 'left', 'i'), p('WR1', 2, 0, 1, 'left', 'i'), p('AGND', 3, 0, 2, 'left', 'gnd'),
+      /* CS/WR1/WR2/XFER 均为低电平有效（datasheet 名称顶上有横线），alt='activeLow' 标记 */
+      p('CS', 1, 0, 0, 'left', 'i', 'activeLow'), p('WR1', 2, 0, 1, 'left', 'i', 'activeLow'), p('AGND', 3, 0, 2, 'left', 'gnd'),
       p('DI3', 4, 0, 3, 'left', 'i'), p('DI2', 5, 0, 4, 'left', 'i'), p('DI1', 6, 0, 5, 'left', 'i'), p('DI0', 7, 0, 6, 'left', 'i'),
       p('VREF', 8, 0, 7, 'left', 'pwr'), p('Rfb', 9, 0, 8, 'left'), p('DGND', 10, 0, 9, 'left', 'gnd'),
       /* 引脚编号以 TI datasheet SNAS534B 为准：17=XFER、18=WR2（旧版把两脚写反了） */
-      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('WR2', 18, 10, 2, 'right', 'i'),
-      p('XFER', 17, 10, 3, 'right', 'i'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
+      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('WR2', 18, 10, 2, 'right', 'i', 'activeLow'),
+      p('XFER', 17, 10, 3, 'right', 'i', 'activeLow'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
       p('DI6', 14, 10, 6, 'right', 'i'), p('DI7', 13, 10, 7, 'right', 'i'),
       p('IOUT2', 12, 10, 8, 'right'), p('IOUT1', 11, 10, 9, 'right')
     ],

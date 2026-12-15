@@ -48,7 +48,7 @@ export function init() {
     svg.classList.add('tool-' + sch.tool);
     hint(sch.tool === 'wire'
       ? '连线模式：点一个引脚作为起点（会出现跟随鼠标的虚线），再点目标引脚完成连接；也可点已有导线拾取交叉点；Esc / 右键取消。'
-      : sch.tool === 'junction' ? '结点模式：点击导线上的一点放置接线结点，交叉导线即视为相连；删除模式下点结点可移除。'
+      : sch.tool === 'junction' ? '结点模式：先连好两条交叉导线，再点【交点】放实心结点使它们相连；没有结点时十字交叉不连接。删除模式下点结点可移除。'
       : sch.tool === 'delete' ? '删除模式：点击元件或导线即可删除；点击接线结点可移除结点。'
         : '选择模式：单击选中、拖动移动、空白处拖框多选；按住滚轮平移；滚轮缩放。');
     setPinHover(null);
@@ -759,6 +759,11 @@ function onCanvasHover(e) {
   const pinEl = (t && t.closest) ? t.closest('.pin-hit') : null;
   if (sch.tool === 'wire') {
     setPinHover(pinEl);
+    // 悬停已有导线时明确提示"可拾取交叉点"，否则用户不知道点导线也能连
+    const wireEl = (t && t.closest) ? t.closest('[data-wire]') : null;
+    if (wireEl && sch.pendingWire && !pinEl) {
+      hint('这里是已有导线：点击即可放结点并把起点接到这条线上（交叉点拾取）。');
+    }
     if (sch.pendingWire) drawWirePreview(e);
     return;
   }

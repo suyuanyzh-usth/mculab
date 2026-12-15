@@ -1621,9 +1621,19 @@ export function renderPart(part, sim, sch) {
           : pd.kind === 'gnd' ? '#a8c6ff'
             : pd.name.startsWith('DI') ? '#b7ecc4'
               : (pd.name === 'IOUT1' || pd.name === 'IOUT2') ? '#ffe08a' : '#ffd9a8';
+        /*
+         * 低电平有效引脚（CS/WR1/WR2/XFER）在名称上方画横线，与 datasheet 一致。
+         * 横线是重要电气语义，不能省略——省略后学生会误以为这些信号高有效。
+         */
+        const nameX = px + (left ? 9 : -9), nameY = py + 2.6;
+        const nameW = pd.name.length * 4.5;
+        const bar = pd.alt === 'activeLow'
+          ? `<line x1="${left ? nameX : nameX - nameW}" y1="${nameY - 6}" x2="${left ? nameX + nameW : nameX}" y2="${nameY - 6}" stroke="${col}" stroke-width="0.9"/>`
+          : '';
         dpins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
-          + `<text x="${px + (left ? 9 : -9)}" y="${py + 2.6}" text-anchor="${left ? 'start' : 'end'}"
+          + `<text x="${nameX}" y="${nameY}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
+          + bar
           + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
                font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
@@ -2114,8 +2124,13 @@ function wire(sch, a, ap, b, bp) {
   const ia = A.def.pins.findIndex(x => x.name === ap), ib = B.def.pins.findIndex(x => x.name === bp);
   if (ia < 0 || ib < 0) return null;
   const ga = A.pinGrid(ia), gb = B.pinGrid(ib);
-  // legacy：预设按作者排版的原规则布线，版面稳定可复现；重叠由 settle() 统一消解
-  return sch.connectPin({ comp: A.id, pin: ia, gx: ga.x, gy: ga.y }, { comp: B.id, pin: ib, gx: gb.x, gy: gb.y }, { legacy: true });
+  /*
+   * legacy：预设按作者排版的原规则布线，版面稳定可复现；重叠由 settle() 统一消解。
+   * DAC 波形发生器改用自动布线：该预设元件多、直线走线会产生几十处交叉，
+   * 自动绕行能显著减少交叉，避免"看起来连成一团"。
+   */
+  const legacy = sch._autoRoute !== true;
+  return sch.connectPin({ comp: A.id, pin: ia, gx: ga.x, gy: ga.y }, { comp: B.id, pin: ib, gx: gb.x, gy: gb.y }, { legacy });
 }
 
 /**
@@ -2287,6 +2302,7 @@ export const PRESETS = {
    */
   dac_wave: () => {
     const s = new Schematic(); s.onStatus = () => { };
+    s._autoRoute = true;   // 元件密集，用自动绕行减少交叉
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
 
