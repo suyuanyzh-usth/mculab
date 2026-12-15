@@ -594,6 +594,57 @@ function toGrid(evt) {
   return { gx: Math.round(p.x / GRID), gy: Math.round(p.y / GRID), px: p.x, py: p.y };
 }
 
+/* ---- 右键快捷菜单（Proteus 风格）：常用器件一步放置，不必回元件库找 ---- */
+const CTX_ITEMS = [
+  { type: 'vcc', label: 'VCC 电源 (+5V)', ico: 'V' },
+  { type: 'gnd', label: 'GND 接地', ico: 'G' },
+  { type: 'terminal', label: '接线端子', ico: '◎' },
+  { type: '__junction', label: '接线结点（交叉点）', ico: '●' },
+  { sep: true },
+  { type: 'resistor', label: '电阻', ico: 'R' },
+  { type: 'led', label: '发光二极管', ico: '▷' },
+  { type: 'key', label: '按键', ico: 'K' }
+];
+let ctxMenuEl = null;
+function hideCtxMenu() { if (ctxMenuEl) ctxMenuEl.classList.add('hidden'); }
+function showCtxMenu(evt, gx, gy) {
+  if (!ctxMenuEl) {
+    ctxMenuEl = el('div', { class: 'ctx-menu hidden', id: 'schCtxMenu' });
+    $('#canvasWrap').append(ctxMenuEl);
+    ctxMenuEl.addEventListener('contextmenu', e => e.preventDefault());
+  }
+  ctxMenuEl.innerHTML = '';
+  ctxMenuEl.append(el('div', { class: 'ctx-menu-title', text: '放置器件到此处' }));
+  for (const it of CTX_ITEMS) {
+    if (it.sep) { ctxMenuEl.append(el('div', { class: 'ctx-menu-sep' })); continue; }
+    const btn = el('button', { class: 'ctx-menu-item', type: 'button' }, [
+      el('span', { class: 'ctx-menu-ico', text: it.ico }),
+      el('span', { text: it.label })
+    ]);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideCtxMenu();
+      if (it.type === '__junction') {
+        sch.addJunction(gx, gy);
+      } else {
+        const p = sch.addPart(it.type, gx, gy);
+        if (p) { sch.sel = new Set([p.id]); setStatus(`已放置 ${p.def.label}`, 'ok'); }
+      }
+    });
+    ctxMenuEl.append(btn);
+  }
+  // 定位：相对 canvasWrap，点菜单不会超出容器
+  const wrap = $('#canvasWrap').getBoundingClientRect();
+  ctxMenuEl.classList.remove('hidden');
+  let px = evt.clientX - wrap.left + 4;
+  let py = evt.clientY - wrap.top + 4;
+  const mw = ctxMenuEl.offsetWidth, mh = ctxMenuEl.offsetHeight;
+  if (px + mw > wrap.width - 4) px = Math.max(4, evt.clientX - wrap.left - mw - 4);
+  if (py + mh > wrap.height - 4) py = Math.max(4, evt.clientY - wrap.top - mh - 4);
+  ctxMenuEl.style.left = px + 'px';
+  ctxMenuEl.style.top = py + 'px';
+}
+
 /* ---- 框选：把拖出的栅格矩形画成一条虚线框，并算出命中的元件 ---- */
 function marqueeRect() {
   if (!drag || drag.mode !== 'marquee') return null;
@@ -775,12 +826,23 @@ function onCanvasHover(e) {
 function bindCanvas() {
   svg.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    pendingType = null; sch.pendingWire = null; $('.canvas-wrap').style.cursor = '';
-    setPinHover(null);
-    clearWirePreview();
-    hint('已取消放置/连线。');
-    render();
+    /* 连线/放置过程中右键=取消（保留原有习惯，避免半途误弹菜单）；
+       空闲时右键=弹出 Proteus 风格快捷菜单，一步放置 VCC/GND/端子/结点等。 */
+    if (pendingType || sch.pendingWire) {
+      hideCtxMenu();
+      pendingType = null; sch.pendingWire = null; $('.canvas-wrap').style.cursor = '';
+      setPinHover(null); clearWirePreview();
+      hint('已取消放置/连线。');
+      render();
+      return;
+    }
+    const { gx, gy } = toGrid(e);
+    showCtxMenu(e, gx, gy);
   });
+  // 画布上任意左键按下/滚轮先收起菜单，避免它"粘"在屏幕上
+  $('#canvasWrap').addEventListener('pointerdown', (e) => {
+    if (ctxMenuEl && !ctxMenuEl.contains(e.target)) hideCtxMenu();
+  }, true);
 
   // 鼠标移出画布：清掉悬停高亮与虚线（否则会"粘"在边缘）
   svg.addEventListener('pointerleave', () => {
@@ -1200,6 +1262,7 @@ function onKey(e) {
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea') return;
   if (e.key === 'Escape') {
+    hideCtxMenu();
     pendingType = null; sch.pendingWire = null; sch.sel.clear();
     setPinHover(null); clearWirePreview(); render(); return;
   }
@@ -1498,7 +1561,7 @@ function editPartProps(part) {
       for (const list of portMap.values()) for (const nm of list) if (nm && nm !== 'VCC' && nm !== 'GND') names.add(nm);
     }
     names.delete(part.props.text || '');
-    const inpT = el('input', { class: 'input', list: 'termNetList', value: part.props.text || '', placeholder: '如 P0.6 / DAC.XFER / LCD.RS' });
+    const inpT = el('input', { class: 'input', list: 'termNetList', value: part.props.text || '', placeholder: '如 P0.6 / DAC17 / LCD4' });
     const dl = el('datalist', { id: 'termNetList' });
     for (const nm of [...names].sort()) dl.append(el('option', { value: nm }));
     const labT = el('label', {}, ['网络名（同名端子自动相连；选器件引脚后自动生成）']);
@@ -1535,7 +1598,7 @@ function editPartProps(part) {
     wrap.append(labDev, labPin, labT);
     wrap.append(el('div', {
       class: 'props-note',
-      text: '端口名按器件类型自动生成：STC89C52 用 P0.6；DAC0832 用 DAC.XFER；74HC595 用 595.SHCP；LCD1602 用 LCD.RS；EEPROM 用 EEPROM.SDA；同类多器件按顺序编号。绑定后端子与该引脚直接电气相连，无需再画导线；手动修改网络名会解除绑定。'
+      text: '端口名 = 器件前缀 + 物理脚号：STC89C52 用 P0.6；DAC0832 的 XFER(17 脚) 用 DAC17；74HC595 的 11 脚用 595-11；LCD1602 的 RS(4 脚) 用 LCD4；同类多器件按顺序编号（第二片 DAC 的 17 脚为 DAC2-17）。下拉项仍注明引脚功能名便于识别。绑定后端子与该引脚直接电气相连，无需再画导线；手动修改网络名会解除绑定。'
     }));
   } else {
     const labText = el('label', {}, ['图上显示文字（留空或保持不变则按数值自动生成）']);

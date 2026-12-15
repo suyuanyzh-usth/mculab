@@ -463,26 +463,26 @@ D2:     DJNZ R6, D2
   sch.parts.push(dac, dac2, lcd, mcu);
   const names = devicePortNames(sch.parts);
   ok('H7-1 单片机端口名保持 P0.6 口径', names.get(mcu.id)[32] === 'P0.6');
-  ok('H7-2 DAC0832 端口按芯片命名', names.get(dac.id)[13] === 'DAC.XFER' && names.get(dac.id)[0] === 'DAC.CS');
-  ok('H7-3 同类器件多实例顺序编号', names.get(dac2.id)[13] === 'DAC2.XFER');
-  ok('H7-4 LCD1602 端口按功能命名', names.get(lcd.id).includes('LCD.RS') && names.get(lcd.id).includes('LCD.D7'));
+  ok('H7-2 DAC0832 端口按物理脚号命名', names.get(dac.id)[13] === 'DAC17' && names.get(dac.id)[0] === 'DAC1');
+  ok('H7-3 同类器件多实例顺序编号', names.get(dac2.id)[13] === 'DAC2-17');
+  ok('H7-4 LCD1602 端口按物理脚号命名', names.get(lcd.id).includes('LCD4') && names.get(lcd.id).includes('LCD14'));
 
   // 端子显式绑定 DAC0832 的 17 脚 XFER：不画导线也应电气相连
   const t = new Part('terminal', 30, 20);
-  t.props.text = 'DAC.XFER';
+  t.props.text = 'DAC17';
   t.props.bind = { comp: dac.id, pin: 13 };
   sch.parts.push(t);
   sch.refresh();
   const pinNet = sch.netlist.netOf(sch.netlist.pinNet, dac.id, 13);
   const termNet = sch.netlist.netOf(sch.netlist.pinNet, t.id, 0);
   ok('H7-5 绑定端子与目标引脚同一网络', pinNet !== undefined && pinNet === termNet);
-  ok('H7-6 绑定网络可反查芯片端口名', sch.netLabel(termNet) === 'DAC.XFER', '实际 ' + sch.netLabel(termNet));
-  ok('H7-7 显式绑定的端子名不被覆盖', t.props.text === 'DAC.XFER');
+  ok('H7-6 绑定网络可反查芯片端口名', sch.netLabel(termNet) === 'DAC17', '实际 ' + sch.netLabel(termNet));
+  ok('H7-7 显式绑定的端子名不被覆盖', t.props.text === 'DAC17');
 
   // 目标器件删除后绑定失效，但端子仍保留文字标注
   sch.parts = sch.parts.filter(p => p !== dac && p !== dac2);
   sch.refresh();
-  ok('H7-8 目标删除后端子保留标注', t.props.text === 'DAC.XFER');
+  ok('H7-8 目标删除后端子保留标注', t.props.text === 'DAC17');
   ok('H7-9 目标删除后端子不并入无效网络', sch.netlist.netOf(sch.netlist.pinNet, t.id, 0) !== pinNet);
 }
 

@@ -459,6 +459,21 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
 #schCanvas { cursor: default; }
 #schCanvas.tool-wire { cursor: crosshair; }
 #schCanvas.tool-delete { cursor: not-allowed; }
+/* 原理图右键快捷菜单（Proteus 风格：常用器件一步放置） */
+.ctx-menu {
+  position: absolute; z-index: 40; min-width: 168px; padding: 5px;
+  background: #fff; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 8px 26px rgba(20, 30, 48, .18); font-size: 12.5px;
+}
+.ctx-menu-title { padding: 4px 9px 6px; color: var(--muted); font-size: 11px; border-bottom: 1px solid #eef1f5; margin-bottom: 4px; }
+.ctx-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 6px 9px; border: 0; background: transparent; border-radius: 5px;
+  color: var(--text); cursor: pointer; text-align: left; font-size: 12.5px;
+}
+.ctx-menu-item:hover { background: #eef4ff; color: #1558d6; }
+.ctx-menu-ico { width: 16px; text-align: center; font-weight: 700; color: #1558d6; }
+.ctx-menu-sep { height: 1px; background: #eef1f5; margin: 4px 3px; }
 #schCanvas.tool-select { cursor: default; }
 .statusbar {
   flex: none; padding: 5px 11px; border-top: 1px solid var(--border);

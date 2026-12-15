@@ -442,7 +442,9 @@ export const DEVICE_DEFS = {
       p('IN-', 2, 0, 2, 'left', 'i'), p('IN+', 3, 0, 4, 'left', 'i'),
       p('OUT', 6, 8, 3, 'right', 'o'),
       p('V+', 7, 3.5, 0, 'top', 'pwr'), p('V-', 4, 3.5, 6, 'bottom', 'pwr'),
-      p('OB', 5, 5.5, 0, 'top'), p('OA', 1, 7.5, 0, 'top')
+      /* 顶部三脚均匀落在上斜边 x∈[X+30,X+74] 内；OA 旧值 7.5 → x=X+90 超出
+         斜边终点，竖线会一路画到 Y+44 穿过 OUT 线，序号「1」飘到输出旁。 */
+      p('OB', 5, 5.0, 0, 'top'), p('OA', 1, 6.5, 0, 'top')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
@@ -515,10 +517,10 @@ export const CATEGORIES = [
 
 /*
  * ---------------------------------------------------------------- 端口命名
- * 接线端子可以绑定到任意器件的任意引脚。网络名不能只用 P0.6 这套单片机端口
- * 口径（DAC0832 / 74HC595 这类芯片根本没有 P 口），所以给每类器件一个短前缀：
- *   DAC.XFER / LCD.RS / 595.SHCP / EEPROM.SDA / RTC.SCLK / OP.OUT …
- * 同名器件按放置顺序编号（DAC1 / DAC2），避免两个同型号芯片端口撞名。
+ * 接线端子可以绑定到任意器件的任意引脚。端口名统一用「器件前缀 + 物理脚号」：
+ *   DAC17（DAC0832 的 17 脚）/ LCD4 / 59511 / EEPROM5 / OP6 …
+ * 单片机沿用 P0.6 口径不变。同类多实例用「前缀+实例号-脚号」区分，
+ * 如第二个 DAC 的 17 脚为 DAC2-17，避免同型号芯片端口撞名。
  */
 export const PORT_PREFIX = {
   mcu: '', mcu51: '', mcu12c5a: '',
@@ -543,15 +545,17 @@ const portBaseOf = (type) => {
 };
 const pinSlug = (name) => String(name ?? '').replace(/[^A-Za-z0-9_.+\-]/g, '') || 'PIN';
 
-/** 某元件某引脚的端口名；ordinal 为同类器件放置序号（1 起）。 */
+/** 某元件某引脚的端口名 = 器件前缀 + 物理脚号；ordinal 为同类器件放置序号（1 起）。
+ *  例：DAC0832 的 XFER(17 脚) → DAC17；第二片 DAC 的 17 脚 → DAC2-17。 */
 export function devicePortName(part, pinIdx, ordinal = 1) {
   const def = DEVICE_DEFS[part?.type];
   const pd = def?.pins?.[pinIdx];
   if (!def || !pd) return '';
   if (def.isMcu) return pd.name;                    // 单片机保持 P0.6 口径不变
   const base = portBaseOf(part.type);
-  const tag = ordinal > 1 ? base + ordinal : base;
-  return tag ? `${tag}.${pinSlug(pd.name)}` : pinSlug(pd.name);
+  const num = String(pd.num ?? (pinIdx + 1));        // 物理脚号，如 17
+  if (!base) return num;                            // 无前缀器件（电源/地）直接用脚号
+  return ordinal > 1 ? `${base}${ordinal}-${num}` : `${base}${num}`;
 }
 
 /** 图中所有非端子元件的端口名表：Map<partId, string[]>，按引脚序号排列。 */

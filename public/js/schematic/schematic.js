@@ -1728,11 +1728,13 @@ export function renderPart(part, sim, sch) {
             + `<text x="${X + 78}" y="${y - 5}" text-anchor="start" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`;
         } else if (pd.side === 'top') {
           const x = X + g2p(pd.dx);
-          const slantY = Y + 14 + (x - (X + 30)) * 0.5;
+          /* 上斜边在 x∈[X+30,X+74] 从 Y+14 走到 Y+36。竖线终点钳到 Y+33，
+             绝不越过 OUT 线（Y+36），否则序号会被画到输出脚旁边像"飘走"。 */
+          const slantY = Math.min(Y + 14 + (x - (X + 30)) * 0.5, Y + 33);
           opins += opDot(x, Y - 6)
             + `<line x1="${x}" y1="${Y - 3}" x2="${x}" y2="${Math.round(slantY)}" stroke="#5a6472" stroke-width="1.3"/>`
             + `<text x="${x}" y="${Y - 11}" text-anchor="middle" font-size="8" font-weight="650" fill="${col}" font-family="ui-monospace,Consolas,monospace">${label}</text>`
-            + `<text x="${x + 4}" y="${(Y - 3 + slantY) / 2 + 3}" text-anchor="start" font-size="7.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+            + `<text x="${x + 5}" y="${Y + 1}" text-anchor="start" font-size="7.5" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
         } else {
           const x = X + g2p(pd.dx);
           const slantY = Y + 58 - (x - (X + 30)) * 0.5;
@@ -2137,6 +2139,12 @@ export function renderSchematic(sch, sim, opts = {}) {
     if (p.type === 'terminal') continue;
     // 1 格高的紧凑符号（led_s / resistor_s）没有空白放网络名，硬标就是糊成一片
     if (p.def.h <= 1) continue;
+    /*
+     * 两脚小器件（按键、蜂鸣器、LED、电阻等）不显示网络名标注：
+     * 它们通常用导线直接连到引脚，图标上再补 KEY1/KEY2 只是冗余，反而误导成
+     * "端子名"。网络名只由导线标注和接线端子显示。
+     */
+    if (p.def.pins.length <= 2) continue;
     /*
      * 多脚模块（LCD1602、74HC595 这类）自己会把引脚名画在符号上，
      * 再在这儿补一行"P0.4 P0.5 P0.6"只会在模块左上角糊一坨，反而看不清。
