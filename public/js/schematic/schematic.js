@@ -1452,25 +1452,26 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'key': {
-      /* Proteus 风格常开按钮：两端接线柱 + 斜向可动臂 + T 形按压杆。
-       * 引脚定义在 left/right dy=1（y=Y+12），接线柱落在这条线上。
-       * 按下时动臂落下接触右静触点（闭合）；松开时斜向上悬空（断开）。 */
+      /* Proteus 风格按钮（button，不是 switch）：一条横杆 + 两端空心圆环触点 +
+       * 横杆上方立一个空心矩形按钮帽。按下时帽下压贴合横杆（闭合），松开悬空（断开）。
+       * 引脚 left/right dy=1（y=Y+12），引线落在圆环触点上。深红配色贴近 Proteus。 */
       const pressed = st?.pressed;
-      const cy = Y + 12;                 // 引脚水平线（与 pinGrid dy=1 一致）
-      const lx = X, rx = X + 48;         // 左右引脚点
-      const a = X + 14, b = X + 34;      // 两静触点 x（左=动臂支点，右=静触点）
-      const armEndY = pressed ? cy : cy - 11;   // 松开斜向上、按下落到静触点
+      const cy = Y + 12;                        // 引脚水平线（与 pinGrid dy=1 一致）
+      const lx = X, rx = X + 48;                // 左右引脚点
+      const a = X + 14, b = X + 34;             // 两空心触点圆心
+      const capTop = pressed ? cy - 9 : cy - 11;  // 按钮帽顶；按下下移 2px 贴合横杆
+      const stroke = '#a5272b';                 // Proteus 深红
+      const fill = '#eef2f8';
       const label = part.props?.text || part.props?.name || 'K';  // 兼容旧图纸的 props.name
       body = `
         <g ${rot}>
-          <line x1="${lx}" y1="${cy}" x2="${a}" y2="${cy}" stroke="#3a4250" stroke-width="1.7"/>
-          <line x1="${b}" y1="${cy}" x2="${rx}" y2="${cy}" stroke="#3a4250" stroke-width="1.7"/>
-          <circle cx="${a}" cy="${cy}" r="2.3" fill="${pressed ? '#c0392b' : '#fbfcfe'}" stroke="#3a4250" stroke-width="1.3"/>
-          <circle cx="${b}" cy="${cy}" r="2.3" fill="${pressed ? '#c0392b' : '#fbfcfe'}" stroke="#3a4250" stroke-width="1.3"/>
-          <line x1="${a}" y1="${cy}" x2="${b}" y2="${armEndY}" stroke="#3a4250" stroke-width="1.9" stroke-linecap="round"/>
-          <line x1="${b}" y1="${armEndY - 2}" x2="${b}" y2="${Y + 2}" stroke="#5a6474" stroke-width="1.4"/>
-          <line x1="${b - 7}" y1="${Y + 2}" x2="${b + 7}" y2="${Y + 2}" stroke="#5a6474" stroke-width="1.6"/>
-          <text x="${X + 24}" y="${Y + 44}" text-anchor="middle" font-size="7.5" fill="#5a6474">${label}</text>
+          <line x1="${lx}" y1="${cy}" x2="${a}" y2="${cy}" stroke="${stroke}" stroke-width="2.2"/>
+          <line x1="${a}" y1="${cy}" x2="${b}" y2="${cy}" stroke="${stroke}" stroke-width="2.6"/>
+          <line x1="${b}" y1="${cy}" x2="${rx}" y2="${cy}" stroke="${stroke}" stroke-width="2.2"/>
+          <circle cx="${a}" cy="${cy}" r="3.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+          <circle cx="${b}" cy="${cy}" r="3.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+          <rect x="${X + 18}" y="${capTop}" width="12" height="9" rx="0.8" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
+          <text x="${X + 24}" y="${Y + 43}" text-anchor="middle" font-size="7.5" fill="#5a6474">${label}</text>
         </g>`;
       break;
     }
