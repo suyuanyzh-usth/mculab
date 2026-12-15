@@ -12,7 +12,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildManualHtml } from './manual.mjs';
+import { buildManualV2Full } from './manual_v2_full.mjs';   // 按 6 大模块组织（软著口径）
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'build', 'sw');
@@ -125,7 +125,10 @@ const lines = buildLines();
 const srcHtml = path.join(OUT, 'source.html');
 const manHtml = path.join(OUT, 'manual.html');
 fs.writeFileSync(srcHtml, htmlSource(lines), 'utf8');
-fs.writeFileSync(manHtml, buildManualHtml({ name: SOFT_NAME, version: VERSION }), 'utf8');
+// 生成前先从现行逐章手册提取最新章节，保证模块化版本不落后于功能改动
+const { execFileSync } = await import('node:child_process');
+execFileSync(process.execPath, [path.join(ROOT, 'tools', 'extract_manual_blocks.mjs')], { cwd: ROOT, stdio: 'inherit' });
+fs.writeFileSync(manHtml, buildManualV2Full({ name: SOFT_NAME, version: VERSION }), 'utf8');
 console.log(`源程序行数：${lines.length}`);
 console.log(`已生成：${path.relative(ROOT, srcHtml)}`);
 console.log(`已生成：${path.relative(ROOT, manHtml)}`);
