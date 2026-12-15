@@ -1645,7 +1645,10 @@ export function renderPart(part, sim, sch) {
       let dpins = '';
       for (let i = 0; i < def.pins.length; i++) {
         const pd = def.pins[i];
-        const py = Y + g2p(pd.dy) + 6;          // 整体下移，避开顶部凸起的半圆
+        /* 必须与 pinDots()/pinGrid() 用同一个 y，否则真实接线点和序号各画一套、
+           相差半格，看上去就是"管脚号整体错位一行"。顶部装饰半圆另往上挪，不再靠
+           整体下移引脚来避开（那样只会制造两个错位的点）。 */
+        const py = Y + g2p(pd.dy);
         const left = pd.side === 'left';
         const edgeX = left ? X + 10 : X + W - 10;
         const col = pd.kind === 'pwr' ? '#ffb4a8'
@@ -1661,8 +1664,12 @@ export function renderPart(part, sim, sch) {
           : '';
         // 序号紧贴引脚线外侧，与名称同一基线，避免"名称和序号错位"
         const numX = left ? X + 4 : X + W - 4;
-        dpins += `<line x1="${X}" y1="${py}" x2="${edgeX}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
-          + `<circle cx="${X + (left ? 0 : W)}" cy="${py}" r="2.2" fill="#8a94a6"/>`
+        /* 引脚短线只从本侧边缘往内画 10px。旧代码 x1 写死成 X（最左边），
+           右侧引脚就会从芯片左边一路画到 X+W-10，横穿整个器件，看起来像
+           "管脚之间连了线"。左侧 X→X+10，右侧 X+W→X+W-10，各自独立。 */
+        const lineX1 = left ? X : X + W;
+        // 接线圆点交给通用 pinDots() 统一画（全平台一致的白色引脚点），这里不再画第二套
+        dpins += `<line x1="${lineX1}" y1="${py}" x2="${edgeX}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
           + `<text x="${nameX}" y="${nameY}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
           + bar
@@ -1673,8 +1680,8 @@ export function renderPart(part, sim, sch) {
       const chipH = g2p(def.h);
       body = `<g ${rot}>
         <rect x="${X}" y="${Y}" width="${W}" height="${chipH}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
-        <rect x="${X + 10}" y="${Y - 6}" width="${W - 20}" height="8" rx="4" fill="#3d4652" stroke="#11151a"/>
-        <circle cx="${X + W - 12}" cy="${Y - 2}" r="2.4" fill="#8a94a6"/>
+        <rect x="${X + 10}" y="${Y - 16}" width="${W - 20}" height="8" rx="4" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 12}" r="2.4" fill="#8a94a6"/>
         <text x="${X + W / 2}" y="${Y + chipH - 16}" text-anchor="middle" font-size="9.5" font-weight="700"
               fill="#e6e9ef" font-family="ui-monospace,monospace">DAC0832</text>
         <text x="${X + W / 2}" y="${Y + chipH - 5}" text-anchor="middle" font-size="7" fill="#7a8797">8位乘法型 D/A</text>
