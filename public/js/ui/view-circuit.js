@@ -1456,8 +1456,11 @@ function editPartProps(part) {
     inputs.__color = sel; lab.append(sel); wrap.append(lab);
   }
 
-  const labText = el('label', {}, ['图上显示文字（留空或保持不变则按数值自动生成）']);
-  const inpText = el('input', { class: 'input', value: part.props.text || '', placeholder: '如 220Ω / 10µF' });
+  const labText = el('label', {}, [part.type === 'terminal'
+    ? '端子名称（图上圆点旁显示，如 P20 / VOUT / GND）'
+    : '图上显示文字（留空或保持不变则按数值自动生成）']);
+  const inpText = el('input', { class: 'input', value: part.props.text || '',
+    placeholder: part.type === 'terminal' ? '如 P20 / VOUT / AIN' : '如 220Ω / 10µF' });
   inputs.__text = inpText; inputs.__origText = part.props.text || '';
   labText.append(inpText); wrap.append(labText);
 

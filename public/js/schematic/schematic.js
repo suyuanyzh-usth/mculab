@@ -1503,6 +1503,18 @@ export function renderPart(part, sim, sch) {
         <line x1="${X + 15}" y1="${Y + 46}" x2="${X + 21}" y2="${Y + 46}" stroke="#34495e" stroke-width="2"/></g>`;
       break;
     }
+    case 'terminal': {
+      /* 接线端子：实心圆点 + 网络名，放在任意位置表示该网络在此引出。
+       * 引脚 T 在左侧 (Y+1)，圆点画在引脚右端，文字在圆点右侧——与用户案例的 P20~P27 一致。 */
+      const name = part.props?.text || 'P';
+      const py = Y + g2p(def.pins[0].dy);
+      body = `<g ${rot}>
+        <line x1="${X}" y1="${py}" x2="${X + 20}" y2="${py}" stroke="#1a7f37" stroke-width="2"/>
+        <circle cx="${X + 24}" cy="${py}" r="6" fill="#1a7f37" stroke="#0c5223" stroke-width="1"/>
+        <text x="${X + 33}" y="${py + 3.5}" font-size="9" font-weight="700" fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>
+      </g>`;
+      break;
+    }
     case 'resistor': case 'resistor_net': case 'inductor': case 'crystal':
     case 'capacitor': case 'capacitor_pol': {
       /*

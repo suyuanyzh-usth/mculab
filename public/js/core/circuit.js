@@ -486,6 +486,17 @@ export const DEVICE_DEFS = {
     label: '示波器探头', category: 'instrument', w: 3, h: 2,
     pins: [p('IN', 1, 0, 1, 'left', 'i')],
     props: { ch: 0, label: 'A' }, sim: 'scopech'
+  },
+
+  /*
+   * 接线端子（Proteus Terminal）：实心圆点表示"网络在此引出"。
+   * 与 junction（交叉结点）不同：端子可放在任意位置、本身就是连线端点，
+   * 用于标注 P20~P27 这类排针/接口，或给一段网络命名。不参与仿真。
+   */
+  terminal: {
+    label: '接线端子', category: 'power', w: 3, h: 3,
+    pins: [p('T', 1, 0, 1, 'left', 'i')],
+    props: { text: 'P20' }, sim: 'none'
   }
 };
 
