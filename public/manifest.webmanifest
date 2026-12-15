@@ -1,6 +1,6 @@
 {
-  "name": "微控制器原理及应用 · 教学仿真实验平台",
-  "short_name": "MCU Lab",
+  "name": "芯跳实验室",
+  "short_name": "芯跳实验室",
   "description": "8051/STC89C52 在线实验：写 C、编译、画原理图、仿真、看波形、生成报告",
   "start_url": "/",
   "scope": "/",
