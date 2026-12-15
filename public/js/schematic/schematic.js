@@ -1640,51 +1640,50 @@ export function renderPart(part, sim, sch) {
     case 'dac0832': {
       /* DAC0832 —— 按 DIP-20 实物画，风格与 74HC595 一致：
          左列 1(CS)~10(DGND)、右列 20(VCC)~11(IOUT1)。
-         引脚名与序号必须同一行且各在引脚线两侧；器件名放在芯片内部，
-         不能像旧版那样落到框外（Y+H+2 明显超出下边界）。 */
+         三段式水平布局，互不重叠：
+           序号  |  引脚点+引线  |  引脚名
+         · 序号在引脚点【外侧】(左 X-4 / 右 X+W+4)，引线不会穿过数字；
+         · 引线只在本侧边缘画 10px，不横穿芯片；
+         · 引脚名在【框内】(左 X+13 / 右 X+W-13)；
+         · 框顶上移 8px 包住第一脚(dy=0)的文字，避免 CS/VCC 冒出框外。 */
+      const FRAME_TOP = Y - 8;              // 框顶上移，首脚文字落在框内
+      const chipH = g2p(def.h) + 8;          // 底边不变，仅把顶部多算 8px
       let dpins = '';
       for (let i = 0; i < def.pins.length; i++) {
         const pd = def.pins[i];
-        /* 必须与 pinDots()/pinGrid() 用同一个 y，否则真实接线点和序号各画一套、
-           相差半格，看上去就是"管脚号整体错位一行"。顶部装饰半圆另往上挪，不再靠
-           整体下移引脚来避开（那样只会制造两个错位的点）。 */
+        /* y 必须与 pinDots()/pinGrid() 完全一致，接线点才与序号/名字同一行。 */
         const py = Y + g2p(pd.dy);
         const left = pd.side === 'left';
-        const edgeX = left ? X + 10 : X + W - 10;
+        const edgeX = left ? X + 10 : X + W - 10;   // 引线内端
         const col = pd.kind === 'pwr' ? '#ffb4a8'
           : pd.kind === 'gnd' ? '#a8c6ff'
             : pd.name.startsWith('DI') ? '#b7ecc4'
               : (pd.name === 'IOUT1' || pd.name === 'IOUT2') ? '#ffe08a' : '#ffd9a8';
-        /* 低电平有效引脚（CS/WR1/WR2/XFER）在名称上方画横线，与 datasheet 一致。 */
-        const nameX = edgeX + (left ? 6 : -6);
-        const nameY = py + 3;
+        /* 引脚名在框内，紧贴引线内端；低有效脚(CS/WR1/WR2/XFER)名称上方画横线。 */
+        const nameX = left ? X + 13 : X + W - 13;
+        const nameY = py + 2.8;
         const nameW = pd.name.length * 4.4;
         const bar = pd.alt === 'activeLow'
           ? `<line x1="${left ? nameX : nameX - nameW}" y1="${nameY - 6}" x2="${left ? nameX + nameW : nameX}" y2="${nameY - 6}" stroke="${col}" stroke-width="0.9"/>`
           : '';
-        // 序号紧贴引脚线外侧，与名称同一基线，避免"名称和序号错位"
-        const numX = left ? X + 4 : X + W - 4;
-        /* 引脚短线只从本侧边缘往内画 10px。旧代码 x1 写死成 X（最左边），
-           右侧引脚就会从芯片左边一路画到 X+W-10，横穿整个器件，看起来像
-           "管脚之间连了线"。左侧 X→X+10，右侧 X+W→X+W-10，各自独立。 */
+        /* 序号在引脚点外侧，与引线同一基线，引线不会压住数字。 */
+        const numX = left ? X - 4 : X + W + 4;
         const lineX1 = left ? X : X + W;
         // 接线圆点交给通用 pinDots() 统一画（全平台一致的白色引脚点），这里不再画第二套
         dpins += `<line x1="${lineX1}" y1="${py}" x2="${edgeX}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
           + `<text x="${nameX}" y="${nameY}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
           + bar
-          + `<text x="${numX}" y="${py + 3}" text-anchor="${left ? 'start' : 'end'}"
+          + `<text x="${numX}" y="${py + 2.8}" text-anchor="${left ? 'end' : 'start'}"
                font-size="7" fill="#9aa4b2" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
-      // 芯片加高到 13 格，给 10 个引脚 + 器件名留出空间，名称全部在框内
-      const chipH = g2p(def.h);
       body = `<g ${rot}>
-        <rect x="${X}" y="${Y}" width="${W}" height="${chipH}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
-        <rect x="${X + 10}" y="${Y - 16}" width="${W - 20}" height="8" rx="4" fill="#3d4652" stroke="#11151a"/>
-        <circle cx="${X + W - 12}" cy="${Y - 12}" r="2.4" fill="#8a94a6"/>
-        <text x="${X + W / 2}" y="${Y + chipH - 16}" text-anchor="middle" font-size="9.5" font-weight="700"
+        <rect x="${X}" y="${FRAME_TOP}" width="${W}" height="${chipH}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${FRAME_TOP - 8}" width="${W - 20}" height="8" rx="4" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${FRAME_TOP - 4}" r="2.4" fill="#8a94a6"/>
+        <text x="${X + W / 2}" y="${FRAME_TOP + chipH - 16}" text-anchor="middle" font-size="9.5" font-weight="700"
               fill="#e6e9ef" font-family="ui-monospace,monospace">DAC0832</text>
-        <text x="${X + W / 2}" y="${Y + chipH - 5}" text-anchor="middle" font-size="7" fill="#7a8797">8位乘法型 D/A</text>
+        <text x="${X + W / 2}" y="${FRAME_TOP + chipH - 5}" text-anchor="middle" font-size="7" fill="#7a8797">8位乘法型 D/A</text>
         ${dpins}</g>`;
       break;
     }
