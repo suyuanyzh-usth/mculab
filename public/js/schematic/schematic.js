@@ -1522,10 +1522,12 @@ export function renderPart(part, sim, sch) {
        * 引脚 T 在左侧 (Y+1)，圆点画在引脚右端，文字在圆点右侧——与用户案例的 P20~P27 一致。 */
       const name = part.props?.text || '?';   // 未绑定网络时显示占位符，不再默认 P20
       const py = Y + g2p(def.pins[0].dy);
+      /* 紧凑尺寸：圆点半径 4、引线 12px、文字紧随其后。
+       * 旧版 r=6 + 33px 文字偏移让端子占近 4 格，两个并列时自动布线被迫绕行弯折。 */
       body = `<g ${rot}>
-        <line x1="${X}" y1="${py}" x2="${X + 20}" y2="${py}" stroke="#1a7f37" stroke-width="2"/>
-        <circle cx="${X + 24}" cy="${py}" r="6" fill="#1a7f37" stroke="#0c5223" stroke-width="1"/>
-        <text x="${X + 33}" y="${py + 3.5}" font-size="9" font-weight="700" fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>
+        <line x1="${X}" y1="${py}" x2="${X + 12}" y2="${py}" stroke="#1a7f37" stroke-width="1.6"/>
+        <circle cx="${X + 15}" cy="${py}" r="4" fill="#1a7f37" stroke="#0c5223" stroke-width="0.9"/>
+        <text x="${X + 21}" y="${py + 3}" font-size="8" font-weight="700" fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>
       </g>`;
       break;
     }
@@ -1637,39 +1639,45 @@ export function renderPart(part, sim, sch) {
     }
     case 'dac0832': {
       /* DAC0832 —— 按 DIP-20 实物画，风格与 74HC595 一致：
-         左列 1(CS)~10(DGND)、右列 20(VCC)~11(IOUT1)，脚号在体外、引脚名在体内。 */
+         左列 1(CS)~10(DGND)、右列 20(VCC)~11(IOUT1)。
+         引脚名与序号必须同一行且各在引脚线两侧；器件名放在芯片内部，
+         不能像旧版那样落到框外（Y+H+2 明显超出下边界）。 */
       let dpins = '';
       for (let i = 0; i < def.pins.length; i++) {
         const pd = def.pins[i];
-        const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
+        const py = Y + g2p(pd.dy) + 6;          // 整体下移，避开顶部凸起的半圆
         const left = pd.side === 'left';
+        const edgeX = left ? X + 10 : X + W - 10;
         const col = pd.kind === 'pwr' ? '#ffb4a8'
           : pd.kind === 'gnd' ? '#a8c6ff'
             : pd.name.startsWith('DI') ? '#b7ecc4'
               : (pd.name === 'IOUT1' || pd.name === 'IOUT2') ? '#ffe08a' : '#ffd9a8';
-        /*
-         * 低电平有效引脚（CS/WR1/WR2/XFER）在名称上方画横线，与 datasheet 一致。
-         * 横线是重要电气语义，不能省略——省略后学生会误以为这些信号高有效。
-         */
-        const nameX = px + (left ? 9 : -9), nameY = py + 2.6;
-        const nameW = pd.name.length * 4.5;
+        /* 低电平有效引脚（CS/WR1/WR2/XFER）在名称上方画横线，与 datasheet 一致。 */
+        const nameX = edgeX + (left ? 6 : -6);
+        const nameY = py + 3;
+        const nameW = pd.name.length * 4.4;
         const bar = pd.alt === 'activeLow'
           ? `<line x1="${left ? nameX : nameX - nameW}" y1="${nameY - 6}" x2="${left ? nameX + nameW : nameX}" y2="${nameY - 6}" stroke="${col}" stroke-width="0.9"/>`
           : '';
-        dpins += `<line x1="${px}" y1="${py}" x2="${px + (left ? 7 : -7)}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+        // 序号紧贴引脚线外侧，与名称同一基线，避免"名称和序号错位"
+        const numX = left ? X + 4 : X + W - 4;
+        dpins += `<line x1="${X}" y1="${py}" x2="${edgeX}" y2="${py}" stroke="#8a94a6" stroke-width="1"/>`
+          + `<circle cx="${X + (left ? 0 : W)}" cy="${py}" r="2.2" fill="#8a94a6"/>`
           + `<text x="${nameX}" y="${nameY}" text-anchor="${left ? 'start' : 'end'}"
                font-size="7.4" font-weight="600" fill="${col}" font-family="ui-monospace,Consolas,monospace">${pd.name}</text>`
           + bar
-          + `<text x="${px + (left ? -2.5 : 2.5)}" y="${py - 3}" text-anchor="${left ? 'end' : 'start'}"
-               font-size="7" fill="#111111" font-family="ui-monospace,monospace">${pd.num}</text>`;
+          + `<text x="${numX}" y="${py + 3}" text-anchor="${left ? 'start' : 'end'}"
+               font-size="7" fill="#9aa4b2" font-family="ui-monospace,monospace">${pd.num}</text>`;
       }
+      // 芯片加高到 13 格，给 10 个引脚 + 器件名留出空间，名称全部在框内
+      const chipH = g2p(def.h);
       body = `<g ${rot}>
-        <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
-        <rect x="${X + 10}" y="${Y - 10}" width="${W - 20}" height="12" rx="6" fill="#3d4652" stroke="#11151a"/>
-        <circle cx="${X + W - 12}" cy="${Y - 4}" r="2.4" fill="#8a94a6"/>
-        <text x="${X + W / 2}" y="${Y + H - 10}" text-anchor="middle" font-size="9.5" font-weight="700"
+        <rect x="${X}" y="${Y}" width="${W}" height="${chipH}" rx="3" fill="#2b3038" stroke="#11151a" stroke-width="1.5"/>
+        <rect x="${X + 10}" y="${Y - 6}" width="${W - 20}" height="8" rx="4" fill="#3d4652" stroke="#11151a"/>
+        <circle cx="${X + W - 12}" cy="${Y - 2}" r="2.4" fill="#8a94a6"/>
+        <text x="${X + W / 2}" y="${Y + chipH - 16}" text-anchor="middle" font-size="9.5" font-weight="700"
               fill="#e6e9ef" font-family="ui-monospace,monospace">DAC0832</text>
-        <text x="${X + W / 2}" y="${Y + H + 2}" text-anchor="middle" font-size="7.5" fill="#7a8797">8位乘法型 D/A</text>
+        <text x="${X + W / 2}" y="${Y + chipH - 5}" text-anchor="middle" font-size="7" fill="#7a8797">8位乘法型 D/A</text>
         ${dpins}</g>`;
       break;
     }
@@ -2103,6 +2111,8 @@ export function renderSchematic(sch, sim, opts = {}) {
   // 引脚名标注（MCU 之外）
   let labels = '';
   for (const p of sch.parts) {
+    // 接线端子自身已画出网络名大字，这里再补一个蓝色小字就是重复
+    if (p.type === 'terminal') continue;
     // 1 格高的紧凑符号（led_s / resistor_s）没有空白放网络名，硬标就是糊成一片
     if (p.def.h <= 1) continue;
     /*
@@ -2355,7 +2365,7 @@ export const PRESETS = {
 
     /* ---- DAC0832：P0 口经上拉排阻接 DI0~DI7（与案例一致） ---- */
     const rn = place(s, 'resistor_net', 42, 4, { text: '10k×8' });
-    const vccPull = place(s, 'vcc', 43, -2);
+    const vccPull = place(s, 'vcc', 45, -6);
     wire(s, rn, 'COM', vccPull, 'VCC');
     const dac = place(s, 'dac0832', 50, 4);
     for (let i = 0; i < 8; i++) {
@@ -2364,7 +2374,7 @@ export const PRESETS = {
     }
 
     /* ---- DAC 控制信号：ILE→+5V，CS/WR1/WR2→单片机，XFER 接地（直通方式） ---- */
-    const vccDac = place(s, 'vcc', 64, 0);
+    const vccDac = place(s, 'vcc', 66, 0);
     wire(s, dac, 'VCC', vccDac, 'VCC');
     wire(s, dac, 'ILE', vccDac, 'VCC');
     wire(s, u, 'P3.2', dac, 'CS');
@@ -2375,17 +2385,16 @@ export const PRESETS = {
     wire(s, dac, 'AGND', gndDac, 'GND');
     wire(s, dac, 'DGND', gndDac, 'GND');
 
-    /* ---- VREF 基准：+5V 经电阻 + 5.1V 稳压管 + 滤波电容（案例的 RV1/D1/C5 支路） ---- */
-    const rRef = place(s, 'resistor', 58, -4, { text: '680' });
-    const zRef = place(s, 'zener', 58, 0, { vz: 5.1, text: '5.1V' });
-    const cRef = place(s, 'capacitor', 58, 4, { text: '100n' });
-    const gndRef = place(s, 'gnd', 58, 8);
-    const vccRef = place(s, 'vcc', 58, -8);
-    wire(s, vccRef, 'VCC', rRef, '1');
+    /* ---- VREF 基准：+5V 经电阻 + 5.1V 稳压管 + 滤波电容（案例的 RV1/D1/C5 支路）
+     * 复用 DAC 旁边的 vccDac/gndDac，避免另建电源符号造成元件重叠。 ---- */
+    const rRef = place(s, 'resistor', 62, -4, { text: '680' });
+    const zRef = place(s, 'zener', 62, 0, { vz: 5.1, text: '5.1V' });
+    const cRef = place(s, 'capacitor', 62, 4, { text: '100n' });
+    wire(s, vccDac, 'VCC', rRef, '1');
     wire(s, rRef, '2', zRef, 'K');
     wire(s, zRef, 'K', cRef, '1');
-    wire(s, zRef, 'A', gndRef, 'GND');
-    wire(s, cRef, '2', gndRef, 'GND');
+    wire(s, zRef, 'A', gndDac, 'GND');
+    wire(s, cRef, '2', gndDac, 'GND');
     wire(s, zRef, 'K', dac, 'VREF');
 
     /* ---- UA741 反相放大：IOUT1→IN-，Rfb 反馈，IN+ 接地，±12V 供电 ---- */

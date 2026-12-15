@@ -420,7 +420,7 @@ export const DEVICE_DEFS = {
    */
   dac0832: {
     /* 引脚按 DIP-20 实物排布：左列 1(CS)~10(DGND) 从上到下，右列 20(VCC)~11(IOUT1) 从上到下 */
-    label: 'DAC0832', category: 'module', w: 10, h: 12,
+    label: 'DAC0832', category: 'module', w: 10, h: 13,
     pins: [
       /* CS/WR1/WR2/XFER 均为低电平有效（datasheet 名称顶上有横线），alt='activeLow' 标记 */
       p('CS', 1, 0, 0, 'left', 'i', 'activeLow'), p('WR1', 2, 0, 1, 'left', 'i', 'activeLow'), p('AGND', 3, 0, 2, 'left', 'gnd'),
@@ -494,7 +494,7 @@ export const DEVICE_DEFS = {
    * 用于标注 P20~P27 这类排针/接口，或给一段网络命名。不参与仿真。
    */
   terminal: {
-    label: '接线端子', category: 'power', w: 3, h: 3,
+    label: '接线端子', category: 'power', w: 2, h: 2,
     pins: [p('T', 1, 0, 1, 'left', 'i')],
     props: { text: '' }, sim: 'none'
   }
