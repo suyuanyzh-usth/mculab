@@ -1452,14 +1452,25 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'key': {
+      /* Proteus 风格常开按钮：两端接线柱 + 斜向可动臂 + T 形按压杆。
+       * 引脚定义在 left/right dy=1（y=Y+12），接线柱落在这条线上。
+       * 按下时动臂落下接触右静触点（闭合）；松开时斜向上悬空（断开）。 */
       const pressed = st?.pressed;
+      const cy = Y + 12;                 // 引脚水平线（与 pinGrid dy=1 一致）
+      const lx = X, rx = X + 48;         // 左右引脚点
+      const a = X + 14, b = X + 34;      // 两静触点 x（左=动臂支点，右=静触点）
+      const armEndY = pressed ? cy : cy - 11;   // 松开斜向上、按下落到静触点
+      const label = part.props?.text || part.props?.name || 'K';  // 兼容旧图纸的 props.name
       body = `
         <g ${rot}>
-          <circle cx="${X + 18}" cy="${Y + 18}" r="14" fill="${pressed ? '#c8d6e5' : '#e7eaf0'}" stroke="#3a4250" stroke-width="1.3"/>
-          <circle cx="${X + 18}" cy="${Y + (pressed ? 20 : 17)}" r="9" fill="${pressed ? '#8aa0b8' : '#fbfcfe'}" stroke="#5a6474"/>
-          <line x1="${X}" y1="${Y + 18}" x2="${X + 6}" y2="${Y + 18}" stroke="#5a6474" stroke-width="1.6"/>
-          <line x1="${X + 30}" y1="${Y + 18}" x2="${X + 36}" y2="${Y + 18}" stroke="#5a6474" stroke-width="1.6"/>
-          <text x="${X + 18}" y="${Y + 2}" text-anchor="middle" font-size="7.5" fill="#5a6474">${part.props?.name || 'K'}</text>
+          <line x1="${lx}" y1="${cy}" x2="${a}" y2="${cy}" stroke="#3a4250" stroke-width="1.7"/>
+          <line x1="${b}" y1="${cy}" x2="${rx}" y2="${cy}" stroke="#3a4250" stroke-width="1.7"/>
+          <circle cx="${a}" cy="${cy}" r="2.3" fill="${pressed ? '#c0392b' : '#fbfcfe'}" stroke="#3a4250" stroke-width="1.3"/>
+          <circle cx="${b}" cy="${cy}" r="2.3" fill="${pressed ? '#c0392b' : '#fbfcfe'}" stroke="#3a4250" stroke-width="1.3"/>
+          <line x1="${a}" y1="${cy}" x2="${b}" y2="${armEndY}" stroke="#3a4250" stroke-width="1.9" stroke-linecap="round"/>
+          <line x1="${b}" y1="${armEndY - 2}" x2="${b}" y2="${Y + 2}" stroke="#5a6474" stroke-width="1.4"/>
+          <line x1="${b - 7}" y1="${Y + 2}" x2="${b + 7}" y2="${Y + 2}" stroke="#5a6474" stroke-width="1.6"/>
+          <text x="${X + 24}" y="${Y + 44}" text-anchor="middle" font-size="7.5" fill="#5a6474">${label}</text>
         </g>`;
       break;
     }

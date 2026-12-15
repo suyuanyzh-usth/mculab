@@ -269,8 +269,40 @@ export function toast(msg, kind = '', ms = 2600) {
 }
 
 /* ================================================================ Modal */
+/* 标题栏拖动：Property/提示框都能按住头部挪位置，避免遮挡画布。只绑定一次。 */
+let _modalDragInit = false;
+function initModalDrag() {
+  if (_modalDragInit) return;
+  const m = $('#modal');
+  const head = m?.querySelector('.modal-head');
+  const box = m?.querySelector('.modal-box');
+  if (!head || !box) return;
+  _modalDragInit = true;
+  let drag = null;
+  head.addEventListener('pointerdown', (e) => {
+    // 点在关闭按钮上不触发拖动
+    if (e.target.closest('button')) return;
+    drag = {
+      x: e.clientX, y: e.clientY,
+      left: parseFloat(box.style.left) || 0,
+      top: parseFloat(box.style.top) || 0
+    };
+    head.setPointerCapture?.(e.pointerId);
+  });
+  head.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    // left/top 是相对 grid 居中位点的偏移，直接累加指针增量即可
+    box.style.left = (drag.left + (e.clientX - drag.x)) + 'px';
+    box.style.top = (drag.top + (e.clientY - drag.y)) + 'px';
+  });
+  const end = () => { drag = null; };
+  head.addEventListener('pointerup', end);
+  head.addEventListener('pointercancel', end);
+}
 export function modal(title, bodyHtml, actions = []) {
   const m = $('#modal');
+  const box = m.querySelector('.modal-box');
+  if (box) { box.style.left = '0px'; box.style.top = '0px'; }  // 每次打开回到居中
   $('#modalTitle').textContent = title;
   const body = $('#modalBody');
   body.innerHTML = '';
@@ -284,6 +316,7 @@ export function modal(title, bodyHtml, actions = []) {
     body.append(bar);
   }
   m.classList.remove('hidden');
+  initModalDrag();
   return body;
 }
 export function closeModal() { $('#modal').classList.add('hidden'); }

@@ -1601,9 +1601,12 @@ function editPartProps(part) {
       text: '端口名 = 器件前缀 + 物理脚号：STC89C52 用 P0.6；DAC0832 的 XFER(17 脚) 用 DAC17；74HC595 的 11 脚用 595-11；LCD1602 的 RS(4 脚) 用 LCD4；同类多器件按顺序编号（第二片 DAC 的 17 脚为 DAC2-17）。下拉项仍注明引脚功能名便于识别。绑定后端子与该引脚直接电气相连，无需再画导线；手动修改网络名会解除绑定。'
     }));
   } else {
-    const labText = el('label', {}, ['图上显示文字（留空或保持不变则按数值自动生成）']);
-    const inpText = el('input', { class: 'input', value: part.props.text || '', placeholder: '如 220Ω / 10µF' });
-    inputs.__text = inpText; inputs.__origText = part.props.text || '';
+    const labText = el('label', {}, ['图上显示文字（留空则恢复默认）']);
+    /* 按键旧图纸把名字存在 props.name，其余器件用 props.text。
+     * 预填时兼顾两者，用户改后统一写回 props.text（渲染端 text 优先、name 兜底）。 */
+    const initText = part.props.text || (part.type === 'key' ? part.props.name : '') || '';
+    const inpText = el('input', { class: 'input', value: initText, placeholder: '如 220Ω / 10µF / 启动' });
+    inputs.__text = inpText; inputs.__origText = initText;
     labText.append(inpText); wrap.append(labText);
   }
 
