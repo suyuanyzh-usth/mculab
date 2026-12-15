@@ -6,7 +6,7 @@
 import {
   $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim
 } from './core.js';
-import { DEVICE_DEFS, CATEGORIES } from '../core/circuit.js';
+import { DEVICE_DEFS, CATEGORIES, devicePortNames, PIN_ROLE_LABEL } from '../core/circuit.js';
 import { tapKey } from './key-press.js';
 import {
   Schematic, Part, Wire, renderSchematic, schematicBounds, PRESETS, Diagnostics,
@@ -1457,7 +1457,35 @@ function editPartProps(part) {
   }
 
   if (part.type === 'terminal') {
-    /* 端子是网络标号：候选来自图中已有网络名（MCU 端口名等），选中即真正电气相连。 */
+    /*
+     * 端子是网络标号，但标号不再只有单片机 P0.6 一种来源：
+     * 先在下拉框选「器件 → 引脚」，系统按该芯片的端口名自动生成标号并建立电气绑定；
+     * 也保留手动输入，兼容以前的图纸与自定义网络名。
+     */
+    const portMap = devicePortNames(state.sch?.parts || []);
+    const devices = (state.sch?.parts || []).filter(p => p.type !== 'terminal' && p.def?.pins?.length);
+    const bind = part.props?.bind;
+    let selectedDev = devices.find(p => p.id === bind?.comp) || null;
+    if (!selectedDev && part.props?.text) {
+      selectedDev = devices.find(p => (portMap.get(p.id) || []).includes(part.props.text)) || null;
+    }
+    let selectedPin = Number.isInteger(bind?.pin) ? bind.pin
+      : (selectedDev ? (portMap.get(selectedDev.id) || []).indexOf(part.props.text) : -1);
+    if (selectedDev && selectedPin < 0) selectedPin = 0;
+
+    const selDev = el('select', { class: 'input' });
+    selDev.append(el('option', { value: '' }, ['— 手动指定网络名（不绑定器件）—']));
+    for (const p of devices) {
+      const nm = (portMap.get(p.id) || [])[0] || p.def.label;
+      const base = nm.includes('.') ? nm.split('.')[0] : p.def.label;
+      selDev.append(el('option', { value: p.id }, [`${base} · ${p.def.label}`]));
+    }
+    selDev.value = selectedDev?.id || '';
+    const selPin = el('select', { class: 'input' });
+    const labDev = el('label', {}, ['引出器件']);
+    const labPin = el('label', {}, ['器件引脚（按物理脚号选择）']);
+    labDev.append(selDev); labPin.append(selPin);
+
     const names = new Set();
     if (state.sch) {
       for (const n of state.sch.netlist.nets) {
@@ -1467,14 +1495,48 @@ function editPartProps(part) {
       for (const p of state.sch.parts) {
         if (p.type === 'terminal' && p.props?.text) names.add(p.props.text);
       }
+      for (const list of portMap.values()) for (const nm of list) if (nm && nm !== 'VCC' && nm !== 'GND') names.add(nm);
     }
     names.delete(part.props.text || '');
-    const labT = el('label', {}, ['网络名（端子绑定到该网络，同名端子自动相连）']);
-    const inpT = el('input', { class: 'input', list: 'termNetList', value: part.props.text || '', placeholder: '如 P0.6 / P2.0' });
+    const inpT = el('input', { class: 'input', list: 'termNetList', value: part.props.text || '', placeholder: '如 P0.6 / DAC.XFER / LCD.RS' });
     const dl = el('datalist', { id: 'termNetList' });
     for (const nm of [...names].sort()) dl.append(el('option', { value: nm }));
+    const labT = el('label', {}, ['网络名（同名端子自动相连；选器件引脚后自动生成）']);
+    labT.append(inpT, dl);
+
+    const fillPins = (want = -1) => {
+      selPin.innerHTML = '';
+      const p = devices.find(x => x.id === selDev.value);
+      if (!p) { selPin.append(el('option', { value: '' }, ['— 未选择 —'])); return -1; }
+      p.def.pins.forEach((pd, i) => {
+        const port = (portMap.get(p.id) || [])[i] || '';
+        const role = PIN_ROLE_LABEL[pd.kind] || pd.kind || '';
+        const alt = pd.alt && pd.alt !== 'activeLow' ? ` · ${pd.alt}` : '';
+        const low = pd.alt === 'activeLow' ? ' · 低有效' : '';
+        selPin.append(el('option', { value: String(i) }, [`${pd.num} 脚 · ${pd.name}${alt}${low} · ${role} · ${port}`]));
+      });
+      const idx = want >= 0 && want < p.def.pins.length ? want : 0;
+      selPin.value = String(idx);
+      return idx;
+    };
+    const syncBind = () => {
+      const p = devices.find(x => x.id === selDev.value);
+      const i = Number(selPin.value);
+      if (!p || !Number.isInteger(i) || !p.def.pins[i]) { inputs.__bind = null; return; }
+      inputs.__bind = { comp: p.id, pin: i };
+      inpT.value = (portMap.get(p.id) || [])[i] || '';
+    };
+    selDev.addEventListener('change', () => { fillPins(0); syncBind(); });
+    selPin.addEventListener('change', syncBind);
+    inpT.addEventListener('input', () => { inputs.__bind = null; });  // 手动改名即解除器件绑定
+    if (selectedDev) { fillPins(selectedPin); syncBind(); }
+    else { fillPins(); inputs.__bind = null; }
     inputs.__text = inpT; inputs.__origText = part.props.text || '';
-    labT.append(inpT, dl); wrap.append(labT);
+    wrap.append(labDev, labPin, labT);
+    wrap.append(el('div', {
+      class: 'props-note',
+      text: '端口名按器件类型自动生成：STC89C52 用 P0.6；DAC0832 用 DAC.XFER；74HC595 用 595.SHCP；LCD1602 用 LCD.RS；EEPROM 用 EEPROM.SDA；同类多器件按顺序编号。绑定后端子与该引脚直接电气相连，无需再画导线；手动修改网络名会解除绑定。'
+    }));
   } else {
     const labText = el('label', {}, ['图上显示文字（留空或保持不变则按数值自动生成）']);
     const inpText = el('input', { class: 'input', value: part.props.text || '', placeholder: '如 220Ω / 10µF' });
@@ -1520,6 +1582,17 @@ function applyProps(part, inputs, schema) {
   } else {
     const t = inputs.__text.value.trim();
     if (t) part.props.text = t;
+  }
+  /* 端子：保存「器件 → 引脚」绑定，并让端口名与当前图中的实例编号一致。 */
+  if (part.type === 'terminal') {
+    const b = inputs.__bind;
+    const target = b && state.sch ? state.sch.parts.find(p => p.id === b.comp) : null;
+    if (target && target.def?.pins?.[b.pin]) {
+      part.props.bind = { comp: b.comp, pin: b.pin };
+      part.props.text = (devicePortNames(state.sch.parts).get(b.comp) || [])[b.pin] || part.props.text;
+    } else {
+      delete part.props.bind;
+    }
   }
   if (inputs.__color) part.props.color = inputs.__color.value;
 

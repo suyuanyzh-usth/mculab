@@ -16,7 +16,7 @@
  * 渲染：SVG（矢量、可缩放、可导出）
  */
 
-import { DEVICE_DEFS, CATEGORIES, Netlist, CircuitSim } from '../core/circuit.js';
+import { DEVICE_DEFS, CATEGORIES, Netlist, CircuitSim, devicePortNames } from '../core/circuit.js';
 
 export const GRID = 12;                 // 1 格 = 12px
 
@@ -924,7 +924,12 @@ export class Schematic {
       if (n.hasGnd && gndNet < 0) gndNet = n.index;
     }
     this.vccNet = vccNet; this.gndNet = gndNet;
-    for (const p of this.parts) p.netNames = {};
+    /* 端口名表：单片机 P0.6 口径不变，其它芯片用 DAC.XFER / LCD.RS 这类短名。 */
+    const portNames = devicePortNames(this.parts);
+    for (const p of this.parts) {
+      p.netNames = {};
+      p.portNames = portNames.get(p.id) || [];
+    }
     for (const c of this.parts) {
       const def = DEVICE_DEFS[c.type];
       for (let i = 0; i < def.pins.length; i++) {
@@ -934,12 +939,19 @@ export class Schematic {
       }
     }
     /*
-     * 接线端子自动取所连网络的端口名（如 P0.6）：端子不是装饰标签，
-     * 而是绑定到真实网络的引出点。仅当端子尚未被用户显式指定网络名时自动继承。
-     * 不再写死 P20，也不显示物理脚号——全平台只用端口名一种口径。
+     * 接线端子自动取所连网络的端口名（如 P0.6、DAC.XFER）：端子不是装饰标签，
+     * 而是绑定到真实网络的引出点。显式绑定了器件引脚的端子保留用户选中的端口名，
+     * 不被同一网络上的其它引脚名覆盖。
      */
     for (const c of this.parts) {
       if (c.type !== 'terminal') continue;
+      const bind = c.props?.bind;
+      if (bind) {
+        // 同类器件被删除后序号会重排，绑定端子的名字跟着当前实例编号更新
+        const nm = portNames.get(bind.comp)?.[bind.pin];
+        if (nm) c.props.text = nm;
+        continue;
+      }
       const nIdx = this.netlist.netOf(this.netlist.pinNet, c.id, 0);
       if (nIdx === undefined) continue;
       const label = this.netLabel(nIdx);
@@ -952,12 +964,16 @@ export class Schematic {
     if (idx === undefined) return '-';
     if (idx === this.vccNet) return this.vccNetName;
     if (idx === this.gndNet) return this.gndNetName;
-    // 以第一个 MCU 端口引脚命名
     const n = this.netlist.nets[idx];
     if (!n) return 'N' + idx;
+    // 1) 单片机端口优先，保持与既有图纸/标签一致
     for (const m of n.members) {
-      const mm = (m.name || '').match(/^P([0-4])\.([0-7])$/);
-      if (mm) return m.name;
+      if (/^P([0-4])\.([0-7])$/.test(m.name || '')) return m.name;
+    }
+    // 2) 其它器件按端口名表命名（DAC.XFER / LCD.RS / 595.SHCP …）
+    for (const m of n.members) {
+      const nm = this.parts.find(p => p.id === m.comp)?.portNames?.[m.pin];
+      if (nm && nm !== '-' && !/^N\d+$/.test(nm) && nm !== 'VCC' && nm !== 'GND') return nm;
     }
     return 'N' + idx;
   }

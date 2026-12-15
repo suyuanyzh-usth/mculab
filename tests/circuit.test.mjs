@@ -13,7 +13,7 @@
  */
 import { CPU8051 } from '../public/js/core/cpu8051.js';
 import { assemble } from '../public/js/core/asm8051.js';
-import { DEVICE_DEFS, Netlist, CircuitSim, HD44780, SEG_FONT } from '../public/js/core/circuit.js';
+import { DEVICE_DEFS, Netlist, CircuitSim, HD44780, SEG_FONT, devicePortNames } from '../public/js/core/circuit.js';
 import { Schematic, Part, Wire, PRESETS, segsCross, renderSchematic } from '../public/js/schematic/schematic.js';
 
 let pass = 0, fail = 0;
@@ -451,6 +451,39 @@ D2:     DJNZ R6, D2
   ok('H2 示波器四通道缓冲已建立', !!(st && st.buf && st.buf.length === 4), st ? Object.keys(st).join(',') : 'no-device');
   const v = st && st.buf ? st.buf[0].find(x => x !== 0) : undefined;
   ok('H3 CHA 接 VCC 采样到 5V', v !== undefined && Math.abs(v - 5) < 0.01, 'v=' + v);
+}
+
+/* ============================ H7. 端子按器件引脚引出 ============================ */
+{
+  const sch = new Schematic();
+  const dac = new Part('dac0832', 2, 2);
+  const dac2 = new Part('dac0832', 20, 2);
+  const lcd = new Part('lcd1602', 2, 20);
+  const mcu = new Part('mcu', 40, 2);
+  sch.parts.push(dac, dac2, lcd, mcu);
+  const names = devicePortNames(sch.parts);
+  ok('H7-1 单片机端口名保持 P0.6 口径', names.get(mcu.id)[32] === 'P0.6');
+  ok('H7-2 DAC0832 端口按芯片命名', names.get(dac.id)[13] === 'DAC.XFER' && names.get(dac.id)[0] === 'DAC.CS');
+  ok('H7-3 同类器件多实例顺序编号', names.get(dac2.id)[13] === 'DAC2.XFER');
+  ok('H7-4 LCD1602 端口按功能命名', names.get(lcd.id).includes('LCD.RS') && names.get(lcd.id).includes('LCD.D7'));
+
+  // 端子显式绑定 DAC0832 的 17 脚 XFER：不画导线也应电气相连
+  const t = new Part('terminal', 30, 20);
+  t.props.text = 'DAC.XFER';
+  t.props.bind = { comp: dac.id, pin: 13 };
+  sch.parts.push(t);
+  sch.refresh();
+  const pinNet = sch.netlist.netOf(sch.netlist.pinNet, dac.id, 13);
+  const termNet = sch.netlist.netOf(sch.netlist.pinNet, t.id, 0);
+  ok('H7-5 绑定端子与目标引脚同一网络', pinNet !== undefined && pinNet === termNet);
+  ok('H7-6 绑定网络可反查芯片端口名', sch.netLabel(termNet) === 'DAC.XFER', '实际 ' + sch.netLabel(termNet));
+  ok('H7-7 显式绑定的端子名不被覆盖', t.props.text === 'DAC.XFER');
+
+  // 目标器件删除后绑定失效，但端子仍保留文字标注
+  sch.parts = sch.parts.filter(p => p !== dac && p !== dac2);
+  sch.refresh();
+  ok('H7-8 目标删除后端子保留标注', t.props.text === 'DAC.XFER');
+  ok('H7-9 目标删除后端子不并入无效网络', sch.netlist.netOf(sch.netlist.pinNet, t.id, 0) !== pinNet);
 }
 
 /* ============================ I. 按键拉低端口（防回归） ============================ */

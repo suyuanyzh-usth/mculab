@@ -513,6 +513,66 @@ export const CATEGORIES = [
   { id: 'instrument', label: '虚拟仪器' }
 ];
 
+/*
+ * ---------------------------------------------------------------- 端口命名
+ * 接线端子可以绑定到任意器件的任意引脚。网络名不能只用 P0.6 这套单片机端口
+ * 口径（DAC0832 / 74HC595 这类芯片根本没有 P 口），所以给每类器件一个短前缀：
+ *   DAC.XFER / LCD.RS / 595.SHCP / EEPROM.SDA / RTC.SCLK / OP.OUT …
+ * 同名器件按放置顺序编号（DAC1 / DAC2），避免两个同型号芯片端口撞名。
+ */
+export const PORT_PREFIX = {
+  mcu: '', mcu51: '', mcu12c5a: '',
+  resistor: 'R', resistor_net: 'RN', resistor_s: 'R',
+  capacitor: 'C', capacitor_pol: 'C', inductor: 'L', crystal: 'XTAL',
+  led: 'LED', led_s: 'LED', diode: 'D', zener: 'DZ',
+  seg7: 'SEG', seg7_ca: 'SEG', seg7x4: 'SEG',
+  buzzer: 'BUZ', buzzer_passive: 'BUZ', speaker: 'SPK',
+  key: 'KEY', keypad4x4: 'KEY', dipswitch: 'SW',
+  vcc: '', vcc12: 'PWR12', vee12: 'NEG12', gnd: '',
+  lcd1602: 'LCD', oled12864: 'OLED', matrix8x8: 'MAT',
+  at24c02: 'EEPROM', hc595: '595', ds1302: 'RTC',
+  npn: 'Q', pnp: 'Q',
+  probe: 'PROBE', uart_term: 'UART',
+  dac0832: 'DAC', opamp741: 'OP', adc0808: 'ADC',
+  oscillo: 'SCOPE', scopech: 'CH',
+  terminal: ''
+};
+const portBaseOf = (type) => {
+  if (Object.prototype.hasOwnProperty.call(PORT_PREFIX, type)) return PORT_PREFIX[type];
+  return (DEVICE_DEFS[type]?.label || 'U').replace(/[^A-Za-z0-9]/g, '').slice(0, 6) || 'U';
+};
+const pinSlug = (name) => String(name ?? '').replace(/[^A-Za-z0-9_.+\-]/g, '') || 'PIN';
+
+/** 某元件某引脚的端口名；ordinal 为同类器件放置序号（1 起）。 */
+export function devicePortName(part, pinIdx, ordinal = 1) {
+  const def = DEVICE_DEFS[part?.type];
+  const pd = def?.pins?.[pinIdx];
+  if (!def || !pd) return '';
+  if (def.isMcu) return pd.name;                    // 单片机保持 P0.6 口径不变
+  const base = portBaseOf(part.type);
+  const tag = ordinal > 1 ? base + ordinal : base;
+  return tag ? `${tag}.${pinSlug(pd.name)}` : pinSlug(pd.name);
+}
+
+/** 图中所有非端子元件的端口名表：Map<partId, string[]>，按引脚序号排列。 */
+export function devicePortNames(components) {
+  const counts = new Map();
+  const map = new Map();
+  for (const c of components || []) {
+    if (!c || c.type === 'terminal' || !DEVICE_DEFS[c.type]) continue;
+    const base = portBaseOf(c.type);
+    const n = (counts.get(base) || 0) + 1;
+    counts.set(base, n);
+    map.set(c.id, DEVICE_DEFS[c.type].pins.map((_, i) => devicePortName(c, i, n)));
+  }
+  return map;
+}
+
+/** 引脚角色中文名，供端子属性面板的引脚下拉框显示。 */
+export const PIN_ROLE_LABEL = {
+  i: '输入', o: '输出', io: '双向', p: '无源', pwr: '电源', gnd: '地', a: '模拟'
+};
+
 // ---------------------------------------------------------------- 网表（并查集）
 export class Netlist {
   constructor() { this.parent = new Map(); this.reset(); }
@@ -571,6 +631,19 @@ export class Netlist {
       for (let i = 1; i < group.length; i++) {
         this.union(this.key(group[0].id, 0), this.key(group[i].id, 0));
       }
+    }
+
+    /*
+     * 端子显式绑定到某个器件引脚：端子就是该引脚的引出点，不必再画一根导线。
+     * 目标器件被删除时绑定自动失效（名字仍保留为文字标注），不影响原网络。
+     */
+    for (const c of components) {
+      if (c.type !== 'terminal') continue;
+      const b = c.props?.bind;
+      if (!b || !b.comp || !Number.isInteger(b.pin) || b.comp === c.id) continue;
+      const target = components.find(x => x.id === b.comp);
+      if (!target || !DEVICE_DEFS[target.type]?.pins?.[b.pin]) continue;
+      this.union(this.key(c.id, 0), this.key(b.comp, b.pin));
     }
 
     /* 接线结点：找出所有经过该点的导线，把它们各自的"代表引脚"并到一起。
