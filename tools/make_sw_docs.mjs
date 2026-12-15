@@ -12,7 +12,15 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildManualV2Full } from './manual_v2_full.mjs';   // 按 6 大模块组织（软著口径）
+/*
+ * 注意：manual_v2_full.mjs 在 import 时就读取 .tmp/manual-blocks.json，
+ * 因此"重新提取 blocks"必须发生在 import 之前。这里用顶层 await + 动态 import
+ * 保证顺序，否则模块化手册用的会是上一轮的旧缓存。
+ */
+import { execFileSync } from 'node:child_process';
+const ROOT_EARLY = path.resolve(import.meta.dirname, '..');
+execFileSync(process.execPath, [path.join(ROOT_EARLY, 'tools', 'extract_manual_blocks.mjs')], { cwd: ROOT_EARLY, stdio: 'inherit' });
+const { buildManualV2Full } = await import('./manual_v2_full.mjs');   // 按 6 大模块组织（软著口径）
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(ROOT, 'build', 'sw');
@@ -125,9 +133,6 @@ const lines = buildLines();
 const srcHtml = path.join(OUT, 'source.html');
 const manHtml = path.join(OUT, 'manual.html');
 fs.writeFileSync(srcHtml, htmlSource(lines), 'utf8');
-// 生成前先从现行逐章手册提取最新章节，保证模块化版本不落后于功能改动
-const { execFileSync } = await import('node:child_process');
-execFileSync(process.execPath, [path.join(ROOT, 'tools', 'extract_manual_blocks.mjs')], { cwd: ROOT, stdio: 'inherit' });
 fs.writeFileSync(manHtml, buildManualV2Full({ name: SOFT_NAME, version: VERSION }), 'utf8');
 console.log(`源程序行数：${lines.length}`);
 console.log(`已生成：${path.relative(ROOT, srcHtml)}`);
