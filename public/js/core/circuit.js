@@ -425,8 +425,9 @@ export const DEVICE_DEFS = {
       p('CS', 1, 0, 0, 'left', 'i'), p('WR1', 2, 0, 1, 'left', 'i'), p('AGND', 3, 0, 2, 'left', 'gnd'),
       p('DI3', 4, 0, 3, 'left', 'i'), p('DI2', 5, 0, 4, 'left', 'i'), p('DI1', 6, 0, 5, 'left', 'i'), p('DI0', 7, 0, 6, 'left', 'i'),
       p('VREF', 8, 0, 7, 'left', 'pwr'), p('Rfb', 9, 0, 8, 'left'), p('DGND', 10, 0, 9, 'left', 'gnd'),
-      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('XFER', 18, 10, 2, 'right', 'i'),
-      p('WR2', 17, 10, 3, 'right', 'i'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
+      /* 引脚编号以 TI datasheet SNAS534B 为准：17=XFER、18=WR2（旧版把两脚写反了） */
+      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('WR2', 18, 10, 2, 'right', 'i'),
+      p('XFER', 17, 10, 3, 'right', 'i'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
       p('DI6', 14, 10, 6, 'right', 'i'), p('DI7', 13, 10, 7, 'right', 'i'),
       p('IOUT2', 12, 10, 8, 'right'), p('IOUT1', 11, 10, 9, 'right')
     ],
@@ -516,23 +517,63 @@ export class Netlist {
     const ra = this.find(a), rb = this.find(b);
     if (ra !== rb) this.parent.set(ra, rb);
   }
-  /** 由元件列表与导线列表构建网表；返回 { nets, pinNet } */
-  build(components, wires) {
+  /** 由元件列表与导线列表构建网表；返回 { nets, pinNet }
+   *  junctions 为接线结点 [{x,y}]：落在同一结点上的导线视为相连（Proteus 风格）。 */
+  build(components, wires, junctions = []) {
     this.reset();
     for (const c of components) {
       const def = DEVICE_DEFS[c.type]; if (!def) continue;
       for (let i = 0; i < def.pins.length; i++) this.find(this.key(c.id, i));
     }
+    const segsOf = (w) => (w.segments ? w.segments() : []);
     for (const w of wires) {
       if (!w.a || !w.b) continue;
-      if (w.segments && w.segments.length) {
-        // 折线导线：相邻顶点两两相连
-        for (let i = 0; i + 1 < w.segments.length; i++) {
-          const s1 = w.segments[i], s2 = w.segments[i + 1];
-          this.union(this.key(s1.comp, s1.pin), this.key(s2.comp, s2.pin));
+      const segs = segsOf(w);
+      // 折线导线：相邻顶点两两相连（用 vertices，不是 segments 方法）
+      const vs = w.vertices || [];
+      for (let i = 0; i + 1 < vs.length; i++) {
+        const v1 = vs[i], v2 = vs[i + 1];
+        if (v1.comp !== undefined && v2.comp !== undefined) {
+          this.union(this.key(v1.comp, v1.pin), this.key(v2.comp, v2.pin));
         }
-      } else {
+      }
+      // 首尾必须连通（哪怕中间顶点都没有 comp）
+      if (w.a && w.b && w.a.comp !== undefined && w.b.comp !== undefined) {
         this.union(this.key(w.a.comp, w.a.pin), this.key(w.b.comp, w.b.pin));
+      }
+    }
+    /* 接线结点：找出所有经过该点的导线，把它们各自的"代表引脚"并到一起。
+     * 一条导线可能只经过结点而端点在别处，因此取每条导线在该点附近的实际端点做 union。 */
+    if (junctions.length) {
+      const onSeg = (s, x, y) => {
+        const eps = 0.5;
+        return (s.y1 === s.y2 && Math.abs(y - s.y1) <= eps && x >= Math.min(s.x1, s.x2) - eps && x <= Math.max(s.x1, s.x2) + eps)
+          || (s.x1 === s.x2 && Math.abs(x - s.x1) <= eps && y >= Math.min(s.y1, s.y2) - eps && y <= Math.max(s.y1, s.y2) + eps);
+      };
+      for (const j of junctions) {
+        const hits = [];
+        for (const w of wires) {
+          if (!w.a || !w.b) continue;
+          if (segsOf(w).some(sg => onSeg(sg, j.x, j.y))) hits.push(w);
+        }
+        // 至少两条导线（或一条导线跨过结点）才需要合并；合并取每条线的首端点
+        for (let i = 1; i < hits.length; i++) {
+          this.union(this.key(hits[0].a.comp, hits[0].a.pin), this.key(hits[i].a.comp, hits[i].a.pin));
+        }
+        // 若结点恰好落在某引脚上，也要把该引脚并入
+        if (hits.length) {
+          for (const c of components) {
+            const def = DEVICE_DEFS[c.type]; if (!def) continue;
+            for (let i = 0; i < def.pins.length; i++) {
+              const pd = def.pins[i];
+              // 引脚绝对格点 = 元件位置 + 引脚偏移（与 schematic.js 的 Part.pinGrid 一致）
+              const gx = (c.x || 0) + (pd.dx || 0), gy = (c.y || 0) + (pd.dy || 0);
+              if (Math.abs(gx - j.x) <= 0.5 && Math.abs(gy - j.y) <= 0.5) {
+                this.union(this.key(hits[0].a.comp, hits[0].a.pin), this.key(c.id, i));
+              }
+            }
+          }
+        }
       }
     }
     // 聚合

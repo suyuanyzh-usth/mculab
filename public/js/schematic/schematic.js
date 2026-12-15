@@ -241,6 +241,9 @@ export class Schematic {
   constructor(opts = {}) {
     this.parts = [];
     this.wires = [];
+    /* 接线结点（Proteus Junction Dot）：放在导线上的实心圆点，表示交叉处相连。
+     * 每项 {id, x, y}。十字交叉默认不连接，只有放了结点才把经过的导线并为同一网络。 */
+    this.junctions = [];
     this.netlist = new Netlist();
     this.sel = new Set();
     this.tool = 'select';           // select | wire | delete | pan
@@ -910,7 +913,7 @@ export class Schematic {
      * 两步都是纯几何整理，不改网表，所以可以无条件执行。
      */
     for (const w of this.wires) { this.orthogonalizeWire(w); this.cleanupWire(w); }
-    this.netlist.build(this.parts, this.wires);
+    this.netlist.build(this.parts, this.wires, this.junctions);
     this.assignNetNames();
     this.diagnostics = Diagnostics.run(this);
   }
@@ -947,6 +950,49 @@ export class Schematic {
   /** 某网络的所有成员 */
   netMembers(idx) { return idx === undefined ? [] : (this.netlist.nets[idx]?.members || []); }
 
+  /* ---------------------------------------------------- 接线结点 */
+  /** 判断点 (gx,gy) 是否落在任一导线上（含顶点），返回该导线 */
+  wireAt(gx, gy) {
+    for (const w of this.wires) {
+      for (const seg of w.segments()) {
+        const eps = 0.5;
+        const onH = seg.y1 === seg.y2 && Math.abs(gy - seg.y1) <= eps
+          && gx >= Math.min(seg.x1, seg.x2) - eps && gx <= Math.max(seg.x1, seg.x2) + eps;
+        const onV = seg.x1 === seg.x2 && Math.abs(gx - seg.x1) <= eps
+          && gy >= Math.min(seg.y1, seg.y2) - eps && gy <= Math.max(seg.y1, seg.y2) + eps;
+        if (onH || onV) return w;
+      }
+    }
+    return null;
+  }
+
+  /** 在 (gx,gy) 放置接线结点。返回结点对象；该处没有导线时返回 null */
+  addJunction(gx, gy) {
+    if (!this.wireAt(gx, gy)) {
+      this.onStatus('接线结点必须放在导线上（先连好导线，再在交点处放结点）', 'warn');
+      return null;
+    }
+    const exist = this.junctions.find(j => j.x === gx && j.y === gy);
+    if (exist) { this.onStatus('这里已经有接线结点了', 'warn'); return null; }
+    const j = { id: 'j' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36), x: gx, y: gy };
+    this.junctions.push(j);
+    this.refresh(); this.changed();
+    this.onStatus('已放置接线结点：相交导线现在视为连接', 'ok');
+    return j;
+  }
+
+  removeJunction(gx, gy) {
+    const i = this.junctions.findIndex(j => j.x === gx && j.y === gy);
+    if (i < 0) return false;
+    this.junctions.splice(i, 1);
+    this.refresh(); this.changed();
+    return true;
+  }
+
+  junctionAt(gx, gy) {
+    return this.junctions.find(j => Math.abs(j.x - gx) <= 0.5 && Math.abs(j.y - gy) <= 0.5) || null;
+  }
+
   pinAt(gx, gy) {
     for (const p of this.parts) {
       const def = p.def;
@@ -968,11 +1014,12 @@ export class Schematic {
     return {
       version: 2,
       parts: this.parts.map(p => ({ id: p.id, type: p.type, x: p.x, y: p.y, rot: p.rot, mirror: p.mirror, props: p.props })),
-      wires: this.wires.map(w => ({ id: w.id, color: w.color, vertices: w.vertices }))
+      wires: this.wires.map(w => ({ id: w.id, color: w.color, vertices: w.vertices })),
+      junctions: this.junctions.map(j => ({ id: j.id, x: j.x, y: j.y }))
     };
   }
   loadJSON(j) {
-    this.parts = []; this.wires = []; this.sel.clear();
+    this.parts = []; this.wires = []; this.junctions = []; this.sel.clear();
     for (const q of j.parts || []) {
       const p = new Part(q.type, q.x, q.y);
       p.id = q.id; p.rot = q.rot || 0; p.mirror = !!q.mirror;
@@ -983,6 +1030,7 @@ export class Schematic {
       const w = new Wire(q.vertices, q.color); w.id = q.id;
       this.wires.push(w);
     }
+    for (const q of j.junctions || []) this.junctions.push({ id: q.id, x: q.x, y: q.y });
     /*
      * 老图纸里可能存着斜线段（旧版本拖拽时留下的）。
      * 载入后统一过一次正交归一化，不必让学生重新画。
@@ -1403,7 +1451,7 @@ export function renderPart(part, sim, sch) {
           <text x="${cx0 + c * pitch + cell / 2}" y="${cy0 + r * pitch + cell / 2 + 4}" text-anchor="middle"
            font-size="12" font-weight="600" fill="#26303c">${keys[i] || ''}</text>`;
       }
-      let labels = '';
+  let labels = '';
       for (let i = 0; i < 4; i++) {
         const cy = cy0 + i * pitch + cell / 2;
         labels += `<text x="${X + 4}" y="${cy + 3}" text-anchor="start" font-size="8" fill="#5a6474">R${i + 1}</text>`;
@@ -2010,6 +2058,12 @@ export function renderSchematic(sch, sim, opts = {}) {
     const [x, y] = k.split(',').map(Number);
     dots += `<circle cx="${g2p(x)}" cy="${g2p(y)}" r="3.2" fill="#1a7f37"/>`;
   }
+  /* 接线结点：实心圆点画在导线之上，表示交叉处相连 */
+  let junctionSvg = '';
+  for (const j of sch.junctions) {
+    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="4.6" fill="${sch.sel.has(j.id) ? '#1a73e8' : '#1f2933'}"
+      stroke="#ffffff" stroke-width="1" data-junction="${j.id}" style="cursor:pointer"/>`;
+  }
   // 引脚名标注（MCU 之外）
   let labels = '';
   for (const p of sch.parts) {
@@ -2033,7 +2087,7 @@ export function renderSchematic(sch, sim, opts = {}) {
     </filter>
   </defs>`;
   // handles 放最后：保证顶点手柄盖在导线与元件之上，才能抓得住
-  return { viewBox, svg: `${defs}${wires}${dots}${labels}${parts}${handles}` };
+  return { viewBox, svg: `${defs}${wires}${dots}${junctionSvg}${labels}${parts}${handles}` };
 }
 
 export function schematicBounds(sch) {
@@ -2236,7 +2290,7 @@ export const PRESETS = {
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
 
-    /* ---- 晶振：竖放，两只 30pF，接地端汇到一点（与 led_min 同款画法） ---- */
+    /* ---- 晶振：竖放，两只 30pF，接地端汇到一点（按用户要求保留） ---- */
     const x1 = place(s, 'crystal', 22, 27, { text: '11.0592M' }); x1.rot = 90;
     const c1 = place(s, 'capacitor', 14, 26, { text: '30p' });
     const c2 = place(s, 'capacitor', 14, 32, { text: '30p' });
@@ -2248,7 +2302,7 @@ export const PRESETS = {
     wire(s, c1, '1', gndX, 'GND');
     wire(s, c2, '1', gndX, 'GND');
 
-    /* ---- 五个波形选择键横排：P1.x —— 按键 —— 地 ---- */
+    /* ---- 五个波形选择键：P1.0~P1.4 → 按键 → 地 ---- */
     const names = ['正弦', '方波', '三角', '梯形', '锯齿'];
     for (let i = 0; i < 5; i++) {
       const k = place(s, 'key', 2 + i * 5, 8, { text: names[i] });
@@ -2257,32 +2311,55 @@ export const PRESETS = {
       wire(s, k, '2', g, 'GND');
     }
 
-    /* ---- DAC0832：P2 八位数据 + 参考电压 ---- */
+    /* ---- DAC0832：P0 口经上拉排阻接 DI0~DI7（与案例一致） ---- */
+    const rn = place(s, 'resistor_net', 42, 4, { text: '10k×8' });
+    const vccPull = place(s, 'vcc', 43, -2);
+    wire(s, rn, 'COM', vccPull, 'VCC');
     const dac = place(s, 'dac0832', 50, 4);
-    for (let i = 0; i < 8; i++) wire(s, u, 'P2.' + i, dac, 'DI' + i);
-    const vref = place(s, 'vcc', 64, 0);
-    wire(s, dac, 'VREF', vref, 'VCC');
-    const dacGnd = place(s, 'gnd', 64, 20);
-    wire(s, dac, 'AGND', dacGnd, 'GND');
+    for (let i = 0; i < 8; i++) {
+      wire(s, u, 'P0.' + i, rn, 'R' + (i + 1));
+      wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
+    }
 
-    /* ---- UA741 反相放大：IN- 接 DAC 输出，IN+ 接地，Rfb 反馈 ---- */
-    const op = place(s, 'opamp741', 70, 8, { mode: 'inv', gain: 2, vsat: 12 });
+    /* ---- DAC 控制信号：ILE→+5V，CS/WR1/WR2→单片机，XFER 接地（直通方式） ---- */
+    const vccDac = place(s, 'vcc', 64, 0);
+    wire(s, dac, 'VCC', vccDac, 'VCC');
+    wire(s, dac, 'ILE', vccDac, 'VCC');
+    wire(s, u, 'P3.2', dac, 'CS');
+    wire(s, u, 'P3.6', dac, 'WR1');
+    wire(s, u, 'P3.6', dac, 'WR2');
+    const gndDac = place(s, 'gnd', 64, 20);
+    wire(s, dac, 'XFER', gndDac, 'GND');
+    wire(s, dac, 'AGND', gndDac, 'GND');
+    wire(s, dac, 'DGND', gndDac, 'GND');
+
+    /* ---- VREF 基准：+5V 经电阻 + 5.1V 稳压管 + 滤波电容（案例的 RV1/D1/C5 支路） ---- */
+    const rRef = place(s, 'resistor', 58, -4, { text: '680' });
+    const zRef = place(s, 'zener', 58, 0, { vz: 5.1, text: '5.1V' });
+    const cRef = place(s, 'capacitor', 58, 4, { text: '100n' });
+    const gndRef = place(s, 'gnd', 58, 8);
+    const vccRef = place(s, 'vcc', 58, -8);
+    wire(s, vccRef, 'VCC', rRef, '1');
+    wire(s, rRef, '2', zRef, 'K');
+    wire(s, zRef, 'K', cRef, '1');
+    wire(s, zRef, 'A', gndRef, 'GND');
+    wire(s, cRef, '2', gndRef, 'GND');
+    wire(s, zRef, 'K', dac, 'VREF');
+
+    /* ---- UA741 反相放大：IOUT1→IN-，Rfb 反馈，IN+ 接地，±12V 供电 ---- */
+    const op = place(s, 'opamp741', 72, 8, { mode: 'inv', gain: 2, vsat: 12 });
     wire(s, dac, 'IOUT1', op, 'IN-');
     wire(s, dac, 'Rfb', op, 'OUT');
-    const opGnd = place(s, 'gnd', 68, 18);
+    const opGnd = place(s, 'gnd', 70, 18);
     wire(s, op, 'IN+', opGnd, 'GND');
-    const vp = place(s, 'vcc12', 72, 1);
-    const vn = place(s, 'vee12', 72, 19);
+    wire(s, dac, 'IOUT2', opGnd, 'GND');
+    const vp = place(s, 'vcc12', 74, 1);
+    const vn = place(s, 'vee12', 74, 19);
     wire(s, op, 'V+', vp, 'VCC');
     wire(s, op, 'V-', vn, 'VCC');
 
-    /* ---- 稳压管限幅 + 两路示波器探头 ---- */
-    const z = place(s, 'zener', 84, 10, { vz: 9.1, text: '9.1V' });
-    wire(s, op, 'OUT', z, 'K');
-    const zGnd = place(s, 'gnd', 84, 16);
-    wire(s, z, 'A', zGnd, 'GND');
-    /* ---- 示波器（器件）：CHA 接运放输出、CHB 接 DAC 电流输出，双击器件开浮窗 ---- */
-    const osc = place(s, 'oscillo', 88, 4);
+    /* ---- 示波器：CHA 看放大后输出，CHB 看 DAC 原始电流输出，GND 共地 ---- */
+    const osc = place(s, 'oscillo', 86, 4);
     wire(s, op, 'OUT', osc, 'CHA');
     wire(s, dac, 'IOUT1', osc, 'CHB');
     wire(s, dac, 'AGND', osc, 'GND');

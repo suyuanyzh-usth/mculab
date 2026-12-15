@@ -47,8 +47,9 @@ export function init() {
     svg.classList.remove('tool-select', 'tool-wire', 'tool-delete');
     svg.classList.add('tool-' + sch.tool);
     hint(sch.tool === 'wire'
-      ? '连线模式：点一个引脚作为起点（会出现跟随鼠标的虚线），再点目标引脚完成连接；Esc / 右键取消。'
-      : sch.tool === 'delete' ? '删除模式：点击元件或导线即可删除。'
+      ? '连线模式：点一个引脚作为起点（会出现跟随鼠标的虚线），再点目标引脚完成连接；也可点已有导线拾取交叉点；Esc / 右键取消。'
+      : sch.tool === 'junction' ? '结点模式：点击导线上的一点放置接线结点，交叉导线即视为相连；删除模式下点结点可移除。'
+      : sch.tool === 'delete' ? '删除模式：点击元件或导线即可删除；点击接线结点可移除结点。'
         : '选择模式：单击选中、拖动移动、空白处拖框多选；按住滚轮平移；滚轮缩放。');
     setPinHover(null);
     clearWirePreview();
@@ -845,6 +846,24 @@ function bindCanvas() {
       }
     }
 
+    /* ---- 接线结点工具：点击导线放结点 ---- */
+    if (sch.tool === 'junction') {
+      const j = sch.addJunction(gx, gy);
+      if (j) { sch.sel = new Set([j.id]); pushHistory(); }
+      render();
+      return;
+    }
+
+    /* ---- 删除模式：点接线结点移除 ---- */
+    if (sch.tool === 'delete' && !pinIdx) {
+      const j = sch.junctionAt(gx, gy);
+      if (j) {
+        sch.removeJunction(gx, gy);
+        pushHistory(); render(); setStatus('已移除接线结点', 'ok');
+        return;
+      }
+    }
+
     /* ---- 连线：点引脚 ---- */
     if (pinIdx !== undefined && sch.tool === 'wire') {
       const hit = { comp: partId, pin: Number(pinIdx) };
@@ -868,6 +887,33 @@ function bindCanvas() {
         clearWirePreview();
         render();
       }
+      return;
+    }
+
+    /* ---- 连线模式：点击已有导线 → 把该点作为连接目标（交叉点拾取） ---- */
+    if (sch.tool === 'wire' && wireId && !pinIdx) {
+      const w = sch.wires.find(x => x.id === wireId);
+      if (!w || !sch.pendingWire) {
+        if (w) { hint('请先点一个引脚作为起点，再点导线交叉点完成连接。'); }
+        return;
+      }
+      const A = sch.parts.find(x => x.id === sch.pendingWire.comp);
+      if (!A) { sch.pendingWire = null; return; }
+      // 在点击处放一个结点，再把起点引脚用导线连到该结点所在的导线
+      const j = sch.addJunction(gx, gy);
+      if (j) {
+        // 结点本身不占元件位：网表靠"多条导线经过同一接点"合并。
+        // 这里把起点引脚做成一段导线接到被点中导线的首引脚，接点负责把两段并为同一网络。
+        const ga = A.pinGrid(sch.pendingWire.pin);
+        const other = sch.wires.find(x => x.id === wireId);
+        if (other && other.a && other.a.comp) {
+          sch.connectPin({ comp: A.id, pin: sch.pendingWire.pin, gx: ga.x, gy: ga.y },
+                         { comp: other.a.comp, pin: other.a.pin, gx: other.a.gx, gy: other.a.gy });
+          pushHistory();
+          setStatus('已把引脚接到导线交叉点（该处已放接线结点）', 'ok');
+        }
+      }
+      sch.pendingWire = null; clearWirePreview(); render();
       return;
     }
 
@@ -1155,6 +1201,7 @@ function onKey(e) {
   if (e.key === 'v' || e.key === 'V') { $('.tool-btn[data-tool=select]').click(); }
   if (e.key === 'w' || e.key === 'W') { $('.tool-btn[data-tool=wire]').click(); }
   if (e.key === 'd' || e.key === 'D') { $('.tool-btn[data-tool=delete]').click(); }
+  if (e.key === 'j' || e.key === 'J') { $('.tool-btn[data-tool=junction]').click(); }
   if (e.key === 'r' || e.key === 'R') { if (sch.sel.size) sch.rotateParts([...sch.sel]); }
   if (e.key === 'Delete' || e.key === 'Backspace') {
     if (!sch.sel.size) return;
