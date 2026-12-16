@@ -1017,8 +1017,10 @@ function bindCanvas() {
       if (wireId) {
         sch.wires = sch.wires.filter(w => w.id !== wireId);
         sch.sel.delete(wireId);
+        // 导线产生的结点随导线一并消失，不再留下悬空黑点
+        const pruned = sch.pruneOrphanJunctions();
         sch.refresh(); render(); pushHistory();
-        setStatus('已删除导线', 'ok');
+        setStatus(pruned ? `已删除导线及其 ${pruned} 个结点` : '已删除导线', 'ok');
         return;
       }
       if (partId && !pinIdx) {

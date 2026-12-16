@@ -1063,6 +1063,20 @@ export class Schematic {
     return true;
   }
 
+  /**
+   * 清理"孤立结点"：不再落在任何剩余导线上的接线结点。
+   * 删除导线时调用，让"导线产生的结点"随导线一起消失，避免留下悬空黑点
+   * （用户不必再手动删一次结点）。返回被删掉的结点数量。
+   */
+  pruneOrphanJunctions() {
+    if (!this.junctions || !this.junctions.length) return 0;
+    const before = this.junctions.length;
+    this.junctions = this.junctions.filter(j => !!this.wireAt(j.x, j.y));
+    const removed = before - this.junctions.length;
+    if (removed) this.changed();
+    return removed;
+  }
+
   junctionAt(gx, gy) {
     return this.junctions.find(j => Math.abs(j.x - gx) <= 0.5 && Math.abs(j.y - gy) <= 0.5) || null;
   }
@@ -2450,13 +2464,16 @@ export const PRESETS = {
       wire(s, k, '2', g, 'GND');
     }
 
-    /* ---- DAC0832：P0 口经上拉排阻接 DI0~DI7（与案例一致） ---- */
+    /* ---- DAC0832：P2 口经上拉排阻接 DI0~DI7 ----
+     * 必须用 P2 口：起始代码用 `P2 = SIN_code[i]` 输出波形，题目说明也写
+     * "P2.0~P2.7 接 DAC0832 的 DI0~DI7"，参考图标注 P20~P27。
+     * 旧版误用 P0 口接 DAC，导致图与代码/题目不一致、仿真不出波形。 ---- */
     const rn = place(s, 'resistor_net', 42, 4, { text: '10k×8' });
     const vccPull = place(s, 'vcc', 45, -6);
     wire(s, rn, 'COM', vccPull, 'VCC');
     const dac = place(s, 'dac0832', 50, 4);
     for (let i = 0; i < 8; i++) {
-      wire(s, u, 'P0.' + i, rn, 'R' + (i + 1));
+      wire(s, u, 'P2.' + i, rn, 'R' + (i + 1));
       wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
     }
 
