@@ -756,6 +756,9 @@ route('GET', '/api/problems', async (req, res) => {
       // 教师关闭"公开预设"后：学生请求不携带起始代码与预设原理图（防止直接读接口拿到）
       starter: (u?.role === 'teacher' || p.show_preset !== 0) ? p.starter : '',
       presetData: (u?.role === 'teacher' || p.show_preset !== 0) ? (p.preset_data || '') : '',
+      // 草稿仅供教师查看，学生端永远拿不到
+      starterDraft: u?.role === 'teacher' ? (p.starter_draft || '') : '',
+      presetDraft: u?.role === 'teacher' ? (p.preset_draft || '') : '',
       updatedAt: p.updated_at || '',
       published: p.published !== 0,
       edited: !!p.edited && u?.role === 'teacher',   // 只有教师需要知道"这条被改过"
@@ -782,10 +785,34 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     if (s.length > 200000) return sendJSON(res, 400, { error: '代码过长（上限 200KB）' });
     patch.starter = s;
   }
+  if (b.starterDraft != null) {
+    const s = String(b.starterDraft);
+    if (s.length > 200000) return sendJSON(res, 400, { error: '代码过长（上限 200KB）' });
+    patch.starterDraft = s;
+  }
   if (b.presetData != null) {
     const s = typeof b.presetData === 'string' ? b.presetData : JSON.stringify(b.presetData);
     if (s.length > 4 * 1024 * 1024) return sendJSON(res, 400, { error: '原理图数据过大（上限 4MB）' });
     patch.presetData = s;
+  }
+  /*
+   * 只保存不发布：presetDraft 写入草稿列，不碰 preset_data（学生看到的仍是已发布版本）。
+   * publishDraft：把当前草稿提升为正式预设（学生下次载入生效），并清空草稿。
+   */
+  if (b.presetDraft != null) {
+    const s = typeof b.presetDraft === 'string' ? b.presetDraft : JSON.stringify(b.presetDraft);
+    if (s.length > 4 * 1024 * 1024) return sendJSON(res, 400, { error: '原理图数据过大（上限 4MB）' });
+    patch.presetDraft = s;
+  }
+  if (b.publishDraft === true || b.publishDraft === 'preset' || b.publishDraft === 'starter' || b.publishDraft === 'all') {
+    const cur = db.sql.prepare('SELECT preset_draft, starter_draft FROM problems WHERE id=?').get(id);
+    const wantPreset = b.publishDraft === true || b.publishDraft === 'preset' || b.publishDraft === 'all';
+    const wantStarter = b.publishDraft === true || b.publishDraft === 'starter' || b.publishDraft === 'all';
+    if (!cur || ((!wantPreset || !(cur.preset_draft || '').trim()) && (!wantStarter || !(cur.starter_draft || '').trim()))) {
+      return sendJSON(res, 400, { error: '没有待发布的草稿' });
+    }
+    if (wantPreset && (cur.preset_draft || '').trim()) { patch.presetData = cur.preset_draft; patch.presetDraft = ''; }
+    if (wantStarter && (cur.starter_draft || '').trim()) { patch.starter = cur.starter_draft; patch.starterDraft = ''; }
   }
   if (b.published != null) patch.published = !!b.published;
   // 发布时是否公开预设原理图/起始代码（默认公开）
@@ -797,7 +824,9 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     ok: true,
     updatedAt: saved.updated_at,
     starter: saved.starter,
+    starterDraft: saved.starter_draft,
     presetData: saved.preset_data,
+    presetDraft: saved.preset_draft,
     published: saved.published !== 0
   });
 });
@@ -810,8 +839,12 @@ route('POST', '/api/teacher/problems/:id/reset', async (req, res, params) => {
   if (!seed) return sendJSON(res, 404, { error: '没有找到该实验的默认版本' });
   const b = await readJSON(req);
   if (b.what === 'preset') {
-    db.sql.prepare("UPDATE problems SET preset_data='', preset=?, edited=1, updated_at=? WHERE id=?")
+    db.sql.prepare("UPDATE problems SET preset_data='', preset_draft='', preset=?, edited=1, updated_at=? WHERE id=?")
       .run(seed.preset || '', new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+  } else if (b.what === 'draft') {
+    // 只丢弃草稿，不影响已发布的 preset_data / starter
+    db.sql.prepare("UPDATE problems SET preset_draft='', starter_draft='', edited=1, updated_at=? WHERE id=?")
+      .run(new Date().toLocaleString('sv-SE').replace('T', ' '), id);
   } else {
     db.sql.prepare('UPDATE problems SET starter=?, edited=1, updated_at=? WHERE id=?')
       .run(seed.starter || '', new Date().toLocaleString('sv-SE').replace('T', ' '), id);
@@ -2528,7 +2561,7 @@ const SNAP_TABLES = [
   ['submissions', 'SELECT id,user_id,problem_id,code,schematic,report,revision,summary,status,score,comment,graded_at,graded_by,returned_at,return_reason,submitted_at,updated_at FROM submissions'],
   ['grade_scores', 'SELECT * FROM grade_scores'],
   ['grade_scheme', 'SELECT * FROM grade_scheme'],
-  ['problems', 'SELECT id,chapter,title,statement,starter,preset,published,edited,preset_data FROM problems'],
+  ['problems', 'SELECT id,chapter,title,statement,starter,starter_draft,preset,published,edited,preset_data,preset_draft FROM problems'],
   ['open_problems', 'SELECT * FROM open_problems'],
   ['open_answers', 'SELECT * FROM open_answers'],
   ['bank_items', 'SELECT * FROM bank_items'],

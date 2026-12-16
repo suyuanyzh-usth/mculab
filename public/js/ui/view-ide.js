@@ -10,7 +10,7 @@
  *
  * 工程保存在 localStorage（按 实验id / scratch 分开），刷新页面不丢。
  */
-import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox } from './core.js';
+import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox, choosePresetSaveMode } from './core.js';
 import { exportCodeZip, exportText } from './exports.js';
 
 let cm = null;
@@ -263,19 +263,24 @@ async function saveAsPresetCode() {
   if (state.user?.role !== 'teacher') return;
   const main = PROJ.files.find(f => /\bmain\s*\(/.test(f.content || '')) || PROJ.files[PROJ.active];
   if (!main) return toast('工程里没有可保存的文件', 'warn');
-  const ok = await confirmBox('保存为预设代码',
-    `把「${main.name}」的内容保存为「${p.title}」的预设起始代码？\n\n保存后学生点「载入起始代码」拿到的就是这一版（多文件工程只保存主文件）。`, '保存并发布');
-  if (!ok) return;
+  const mode = await choosePresetSaveMode('保存为预设代码',
+    `把「${main.name}」的内容保存到「${p.title}」（多文件工程只保存主文件）。`);
+  if (!mode) return;
   try {
+    const code = main.content || '';
+    const body = mode === 'draft' ? { starterDraft: code } : { starter: code };
     const r = await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', {
-      method: 'POST', body: { starter: main.content || '' }
+      method: 'POST', body
     });
-    p.starter = r.starter ?? (main.content || '');
+    p.starter = r.starter ?? p.starter;
+    p.starterDraft = r.starterDraft || '';
     p.edited = true;
     p.updatedAt = r.updatedAt || '';
     state.dirty = false;
     updatePresetButton();
-    toast('已保存为预设代码，学生端下次载入即生效', 'ok', 4500);
+    toast(mode === 'draft'
+      ? '已保存为代码草稿（仅教师可见），准备好后可发布'
+      : '已保存并发布：学生点「载入起始代码」即拿到这一版', 'ok', 5000);
   } catch (e) {
     toast('保存失败：' + e.message, 'err');
   }

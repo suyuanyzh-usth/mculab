@@ -293,7 +293,9 @@ export class DB {
      * 列级迁移。CREATE TABLE IF NOT EXISTS 只对新库生效，
      * 老库不会凭空长出这些列，所以逐个补（SQLite 支持 ADD COLUMN，很快）。
      */
-    this.ensureColumn('problems', 'preset_data', "TEXT DEFAULT ''");   // 教师改过的原理图（JSON）
+    this.ensureColumn('problems', 'preset_data', "TEXT DEFAULT ''");   // 教师改过的原理图（JSON，已发布对学生生效）
+    this.ensureColumn('problems', 'preset_draft', "TEXT DEFAULT ''");  // 教师保存但尚未发布的原理图草稿（学生不可见）
+    this.ensureColumn('problems', 'starter_draft', "TEXT DEFAULT ''"); // 教师保存但尚未发布的起始代码草稿（学生不可见）
     this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
     // 是否对学生发布：默认全部发布（1），教师可在题目详情里逐个关闭
@@ -460,12 +462,14 @@ export class DB {
     const row = this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
     if (!row) return null;
     const starter = patch.starter != null ? String(patch.starter) : row.starter;
+    const starterDraft = patch.starterDraft != null ? String(patch.starterDraft) : (row.starter_draft || '');
     const presetData = patch.presetData != null ? String(patch.presetData) : (row.preset_data || '');
+    const presetDraft = patch.presetDraft != null ? String(patch.presetDraft) : (row.preset_draft || '');
     const preset = patch.preset != null ? String(patch.preset) : row.preset;
     const published = patch.published != null ? (patch.published ? 1 : 0) : (row.published ?? 1);
     const showPreset = patch.showPreset != null ? (patch.showPreset ? 1 : 0) : (row.show_preset ?? 1);
-    this.sql.prepare(`UPDATE problems SET starter=?, preset_data=?, preset=?, published=?, show_preset=?, edited=1, updated_at=? WHERE id=?`)
-      .run(starter, presetData, preset, published, showPreset, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+    this.sql.prepare(`UPDATE problems SET starter=?, starter_draft=?, preset_data=?, preset_draft=?, preset=?, published=?, show_preset=?, edited=1, updated_at=? WHERE id=?`)
+      .run(starter, starterDraft, presetData, presetDraft, preset, published, showPreset, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
     return this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
   }
 

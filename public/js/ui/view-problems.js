@@ -134,10 +134,14 @@ function selectProblem(id) {
       </div>
       <div class="row wrap" style="gap:8px;margin-top:6px">
         <button class="btn sm ghost" id="pdResetContent">恢复默认预设</button>
+        ${((p.presetDraft && p.presetDraft.trim()) || (p.starterDraft && p.starterDraft.trim())) ? `
+          <span class="tag warn">有未发布的草稿</span>
+          <button class="btn sm primary" id="pdPublishDraft">发布草稿给学生</button>
+          <button class="btn sm ghost" id="pdDiscardDraft">丢弃草稿</button>` : ''}
       </div>
       <p class="small muted" style="margin:6px 0 0">
-        改预设请到「代码 IDE」或「原理图」页：改完工具栏会出现
-        <b>保存为预设代码</b> / <b>保存为预设原理图</b> 按钮，点它即可发布给学生。
+        改预设请到「代码 IDE」或「原理图」页：改完工具栏的
+        <b>保存为预设代码</b> / <b>保存为预设原理图</b> 可选「只保存草稿」（学生看不到）或「保存并发布」（立即生效）。有草稿时可在上方一键发布或丢弃。
       </p>
     </div>` : ''}
   `;
@@ -357,6 +361,35 @@ async function onDetailClick(e) {
     return;
   }
   if (t.id === 'pdResetContent') { resetContent(p); }
+  if (t.id === 'pdPublishDraft') {
+    const parts = [];
+    if ((p.presetDraft || '').trim()) parts.push('原理图');
+    if ((p.starterDraft || '').trim()) parts.push('起始代码');
+    confirmBox('发布草稿', `把「${p.title}」的${parts.join('、')}草稿发布给学生？发布后学生载入该实验即看到草稿版本。`, '发布')
+      .then(async (ok) => {
+        if (!ok) return;
+        try {
+          const r = await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body: { publishDraft: true } });
+          p.presetData = r.presetData ?? p.presetData; p.presetDraft = r.presetDraft || '';
+          p.starter = r.starter ?? p.starter; p.starterDraft = r.starterDraft || '';
+          toast('草稿已发布，学生端下次载入即生效', 'ok', 5000);
+          selectProblem(p.id);
+        } catch (e) { toast('发布失败：' + e.message, 'err'); }
+      });
+    return;
+  }
+  if (t.id === 'pdDiscardDraft') {
+    confirmBox('丢弃草稿', `丢弃「${p.title}」的未发布草稿？已发布给学生的内容不受影响。`, '丢弃')
+      .then(async (ok) => {
+        if (!ok) return;
+        try {
+          await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/reset', { method: 'POST', body: { what: 'draft' } });
+          p.presetDraft = ''; p.starterDraft = '';
+          toast('草稿已丢弃', 'ok'); selectProblem(p.id);
+        } catch (e) { toast('操作失败：' + e.message, 'err'); }
+      });
+    return;
+  }
 }
 
 function isTeacher() { return state.user && state.user.role === 'teacher'; }

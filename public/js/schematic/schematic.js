@@ -2256,6 +2256,15 @@ function place(sch, type, x, y, props) {
   if (props) Object.assign(p.props, props);
   return p;
 }
+/**
+ * 在 (x,y) 放一个接线端子（网络标号），用一小段导线把它接到 (part,pinName) 引脚，
+ * 并把端子名设为 text。同名端子在网表里电气相连，可替代元件之间的长距离交叉导线。
+ */
+function netTerminal(sch, part, pinName, x, y, text) {
+  const t = place(sch, 'terminal', x, y, { text });
+  wire(sch, part, pinName, t, 'T');
+  return t;
+}
 function wire(sch, a, ap, b, bp) {
   const A = sch.parts.find(p => p.id === a.id), B = sch.parts.find(p => p.id === b.id);
   const ia = A.def.pins.findIndex(x => x.name === ap), ib = B.def.pins.findIndex(x => x.name === bp);
@@ -2467,13 +2476,23 @@ export const PRESETS = {
     /* ---- DAC0832：P2 口经上拉排阻接 DI0~DI7 ----
      * 必须用 P2 口：起始代码用 `P2 = SIN_code[i]` 输出波形，题目说明也写
      * "P2.0~P2.7 接 DAC0832 的 DI0~DI7"，参考图标注 P20~P27。
-     * 旧版误用 P0 口接 DAC，导致图与代码/题目不一致、仿真不出波形。 ---- */
-    const rn = place(s, 'resistor_net', 42, 4, { text: '10k×8' });
-    const vccPull = place(s, 'vcc', 45, -6);
+     * 旧版误用 P0 口接 DAC，导致图与代码/题目不一致、仿真不出波形。
+     *
+     * 连线方式按用户要求改用**接线端子（网络标号）**，不再画 MCU→排阻的
+     * 8 根长交叉导线：每条 P2.x 网络放两个同名端子，一个接单片机 P2.x、
+     * 一个接排阻对应分路；同名端子在网表里相连。参考图的 P20~P27 正是这种
+     * 网络标号，平台口径写作 P2.0~P2.7。 ---- */
+    const rn = place(s, 'resistor_net', 44, 3, { text: '10k×8' });
+    const vccPull = place(s, 'vcc', 47, -6);
     wire(s, rn, 'COM', vccPull, 'VCC');
-    const dac = place(s, 'dac0832', 50, 4);
+    const dac = place(s, 'dac0832', 54, 4);
     for (let i = 0; i < 8; i++) {
-      wire(s, u, 'P2.' + i, rn, 'R' + (i + 1));
+      const netName = 'P2.' + i;
+      // 单片机侧端子：放在 MCU 右边界外 x=43（MCU 占 30~42），按 2 格间距排开避免端子相撞
+      netTerminal(s, u, 'P2.' + i, 43, 20 + i * 2, netName);
+      // 排阻侧端子：排在排阻正下方一列（排阻占 y=3~11），同样 2 格间距
+      netTerminal(s, rn, 'R' + (i + 1), 45, 12 + i * 2, netName);
+      // 排阻分路 → DAC DIx 保持短连线
       wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
     }
 

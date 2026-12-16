@@ -4,7 +4,7 @@
  *       → 拖动移动 → 旋转/删除/撤销；实时网表与接线诊断。
  */
 import {
-  $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim
+  $, $$, el, api, state, toast, bus, esc, modal, closeModal, confirmBox, promptBox, setView, bindCircuit, ensureSim, choosePresetSaveMode
 } from './core.js';
 import { DEVICE_DEFS, CATEGORIES, devicePortNames, PIN_ROLE_LABEL } from '../core/circuit.js';
 import { tapKey } from './key-press.js';
@@ -247,22 +247,23 @@ async function savePresetEdit(fromToolbar = false) {
   if (!pid || !p) return toast('这是独立画布/题库图，没有关联实验。要给学生用：请到「题库」对该条目点「发布为实验」；或在「实验题目」选中实验并载入预设后再保存。', 'warn', 6000);
   if (!sch.parts.length) return toast('画布是空的，没有可保存的内容', 'warn');
   if (!fromToolbar && !presetEdit) return;
-  const ok = await confirmBox(
-    '保存为预设原理图',
-    `将把当前画布保存为「${p.title}」的预设原理图。\n\n保存后学生载入该实验时立即使用这一版，学生端会跟着更新。确定保存吗？`,
-    '保存并发布'
-  );
-  if (!ok) return;
+  const mode = await choosePresetSaveMode('保存为预设原理图', `当前画布将保存到「${p.title}」。请选择保存方式：`);
+  if (!mode) return;
   try {
+    const json = JSON.stringify(sch.toJSON());
+    const body = mode === 'draft' ? { presetDraft: json } : { presetData: json };
     const r = await api('/api/teacher/problems/' + encodeURIComponent(pid) + '/content', {
-      method: 'POST', body: { presetData: JSON.stringify(sch.toJSON()) }
+      method: 'POST', body
     });
     p.presetData = r.presetData || '';
+    p.presetDraft = r.presetDraft || '';
     p.edited = true;
     p.updatedAt = r.updatedAt || '';
     markPresetBaseline();
-    toast('已保存：学生端载入该实验时将看到这一版原理图', 'ok', 5000);
-    exitPresetEdit(false);
+    toast(mode === 'draft'
+      ? '已保存为草稿（仅教师可见），准备好后可再点「保存并发布」或到题目详情发布草稿'
+      : '已保存并发布：学生端载入该实验时将看到这一版原理图', 'ok', 5500);
+    if (mode === 'publish') exitPresetEdit(false);
   } catch (e) {
     toast('保存失败：' + e.message, 'err');
   }

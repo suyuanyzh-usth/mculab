@@ -329,6 +329,22 @@ export function confirmBox(title, text, okLabel = '确定') {
     ]);
   });
 }
+/** 保存预设时三选一：'draft'（只存草稿，学生看不到）/ 'publish'（保存并发布）/ null（取消） */
+export function choosePresetSaveMode(title, desc) {
+  return new Promise((resolve) => {
+    const done = (v) => { closeModal(); resolve(v); };
+    modal(title, `
+      <p style="margin:0 0 12px">${esc(desc)}</p>
+      <div class="small muted" style="line-height:1.7;margin-bottom:6px">
+        <b>只保存草稿</b>：仅教师可见，学生端仍用已发布的旧版，方便先慢慢改。<br>
+        <b>保存并发布</b>：学生下次载入该实验立即看到这一版。
+      </div>`, [
+      { label: '取消', onClick: () => done(null) },
+      { label: '只保存草稿', onClick: () => done('draft') },
+      { label: '保存并发布', primary: true, onClick: () => done('publish') }
+    ]);
+  });
+}
 export function promptBox(title, fields) {
   return new Promise((resolve) => {
     const wrap = el('div');
