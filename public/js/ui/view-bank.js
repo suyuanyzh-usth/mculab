@@ -5,7 +5,7 @@
  * （PRESETS 键名）。学生端没有这个视图，也没有对应接口；后续"发布实验 / 开放题"
  * 会从这里调用条目（届时再选择是否公布原理图与代码）。
  */
-import { $, api, toast, modal, confirmBox, esc, el, setView, state } from './core.js';
+import { $, api, toast, modal, confirmBox, esc, el, setView, state, bus } from './core.js';
 import { PRESETS } from '../schematic/schematic.js';
 
 let items = [];
@@ -70,14 +70,23 @@ function viewItem(it) {
   } else {
     schHtml = '<p class="small muted">（该条目暂无原理图）</p>';
   }
+  const hasCode = !!(it.starter && it.starter.trim());
   modal(it.title, `
     <div class="bank-view"><b>题目说明</b><pre>${esc(it.statement || '（无）')}</pre>
     <b>起始代码</b><pre>${esc(it.starter || '（无）')}</pre>
+    ${hasCode ? '<button class="btn sm" id="bkOpenCode">在代码 IDE 中打开/编辑这段代码</button>' : ''}
     <b>原理图</b>${schHtml}</div>`);
   const b1 = $('#bkOpenDrawn');
   if (b1) b1.addEventListener('click', () => openDrawnInEditor(it));
   const b2 = $('#bkOpenSch');
   if (b2) b2.addEventListener('click', () => openInEditor(it));
+  const b3 = $('#bkOpenCode');
+  if (b3) b3.addEventListener('click', () => {
+    // 题库条目还不是正式实验：用 bank_ 前缀标记来源，代码照常载入 IDE 编辑
+    setView('ide');
+    bus.emit('ide-load-code', { code: it.starter || '', problemId: 'bank_' + it.id, filename: (it.id || 'main') + '.c' });
+    toast('已载入题库代码，可在 IDE 修改后用「保存到题库」回写', 'ok');
+  });
 }
 
 /** 手绘原理图的人类可读摘要（元件/导线数量），避免把整段 JSON 铺满对话框 */
@@ -121,8 +130,15 @@ function publishDialog(it) {
     }
     const targets = problems.filter(p => p.id !== 'bk_' + it.id)
     .map(p => `<option value="${esc(p.id)}">${esc(p.title)}${p.published === false ? '（当前未发布）' : ''}</option>`).join('');
+  // 让教师一眼看清这条会带什么给学生，避免"我画的图呢？代码呢？"的困惑
+  const hasDrawn = !!(it.schematic_data && it.schematic_data.trim());
+  const carryHtml = [
+    hasDrawn ? `✅ 手绘原理图（${schBrief(it.schematic_data).replace(/\n/g, '，')}）` : '⚠️ 无手绘原理图（学生打开原理图会是空白）',
+    (it.starter && it.starter.trim()) ? `✅ 起始代码（${it.starter.length} 字节）` : '⚠️ 无起始代码'
+  ].join('<br>');
   modal('发布为实验', `
-    <p class="small muted" style="margin:0 0 8px">题库条目「${esc(it.title)}」将以实验形式出现在学生题目列表中。</p>
+    <p class="small muted" style="margin:0 0 8px">题库条目「${esc(it.title)}」将以实验形式出现在学生题目列表中。学生将得到：</p>
+    <div class="small" style="margin:0 0 12px;padding:8px 10px;background:var(--surface-2,#f4f6fa);border-radius:6px;line-height:1.7">${carryHtml}</div>
     <label class="fld chk"><input type="radio" name="bkMode" value="new" checked> 新增为实验（排在题目列表末尾）</label>
     <label class="fld chk"><input type="radio" name="bkMode" value="replace"> 替换已有实验（目标对学生隐藏，新实验占用其位置；可随时重新发布目标实验恢复）</label>
     <label class="fld" id="bkTargetWrap" style="display:none">选择要替换的实验
@@ -140,7 +156,13 @@ function publishDialog(it) {
           });
           toast(mode === 'replace'
             ? '已替换：原实验对学生隐藏，新实验已占用其位置'
-            : '已新增为实验，学生题目列表可见', 'ok');
+            : '已新增为实验，学生题目列表可见', 'ok', 5000);
+          // 刷新全局实验列表：否则 IDE 的「选择实验项目」下拉仍是旧的，
+          // 教师会以为"发布了却拿不到"。新实验出现后可直接从下拉选到。
+          try {
+            const pr = await api('/api/problems');
+            state.problems = pr.problems || [];
+          } catch { }
           await load();
           return true;
         } catch (e) { toast(e.message, 'err'); return false; }

@@ -134,7 +134,13 @@ export function init() {
   bus.on('ide-load-code', ({ code, problemId, filename }) => {
     state.pendingProblem = problemId;
     const p = state.problems.find(x => x.id === problemId) || null;
+    /*
+     * 题库条目（problemId 以 bank_ 开头）不是正式实验，必须清空 openedProblem /
+     * state.problem，否则"保存为预设代码"会把题库代码误存到上一个选中的实验。
+     * 题库代码的回写走「保存到题库」按钮，不走预设代码。
+     */
     if (p) { openedProblem = p; state.problem = p; }
+    else if (String(problemId || '').startsWith('bank_')) { openedProblem = null; state.problem = null; }
     applyCode(code, filename || ((problemId || 'main') + '.c'), p);
   });
   bus.on('compile-request', doCompile);

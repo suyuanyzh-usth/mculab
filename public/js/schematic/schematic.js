@@ -92,6 +92,12 @@ export class Wire {
     this.vertices = vertices;
     this.color = color || '#1a7f37';
     this.bus = false;
+    /*
+     * locked：锁定的导线不参与"移动元件时的自动重布/端点重绑"。
+     * 常见用途：电源线、跳线画好后希望固定，移动别的元件时它纹丝不动。
+     * 用户可在选中导线后手动锁定/解锁。
+     */
+    this.locked = false;
   }
   get a() { return this.vertices[0]; }
   get b() { return this.vertices[this.vertices.length - 1]; }
@@ -348,6 +354,8 @@ export class Schematic {
      * 长线绕一下的代价低，留到最后找空位。这能明显减少互相压线。
      */
     const todo = this.wires.filter(w => {
+      // 锁定的导线绝不自动重布（用户希望它固定在原地）
+      if (w.locked) return false;
       const a = w.vertices[0], b = w.vertices[w.vertices.length - 1];
       if (!a || !b) return false;
       if (all) return true;
@@ -693,6 +701,8 @@ export class Schematic {
   rebindWireEndpoints(movedIds) {
     const ids = movedIds instanceof Set ? movedIds : new Set(movedIds || []);
     for (const w of this.wires) {
+      // 锁定的导线：移动元件时端点也不跟随，整根线保持原位
+      if (w.locked) continue;
       for (const v of w.vertices) {
         if (v.comp && ids.has(v.comp)) {
           const part = this.parts.find(p => p.id === v.comp);
@@ -1044,7 +1054,7 @@ export class Schematic {
     return {
       version: 2,
       parts: this.parts.map(p => ({ id: p.id, type: p.type, x: p.x, y: p.y, rot: p.rot, mirror: p.mirror, props: p.props })),
-      wires: this.wires.map(w => ({ id: w.id, color: w.color, vertices: w.vertices })),
+      wires: this.wires.map(w => ({ id: w.id, color: w.color, locked: !!w.locked, vertices: w.vertices })),
       junctions: this.junctions.map(j => ({ id: j.id, x: j.x, y: j.y }))
     };
   }
@@ -1057,7 +1067,7 @@ export class Schematic {
       this.parts.push(p);
     }
     for (const q of j.wires || []) {
-      const w = new Wire(q.vertices, q.color); w.id = q.id;
+      const w = new Wire(q.vertices, q.color); w.id = q.id; w.locked = !!q.locked;
       this.wires.push(w);
     }
     for (const q of j.junctions || []) this.junctions.push({ id: q.id, x: q.x, y: q.y });
@@ -2116,8 +2126,10 @@ export function renderSchematic(sch, sim, opts = {}) {
     // 透明加粗热区：细线（2.4px）几乎点不中，这是"导线选不中/删不掉"的主因之一
     wires += `<polyline points="${pts}" fill="none" stroke="rgba(0,0,0,0)" stroke-width="14"
       stroke-linejoin="round" stroke-linecap="round" data-wire="${w.id}" style="cursor:move"/>`;
+    // 锁定导线用虚线描边标识（一眼看出它不会被元件拖动带乱）
     wires += `<polyline points="${pts}" fill="none" stroke="${sel ? '#1a73e8' : (crossWarnOn && w.crossings ? '#e8710a' : w.color)}"
-      stroke-width="${sel ? 3.4 : 2.4}" stroke-linejoin="round" stroke-linecap="round" data-wire="${w.id}" pointer-events="none"/>`;
+      stroke-width="${sel ? 3.4 : 2.4}" stroke-linejoin="round" stroke-linecap="round"
+      ${w.locked ? 'stroke-dasharray="7 4"' : ''} data-wire="${w.id}" pointer-events="none"/>`;
     // 选中导线后给顶点手柄，可拖动拐点（手绘折线的基本操作）
     if (sel) {
       w.vertices.forEach((v, i) => {

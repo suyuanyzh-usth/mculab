@@ -174,7 +174,7 @@ export function init() {
        * 学生提交里存的导线是纯数据。这里必须还原成 Wire 实例并走一遍
        * 正交归一化，否则看别人画的老图时会把当年的斜线原样显示出来。
        */
-      sch.wires = (data.wires || []).map(w => new Wire((w.vertices || []).slice()));
+      sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
       sch.sel.clear(); sch.pendingWire = null;
       for (const w of sch.wires) sch.normalizeWire(w);
       sch.refresh();
@@ -224,7 +224,7 @@ function loadPresetData(raw) {
       if (d.props) part.props = { ...part.props, ...d.props };
       sch.parts.push(part);
     }
-    sch.wires = (data.wires || []).map(w => new Wire((w.vertices || []).slice()));
+    sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
     sch.sel.clear(); sch.pendingWire = null;
     for (const w of sch.wires) { try { sch.normalizeWire(w); } catch { /* 单根线整理失败不影响整图 */ } }
     sch.refresh(); render(); fitView(); bindCircuit(sch);
@@ -607,13 +607,33 @@ const CTX_ITEMS = [
 ];
 let ctxMenuEl = null;
 function hideCtxMenu() { if (ctxMenuEl) ctxMenuEl.classList.add('hidden'); }
-function showCtxMenu(evt, gx, gy) {
+function showCtxMenu(evt, gx, gy, wireId) {
   if (!ctxMenuEl) {
     ctxMenuEl = el('div', { class: 'ctx-menu hidden', id: 'schCtxMenu' });
     $('#canvasWrap').append(ctxMenuEl);
     ctxMenuEl.addEventListener('contextmenu', e => e.preventDefault());
   }
   ctxMenuEl.innerHTML = '';
+  // 右键点在导线上：优先给「锁定/解锁」入口，方便固定电源线/跳线不被元件拖动带乱
+  if (wireId) {
+    const w = sch.wires.find(x => x.id === wireId);
+    if (w) {
+      const lockBtn = el('button', { class: 'ctx-menu-item', type: 'button' }, [
+        el('span', { class: 'ctx-menu-ico', text: w.locked ? '🔓' : '🔒' }),
+        el('span', { text: w.locked ? '解锁此导线（恢复自动跟随）' : '锁定此导线（移动元件时不动）' })
+      ]);
+      lockBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideCtxMenu();
+        w.locked = !w.locked;
+        pushHistory();
+        render();
+        setStatus(w.locked ? '导线已锁定：移动元件时保持不动' : '导线已解锁：恢复自动跟随', 'ok');
+      });
+      ctxMenuEl.append(el('div', { class: 'ctx-menu-title', text: '导线操作' }), lockBtn,
+        el('div', { class: 'ctx-menu-sep' }));
+    }
+  }
   ctxMenuEl.append(el('div', { class: 'ctx-menu-title', text: '放置器件到此处' }));
   for (const it of CTX_ITEMS) {
     if (it.sep) { ctxMenuEl.append(el('div', { class: 'ctx-menu-sep' })); continue; }
@@ -837,7 +857,10 @@ function bindCanvas() {
       return;
     }
     const { gx, gy } = toGrid(e);
-    showCtxMenu(e, gx, gy);
+    // 命中导线（从事件目标向上找），用于提供「锁定导线」入口
+    let n = e.target, wireId;
+    while (n && n !== svg) { if (n.dataset && n.dataset.wire) { wireId = n.dataset.wire; break; } n = n.parentNode; }
+    showCtxMenu(e, gx, gy, wireId);
   });
   // 画布上任意左键按下/滚轮先收起菜单，避免它"粘"在屏幕上
   $('#canvasWrap').addEventListener('pointerdown', (e) => {

@@ -17,6 +17,7 @@ const suites = [
   ['invite.test.mjs', '教师注册与邀请码'],
   ['grade.test.mjs', '实验任务过程记录与成绩册'],
   ['kb-open.test.mjs', '知识库检索与开放性命题'],
+  ['bank-publish.test.mjs', '题库发布为实验携带手绘原理图'],
   ['network.test.mjs', '网络适应性（gzip/304/PWA/反代感知）']
 ];
 

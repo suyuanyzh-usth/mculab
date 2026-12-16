@@ -2966,11 +2966,19 @@ route('POST', '/api/settings/platform', async (req, res) => {
     const mode = b.mode === 'replace' ? 'replace' : 'new';
     const showPreset = b.showPreset === false ? 0 : 1;
     const pid = 'bk_' + item.id;
+    /*
+     * 关键：题库条目的手绘原理图存在 bank_items.schematic_data，必须一并写进
+     * problems.preset_data。否则用「手绘图 + 无内置 preset 键」发布的实验，
+     * 学生端 circuit-load-preset 既拿不到 presetData、又没有 PRESETS[preset]，
+     * 打开就是空白画布——这正是"我画的图学生拿不到"的根因。
+     * 发布逻辑本身带 edited=1，不会被 seed 的 PROBLEMS 覆盖。
+     */
+    const presetData = item.schematic_data || '';
     const upsert = db.sql.prepare(`INSERT INTO problems
-      (id,title,chapter,difficulty,statement,starter,tests,preset,published,show_preset,edited,order_no,updated_at)
-      VALUES (?,?,?,?,?,?,'[]',?,1,?,1,?,datetime('now','localtime'))
+      (id,title,chapter,difficulty,statement,starter,tests,preset,preset_data,published,show_preset,edited,order_no,updated_at)
+      VALUES (?,?,?,?,?,?,'[]',?,?,1,?,1,?,datetime('now','localtime'))
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, chapter=excluded.chapter, difficulty=excluded.difficulty,
-        statement=excluded.statement, starter=excluded.starter, preset=excluded.preset,
+        statement=excluded.statement, starter=excluded.starter, preset=excluded.preset, preset_data=excluded.preset_data,
         published=1, show_preset=excluded.show_preset, edited=1, order_no=excluded.order_no,
         updated_at=datetime('now','localtime')`);
     if (mode === 'replace') {
@@ -2980,13 +2988,13 @@ route('POST', '/api/settings/platform', async (req, res) => {
       if (t.id === pid) return sendJSON(res, 400, { error: '该实验本就来自此题库条目，请用"新增"刷新' });
       db.sql.prepare("UPDATE problems SET published=0, updated_at=datetime('now','localtime') WHERE id=?").run(target);
       upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
-        item.starter || '', item.preset || '', showPreset, t.order_no);
+        item.starter || '', item.preset || '', presetData, showPreset, t.order_no);
       db.logEvent(u.id, 'bank_publish', { id: item.id, mode, target });
       sendJSON(res, 200, { ok: true, problemId: pid, mode, replaced: target });
     } else {
       const maxNo = db.sql.prepare('SELECT COALESCE(MAX(order_no),0) m FROM problems').get().m;
       upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
-        item.starter || '', item.preset || '', showPreset, maxNo + 1);
+        item.starter || '', item.preset || '', presetData, showPreset, maxNo + 1);
       db.logEvent(u.id, 'bank_publish', { id: item.id, mode: 'new' });
       sendJSON(res, 200, { ok: true, problemId: pid, mode: 'new' });
     }

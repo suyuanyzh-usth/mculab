@@ -35,7 +35,7 @@ export function schematicFromJson(json) {
     if (d.props) p.props = { ...p.props, ...d.props };
     return p;
   });
-  sch.wires = (data.wires || []).map(w => new Wire((w.vertices || []).slice()));
+  sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
   return sch;
 }
 
