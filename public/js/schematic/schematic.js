@@ -914,6 +914,40 @@ export class Schematic {
     return wire;
   }
 
+  /**
+   * 把一个引脚用一段导线接到图上的某个点（导线中段 / 自由汇合点）。
+   * 与 connectPin 的区别：终点不绑引脚，而是停在 (gx,gy) 这个自由点上，
+   * 配合放在该点的接线结点，把本导线与经过该点的目标导线并为同一网络。
+   * 这正是"连线时点击另一条导线拾取交叉点"的正确实现——旧代码错误地把
+   * 起点接到了目标导线的首引脚，导致只在目标线上留下一个结点、线却没接过去。
+   */
+  connectPinToPoint(from, gx, gy) {
+    const a = { comp: from.comp, pin: from.pin, x: from.gx, y: from.gy };
+    const verts = [{ ...a }];
+    // 正交折线：与预览一致（先横后竖），保证"看到的"就是"连上的"
+    if (a.x !== gx && a.y !== gy) verts.push({ x: gx, y: a.y });
+    verts.push({ x: gx, y: gy });
+    const wire = new Wire(verts);
+    wire.vertices[0] = a;               // 端点绑住起点引脚
+    this.wires.push(wire);
+    this.refresh(); this.changed();
+    return wire;
+  }
+
+  /** 求点 (gx,gy) 在导线 w 上的精确投影点（正交线段），用于把拾取点吸附到导线上 */
+  projectOnWire(w, gx, gy) {
+    let best = null, bestD = Infinity;
+    for (const s of (w.segments ? w.segments() : [])) {
+      let px = gx, py = gy;
+      if (s.y1 === s.y2) px = Math.max(Math.min(s.x1, s.x2), Math.min(Math.max(s.x1, s.x2), gx)), py = s.y1;
+      else if (s.x1 === s.x2) py = Math.max(Math.min(s.y1, s.y2), Math.min(Math.max(s.y1, s.y2), gy)), px = s.x1;
+      else continue;
+      const d = Math.abs(px - gx) + Math.abs(py - gy);
+      if (d < bestD) { bestD = d; best = { x: px, y: py }; }
+    }
+    return best;
+  }
+
   /* ---------------------------------------------------- 网表 */
   refresh() {
     /*
@@ -2140,16 +2174,15 @@ export function renderSchematic(sch, sim, opts = {}) {
       });
     }
   }
-  // 连接节点（T 型交点画实心圆）
-  let dots = '';
-  const deg = new Map();
-  for (const w of sch.wires) for (const v of w.vertices) {
-    if (!v.comp) { const k = v.x + ',' + v.y; deg.set(k, (deg.get(k) || 0) + 1); }
-  }
-  for (const [k, n] of deg) if (n >= 2) {
-    const [x, y] = k.split(',').map(Number);
-    dots += `<circle cx="${g2p(x)}" cy="${g2p(y)}" r="3.2" fill="#1a7f37"/>`;
-  }
+  /*
+   * 不再给"自由端点恰好重合"画绿色实心点。
+   * 旧逻辑只要两个自由顶点落在同一格点就画绿点，暗示"这里相连"；但本项目的
+   * 电气语义是端点重合≠相连（必须显式放接线结点），且网表并未合并它们。
+   * 于是移动元件让两条线端点挨到一起时，就冒出一个"看起来连了其实没连"的
+   * 绿点，与真正表示相连的黑色接线结点混淆。真实连接一律由 junction(黑圆点)
+   * 或导线绑在同一引脚体现，这里不再画任何自动 T 点。
+   */
+  const dots = '';
   /* 接线结点：实心圆点画在导线之上，表示交叉处相连 */
   let junctionSvg = '';
   for (const j of sch.junctions) {

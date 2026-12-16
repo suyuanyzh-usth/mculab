@@ -244,7 +244,7 @@ function loadPresetData(raw) {
 async function savePresetEdit(fromToolbar = false) {
   const pid = presetEdit?.problemId || state.circuitProblem || state.problem?.id || '';
   const p = (state.problems || []).find(x => x.id === pid);
-  if (!pid || !p) return toast('请先在「实验题目」里选一个实验，再保存预设原理图', 'warn');
+  if (!pid || !p) return toast('这是独立画布/题库图，没有关联实验。要给学生用：请到「题库」对该条目点「发布为实验」；或在「实验题目」选中实验并载入预设后再保存。', 'warn', 6000);
   if (!sch.parts.length) return toast('画布是空的，没有可保存的内容', 'warn');
   if (!fromToolbar && !presetEdit) return;
   const ok = await confirmBox(
@@ -989,19 +989,24 @@ function bindCanvas() {
       }
       const A = sch.parts.find(x => x.id === sch.pendingWire.comp);
       if (!A) { sch.pendingWire = null; return; }
-      // 在点击处放一个结点，再把起点引脚用导线连到该结点所在的导线
-      const j = sch.addJunction(gx, gy);
+      const other = sch.wires.find(x => x.id === wireId);
+      if (!other) { sch.pendingWire = null; return; }
+      /*
+       * 正确接法（修旧 bug）：
+       *   1) 把点击点吸附到目标导线上的精确格点；
+       *   2) 在该点放接线结点；
+       *   3) 从起点引脚画一段导线**到这个点**（终点是落在目标导线上的自由端点）。
+       * 网表靠"两条导线经过同一结点"把两段并为同一网络。
+       * 旧代码错在把起点接到了目标导线的首引脚 other.a —— 于是线跑到导线另一头、
+       * 点击处只剩一个孤零零的结点，看起来"只放结点不接线"。
+       */
+      const proj = sch.projectOnWire(other, gx, gy) || { x: gx, y: gy };
+      const j = sch.addJunction(proj.x, proj.y);
       if (j) {
-        // 结点本身不占元件位：网表靠"多条导线经过同一接点"合并。
-        // 这里把起点引脚做成一段导线接到被点中导线的首引脚，接点负责把两段并为同一网络。
         const ga = A.pinGrid(sch.pendingWire.pin);
-        const other = sch.wires.find(x => x.id === wireId);
-        if (other && other.a && other.a.comp) {
-          sch.connectPin({ comp: A.id, pin: sch.pendingWire.pin, gx: ga.x, gy: ga.y },
-                         { comp: other.a.comp, pin: other.a.pin, gx: other.a.gx, gy: other.a.gy });
-          pushHistory();
-          setStatus('已把引脚接到导线交叉点（该处已放接线结点）', 'ok');
-        }
+        sch.connectPinToPoint({ comp: A.id, pin: sch.pendingWire.pin, gx: ga.x, gy: ga.y }, proj.x, proj.y);
+        pushHistory();
+        setStatus('已把引脚接到导线交叉点（线已连上，该处放了接线结点）', 'ok');
       }
       sch.pendingWire = null; clearWirePreview(); render();
       return;
@@ -1326,12 +1331,19 @@ function updatePresetSchButton() {
   if (!btn) return;
   const isTeacher = state.user?.role === 'teacher';
   const pid = presetEdit?.problemId || state.circuitProblem || state.problem?.id || '';
-  const changed = sch && sch.parts.length > 0 && presetBaseline && snapshotSch() !== presetBaseline;
-  const show = isTeacher && !!pid && changed;
-  btn.classList.toggle('hidden', !show);
-  if (show) {
+  /*
+   * 教师身份下按钮**常显**（以前要 baseline+改动+关联实验三者齐才出现，
+   * 教师从题库打开图或没载入预设时看不到，误以为"保存预设被删了"）。
+   * 条件不足时弱化样式、改标题说明原因，点击时由 savePresetEdit 给明确引导。
+   */
+  btn.classList.toggle('hidden', !isTeacher);
+  const ready = !!pid && !!(sch && sch.parts.length);
+  btn.classList.toggle('ghost', !ready);
+  if (ready) {
     const p = (state.problems || []).find(x => x.id === pid);
     btn.title = `把当前画布保存为「${p?.title || pid}」的预设原理图`;
+  } else {
+    btn.title = '请先从「实验题目」选中实验并载入预设电路，或点「对应原理图」进入后再保存';
   }
 }
 

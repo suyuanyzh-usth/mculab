@@ -245,14 +245,21 @@ function updatePresetButton() {
   if (!btn) return;
   const p = openedProblem || state.problem;
   const isTeacher = state.user?.role === 'teacher';
-  const show = isTeacher && !!p && !!PROJ && state.dirty;
-  btn.classList.toggle('hidden', !show);
-  if (show) btn.title = `把当前代码保存为「${p.title}」的预设起始代码`;
+  /*
+   * 教师身份下按钮**常显**（以前 dirty 才出现，导致教师以为"保存预设被删了"）。
+   * 没选中实验 / 没改动时不隐藏，而是弱化样式，点击时给明确引导。
+   */
+  btn.classList.toggle('hidden', !isTeacher);
+  const ready = !!p && !!PROJ;
+  btn.classList.toggle('ghost', !ready);
+  btn.title = ready
+    ? `把当前代码保存为「${p.title}」的预设起始代码`
+    : '请先从上方「选择实验项目」选一个实验，再保存为预设代码';
 }
 
 async function saveAsPresetCode() {
   const p = openedProblem || state.problem;
-  if (!p) return toast('请先在右上角选择实验项目', 'warn');
+  if (!p) return toast('这段代码没有关联实验。要给学生用：点「保存到题库」后再从题库「发布为实验」；或先在上方的实验项目里选一个实验。', 'warn', 6000);
   if (state.user?.role !== 'teacher') return;
   const main = PROJ.files.find(f => /\bmain\s*\(/.test(f.content || '')) || PROJ.files[PROJ.active];
   if (!main) return toast('工程里没有可保存的文件', 'warn');
