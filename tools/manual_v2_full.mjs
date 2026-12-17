@@ -18,7 +18,11 @@ function evalInterpolations(text, chapterNo) {
   let n = 0;
   return String(text)
     .replace(/\$\{img\('([^']+)',\s*'([^']*)'\)\}/g, (m, file, cap) => {
-      const fp = path.join(ROOT, file);
+      // 软著说明书用基础界面截图（无校徽），师生手册用真实界面：与 manual.mjs 同口径
+      const sub = process.env.MCULAB_MANUAL_IMAGES === 'soft' ? 'soft' : 'real';
+      const pick = file.replace(/^\.playwright-cli\//, `.playwright-cli/${sub}/`);
+      let fp = path.join(ROOT, pick);
+      if (!fs.existsSync(fp)) fp = path.join(ROOT, file);
       if (!fs.existsSync(fp)) return '';
       const b64 = fs.readFileSync(fp).toString('base64');
       n++;
@@ -94,9 +98,9 @@ const GROUPS = [
       { n: '4.7', t: '开放性命题', i: 18 },
       { n: '4.8', t: 'AI 知识库与联网搜索', i: 19 },
       { n: '4.9', t: '大模型设置与平台设置', i: 21, extra: 22 },
-      { n: '4.10', t: '界面外观', i: 25 },
-      { n: '4.11', t: '数据、安全与账户管理', i: 23 },
-      { n: '4.12', t: '题库条目管理', i: 30 }
+      // 软著说明书采用基础界面（无外观功能），故不收录"界面外观"一章
+      { n: '4.10', t: '数据、安全与账户管理', i: 23 },
+      { n: '4.11', t: '题库条目管理', i: 30 }
     ]
   },
   {

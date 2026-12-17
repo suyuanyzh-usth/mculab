@@ -46,7 +46,30 @@ const PRESETS = [
 
 let cfg = { bg: 'tech', custom: '', opacity: 55, blur: 2 };
 
+/**
+ * 基础模式（软著截图用）：URL 带 ?softcopy=1 时启用。
+ * 目的：软著说明书不能用学校专用界面（校徽背景），但又必须展示最新功能，
+ * 因此用同一份代码加开关，切到"无背景、隐藏外观入口"的基础界面。
+ * 关键：不带参数时行为完全不变——主平台的外观功能不受任何影响。
+ * 只改本页外观，不写 localStorage，不污染正常账号的外观设置。
+ */
+export function isSoftcopy() {
+  try { return new URLSearchParams(location.search).get('softcopy') === '1'; }
+  catch { return false; }
+}
+
 export function init() {
+  if (isSoftcopy()) {
+    // 基础界面：清掉背景层与面板背景，隐藏「外观」按钮，不读取也不写入本地外观设置
+    document.body.classList.add('softcopy');
+    const layer = $('#appBg');
+    if (layer) { layer.style.backgroundImage = ''; layer.style.opacity = '0'; }
+    document.body.style.removeProperty('--app-bg-url');
+    document.body.classList.remove('has-app-bg');
+    const btn = $('#btnAppearance');
+    if (btn) btn.hidden = true;
+    return;
+  }
   load();
   apply();
   const btn = $('#btnAppearance');

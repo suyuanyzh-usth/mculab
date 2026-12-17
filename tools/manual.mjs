@@ -13,9 +13,22 @@ import { archSvg, flowSvg } from './diagrams.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
+/**
+ * 手册插图有两套：真实界面（.playwright-cli/，给师生手册）与基础界面
+ * （.playwright-cli/soft/，给软著说明书，无校徽）。环境变量 MCULAB_MANUAL_IMAGES=soft
+ * 时优先取基础界面图；找不到则回退到默认目录，保证旧环境仍可用。
+ */
+function resolveImage(file) {
+  const sub = process.env.MCULAB_MANUAL_IMAGES === 'soft' ? 'soft' : 'real';
+  const pick = file.replace(/^\.playwright-cli\//, `.playwright-cli/${sub}/`);
+  const p = path.join(ROOT, pick);
+  // 新目录没有该图时回退到旧路径，兼容尚未重截的环境
+  return fs.existsSync(p) ? p : path.join(ROOT, file);
+}
+
 export function buildManualHtml({ name, version }) {
   const img = (file, cap) => {
-    const p = path.join(ROOT, file);
+    const p = resolveImage(file);
     if (!fs.existsSync(p)) return '';
     const b64 = fs.readFileSync(p).toString('base64');
     return `<figure><img src="data:image/png;base64,${b64}"><figcaption>${cap}</figcaption></figure>`;

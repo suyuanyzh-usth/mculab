@@ -19,6 +19,11 @@ import path from 'node:path';
  */
 import { execFileSync } from 'node:child_process';
 const ROOT_EARLY = path.resolve(import.meta.dirname, '..');
+/*
+ * 软著说明书统一用"基础界面"截图（无校徽、无外观功能），面向师生的手册用真实界面。
+ * 环境变量同时影响 extract 子进程（buildManualHtml）与本进程（manual_v2_full）。
+ */
+process.env.MCULAB_MANUAL_IMAGES = 'soft';
 execFileSync(process.execPath, [path.join(ROOT_EARLY, 'tools', 'extract_manual_blocks.mjs')], { cwd: ROOT_EARLY, stdio: 'inherit' });
 const { buildManualV2Full } = await import('./manual_v2_full.mjs');   // 按 6 大模块组织（软著口径）
 
