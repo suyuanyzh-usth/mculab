@@ -10,7 +10,7 @@
  *
  * 工程保存在 localStorage（按 实验id / scratch 分开），刷新页面不丢。
  */
-import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox, choosePresetSaveMode } from './core.js';
+import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox, choosePresetSaveMode, modal, closeModal } from './core.js';
 import { exportCodeZip, exportText } from './exports.js';
 
 let cm = null;
@@ -72,6 +72,8 @@ export function init() {
   });
   $('#btnLoadHexFile').addEventListener('click', () => $('#hexFileInput').click());
   const bZip = $('#btnExportZip');
+  const bMyProjects = $('#btnMyProjects');
+  if (bMyProjects) bMyProjects.addEventListener('click', showMyProjects);
   const bBankCode = $('#btnSaveToBankCode');
   if (bBankCode) bBankCode.addEventListener('click', async () => {
     const code = state.cm ? state.cm.getValue() : '';
@@ -173,12 +175,91 @@ export function show() {
   updatePresetButton();
 }
 
+/* ================================================================ 我的工程 */
+/** 列出本机浏览器存过的所有代码工程，可打开/导出/删除——解决"代码存哪了找不到" */
+function showMyProjects() {
+  const PREFIX = 'mculab.proj.';
+  const list = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(PREFIX)) continue;
+      let p = null; try { p = JSON.parse(localStorage.getItem(k) || 'null'); } catch { }
+      if (!p || !Array.isArray(p.files) || !p.files.length) continue;
+      list.push({ key: k, proj: p });
+    }
+  } catch { }
+  list.sort((a, b) => (b.proj.savedAt || 0) - (a.proj.savedAt || 0));
+
+  const fmtTime = (t) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '未知';
+  const rows = list.length ? list.map(({ key, proj }) => {
+    const pid = proj.problemId || '';
+    const prob = (state.problems || []).find(x => x.id === pid);
+    const label = pid ? (prob?.title || pid) : '自由练习（scratch）';
+    const bytes = proj.files.reduce((n, f) => n + (f.content || '').length, 0);
+    return `<div class="myproj-row" data-key="${esc(key)}" style="border:1px solid var(--border,#d7dce5);border-radius:8px;padding:9px 11px;margin-bottom:8px">
+      <div style="font-weight:600">${esc(proj.name || '未命名工程')}</div>
+      <div class="small muted" style="margin:3px 0 7px">${esc(label)} · ${proj.files.length} 个文件 · ${bytes} 字节 · 保存于 ${fmtTime(proj.savedAt)}</div>
+      <div class="row wrap" style="gap:6px">
+        <button class="btn sm primary" data-act="open">打开</button>
+        <button class="btn sm" data-act="export">导出 ZIP</button>
+        <button class="btn sm ghost" data-act="del">删除</button>
+      </div></div>`;
+  }).join('') : '<p class="muted">本机还没有保存过代码工程。在编辑器里写代码会自动存到这里。</p>';
+
+  modal('我的工程（本机保存的代码）', `
+    <p class="small muted" style="margin:0 0 10px;line-height:1.7">
+      代码自动保存在<b>本机浏览器</b>（按实验分开），不会上传服务器。换浏览器或清理浏览器数据会丢失；
+      重要代码请用「导出 ZIP」下载成文件，或点「保存到题库」存到服务器。
+    </p>
+    <div id="myProjList" style="max-height:52vh;overflow:auto">${rows}</div>`, [
+    { label: '关闭', onClick: () => closeModal() }
+  ]);
+
+  const box = $('#myProjList');
+  if (!box) return;
+  box.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const row = btn.closest('.myproj-row');
+    const key = row?.dataset.key;
+    if (!key) return;
+    let proj = null; try { proj = JSON.parse(localStorage.getItem(key) || 'null'); } catch { }
+    if (!proj) return toast('工程读取失败', 'err');
+    const act = btn.dataset.act;
+    if (act === 'open') {
+      PROJ = proj; PROJ.active = Math.min(PROJ.active || 0, PROJ.files.length - 1);
+      state.project = PROJ; state.files = PROJ.files;
+      const f = PROJ.files[PROJ.active];
+      cm.setValue(f ? f.content : ''); cm.clearHistory();
+      state.code = f ? f.content : ''; state.dirty = false;
+      // 同步右上角下拉选中对应实验（若有）
+      const p = (state.problems || []).find(x => x.id === PROJ.problemId);
+      if (p) { openedProblem = p; state.problem = p; }
+      showEmpty(false); updateFileLabel(); renderTree(); updatePresetButton(); fillProblemSelect();
+      closeModal();
+      toast('已打开工程：' + (PROJ.name || '未命名'), 'ok');
+    } else if (act === 'export') {
+      try {
+        exportCodeZip(proj.files.map(f => ({ name: f.name, content: f.content || '' })), proj.name || 'project');
+        toast('已导出 ' + proj.files.length + ' 个文件', 'ok');
+      } catch (err) { toast('导出失败：' + err.message, 'err'); }
+    } else if (act === 'del') {
+      const ok = await confirmBox('删除工程', `确定删除本机工程「${proj.name || '未命名'}」？此操作不可恢复（不影响已保存到题库/预设的内容）。`, '删除');
+      if (!ok) return;
+      localStorage.removeItem(key);
+      row.remove();
+      toast('已删除本机工程', 'ok');
+    }
+  });
+}
+
 /* ================================================================ 工程模型 */
 function newProject(name, files, problemId = null) {
   return {
     v: 2, name: name || '未命名工程', problemId: problemId || null,
     files: files && files.length ? files : [{ name: 'main.c', content: '' }],
-    active: 0
+    active: 0, savedAt: Date.now()
   };
 }
 
@@ -187,6 +268,8 @@ function lsKey() {
 }
 
 function saveProjLocal() {
+  if (!PROJ) return;
+  PROJ.savedAt = Date.now();
   try { localStorage.setItem(lsKey(), JSON.stringify(PROJ)); } catch { /* 容量满就放弃缓存 */ }
 }
 

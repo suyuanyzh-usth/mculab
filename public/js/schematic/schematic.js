@@ -1357,6 +1357,21 @@ function partTransform(rot, X, Y, LW, LH) {
   return '';
 }
 
+/**
+ * 把元件上一点（旋转前的画布绝对坐标）映射到旋转后的实际位置。
+ * 数学与 partTransform 严格一致，用于在旋转后的符号外侧放"水平不倒"的文字。
+ */
+function rotatedPoint(part, x, y) {
+  const X = g2p(part.x), Y = g2p(part.y);
+  const LW = g2p(part.def.w), LH = g2p(part.def.h);
+  switch (part.rot) {
+    case 90: return { x: X + LH - (y - Y), y: Y + (x - X) };
+    case 180: return { x: X + LW - (x - X), y: Y + LH - (y - Y) };
+    case 270: return { x: X + (y - Y), y: Y + LW - (x - X) };
+    default: return { x, y };
+  }
+}
+
 function pinDots(part, highlight = null) {
   let s = '';
   const def = part.def;
@@ -1521,6 +1536,7 @@ export function renderPart(part, sim, sch) {
       const stroke = '#a5272b';                 // Proteus 深红
       const fill = '#eef2f8';
       const label = part.props?.text || part.props?.name || 'K';  // 兼容旧图纸的 props.name
+      const lp = rotatedPoint(part, X + 24, Y + 43);   // 文字锚在旋转后的按钮下方，始终水平
       body = `
         <g ${rot}>
           <line x1="${lx}" y1="${cy}" x2="${a}" y2="${cy}" stroke="${stroke}" stroke-width="2.2"/>
@@ -1529,8 +1545,8 @@ export function renderPart(part, sim, sch) {
           <circle cx="${a}" cy="${cy}" r="3.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
           <circle cx="${b}" cy="${cy}" r="3.2" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
           <rect x="${X + 18}" y="${capTop}" width="12" height="9" rx="0.8" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
-          <text x="${X + 24}" y="${Y + 43}" text-anchor="middle" font-size="7.5" fill="#5a6474">${label}</text>
-        </g>`;
+        </g>
+        <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="7.5" fill="#5a6474">${esc(label)}</text>`;
       break;
     }
     case 'keypad4x4': {
@@ -1579,21 +1595,24 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'vcc': {
+      const lp = rotatedPoint(part, X + 18, Y - 12);
       body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
-        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/>
-        <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">VCC</text></g>`;
+        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
+        <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">VCC</text>`;
       break;
     }
     case 'vcc12': {
+      const lp = rotatedPoint(part, X + 18, Y - 12);
       body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
-        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/>
-        <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">+12V</text></g>`;
+        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
+        <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">+12V</text>`;
       break;
     }
     case 'vee12': {
+      const lp = rotatedPoint(part, X + 18, Y - 12);
       body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#185abd" stroke-width="2"/>
-        <path d="M${X + 6},${Y - 8} L${X + 18},${Y + 4} L${X + 30},${Y - 8} Z" fill="none" stroke="#185abd" stroke-width="1.8"/>
-        <text x="${X + 18}" y="${Y - 12}" text-anchor="middle" font-size="10" font-weight="700" fill="#185abd">-12V</text></g>`;
+        <path d="M${X + 6},${Y - 8} L${X + 18},${Y + 4} L${X + 30},${Y - 8} Z" fill="none" stroke="#185abd" stroke-width="1.8"/></g>
+        <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#185abd">-12V</text>`;
       break;
     }
     case 'gnd': {
@@ -1605,16 +1624,25 @@ export function renderPart(part, sim, sch) {
     }
     case 'terminal': {
       /* 接线端子：实心圆点 + 网络名，放在任意位置表示该网络在此引出。
-       * 引脚 T 在左侧 (Y+1)，圆点画在引脚右端，文字在圆点右侧——与用户案例的 P20~P27 一致。 */
-      const name = part.props?.text || '?';   // 未绑定网络时显示占位符，不再默认 P20
+       * 符号（引线+圆点）随旋转，但名称文字**始终水平正朝上**（与 Proteus 一致）——
+       * 旧代码把文字也塞进 <g rot>，旋转后名称倒过来（截图里的 TdL 就是倒转的标注）。 */
+      const name = part.props?.text || '?';
       const py = Y + g2p(def.pins[0].dy);
-      /* 紧凑尺寸：圆点半径 4、引线 12px、文字紧随其后。
-       * 旧版 r=6 + 33px 文字偏移让端子占近 4 格，两个并列时自动布线被迫绕行弯折。 */
-      body = `<g ${rot}>
+      /* 符号跟着旋转 */
+      const symbol = `<g ${rot}>
         <line x1="${X}" y1="${py}" x2="${X + 12}" y2="${py}" stroke="#1a7f37" stroke-width="1.6"/>
         <circle cx="${X + 15}" cy="${py}" r="4" fill="#1a7f37" stroke="#0c5223" stroke-width="0.9"/>
-        <text x="${X + 21}" y="${py + 3}" font-size="8" font-weight="700" fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>
       </g>`;
+      /*
+       * 文字锚点用旋转后的实际引线终点。引脚 T 局部在 (0,1)，圆点在局部 (X+15, py)；
+       * 按 part.rot 把该点旋转到全局，文字始终水平写在其外侧，不再跟着倒。
+       */
+      const dot = rotatedPoint(part, X + 15, py);
+      let tx = dot.x + 7, ty = dot.y + 3, anchor = 'start';
+      if (part.rot === 180) { tx = dot.x - 7; anchor = 'end'; }
+      else if (part.rot === 90 || part.rot === 270) { tx = dot.x + 6; ty = dot.y + 3; anchor = 'start'; }
+      body = symbol + `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="8" font-weight="700"
+        fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>`;
       break;
     }
     case 'resistor': case 'resistor_net': case 'inductor': case 'crystal':
