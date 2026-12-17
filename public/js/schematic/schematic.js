@@ -40,6 +40,15 @@ export function loadCrossWarnPref() {
   return crossWarnOn;
 }
 const g2p = (g) => g * GRID;
+/** 渲染层把欧姆值格式化为简短标注（与 view-circuit 的 fmtOhm 同口径） */
+function fmtOhmLocal(v) {
+  const n = Number(v);
+  if (!isFinite(n) || n <= 0) return '?Ω';
+  const t = (x) => String(Math.round(x * 100) / 100);
+  if (n >= 1e6) return t(n / 1e6) + 'MΩ';
+  if (n >= 1e3) return t(n / 1e3) + 'kΩ';
+  return t(n) + 'Ω';
+}
 
 let _idSeq = 1;
 export const newId = (prefix = 'c') => `${prefix}${(_idSeq++).toString(36)}${Date.now().toString(36).slice(-4)}`;
@@ -1643,6 +1652,37 @@ export function renderPart(part, sim, sch) {
       else if (part.rot === 90 || part.rot === 270) { tx = dot.x + 6; ty = dot.y + 3; anchor = 'start'; }
       body = symbol + `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="8" font-weight="700"
         fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>`;
+      break;
+    }
+    case 'pot': {
+      /*
+       * 滑动变阻器：Multisim 风格——横向电阻体 + 斜向滑臂 + 百分比拖拽条。
+       * 滑臂箭头随 pct 沿电阻体移动；底部灰轨道上的蓝色滑块同一位置。
+       * 拖拽条元素带 data-pot / data-pot-role，交互在 view-circuit 里按
+       * getBoundingClientRect 计算百分比（因此元件旋转后仍可正确拖拽）。
+       * 文字水平不倒（沿用平台约定），符号随 rot。
+       */
+      const pct = Math.max(0, Math.min(100, Number(part.props?.pct ?? 50)));
+      const ohmBase = String(part.props?.text || fmtOhmLocal(part.props?.ohm)).replace(/\s*\d+%\s*$/, '').trim();
+      const ohmTxt = ohmBase + ' ' + pct + '%';
+      const ry = Y + g2p(2);                       // 电阻体电气轴（引脚 1/2 的 dy=2）
+      const bx0 = X + 10, bw = W - 20;             // 电阻体左右
+      const armX = bx0 + bw * pct / 100;           // 滑臂接触点
+      const wireTopY = Y;                          // 滑动端 W 引脚 (dy=0)
+      const trackY = Y + H - 9;                    // 拖拽条中心
+      const trackX0 = X + 8, trackW = W - 16;
+      const knobX = trackX0 + trackW * pct / 100;
+      body = `<g ${rot}>
+        <line x1="${X}" y1="${ry}" x2="${bx0}" y2="${ry}" stroke="#5a6474" stroke-width="1.6"/>
+        <rect x="${bx0}" y="${ry - 7}" width="${bw}" height="14" fill="#f3e9d8" stroke="#8a7a5c"/>
+        ${[0,1,2].map(i => `<rect x="${bx0+5+i*(bw-14)/3}" y="${ry-7}" width="3.5" height="14" fill="#7a5c3a" opacity="0.5"/>`).join('')}
+        <line x1="${bx0+bw}" y1="${ry}" x2="${X+W}" y2="${ry}" stroke="#5a6474" stroke-width="1.6"/>
+        <line data-pot="${esc(part.id)}" data-pot-role="arm" x1="${armX}" y1="${wireTopY+6}" x2="${armX}" y2="${ry-9}" stroke="#b06000" stroke-width="1.6"/>
+        <path data-pot="${esc(part.id)}" data-pot-role="arrow" d="M${armX-5},${ry-15} L${armX+5},${ry-15} L${armX},${ry-8} Z" fill="#b06000"/>
+        <rect x="${trackX0}" y="${trackY-3}" width="${trackW}" height="6" rx="3" fill="#d7dce5" stroke="#9aa3b2" stroke-width="0.8" data-pot="${esc(part.id)}" data-pot-role="track" style="cursor:pointer"/>
+        <rect x="${knobX-5}" y="${trackY-8}" width="10" height="16" rx="2" fill="#1a73e8" stroke="#0c4fa3" stroke-width="1" data-pot="${esc(part.id)}" data-pot-role="knob" style="cursor:ew-resize"/>
+      </g>
+      <text data-pot="${esc(part.id)}" data-pot-role="label" x="${X + W/2}" y="${Y - 4}" text-anchor="middle" font-size="8" font-weight="600" fill="#5a6474">${esc(ohmTxt)}</text>`;
       break;
     }
     case 'resistor': case 'resistor_net': case 'inductor': case 'crystal':

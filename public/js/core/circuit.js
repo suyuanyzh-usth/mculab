@@ -94,6 +94,17 @@ export const DEVICE_DEFS = {
     pins: [p('1', 1, 0, 0, 'left'), p('2', 2, 4, 0, 'right')],
     props: { ohm: 220, text: '220Ω' }
   },
+  /*
+   * 滑动变阻器（电位器）：两端 1/2 + 滑动端 W。
+   * 样式参考 Multisim：电阻体上有一只斜向滑臂，旁边一条可拖拽的百分比条。
+   * pct 为滑臂位置（0~100%），有效阻值 = ohm × pct / 100（用于标注与教学讨论）。
+   * 平台仿真按逻辑电平建模，阻值不参与模拟量计算（与普通电阻一致）。
+   */
+  pot: {
+    label: '滑动变阻器', category: 'passive', w: 8, h: 5,
+    pins: [p('1', 1, 0, 2, 'left'), p('2', 2, 8, 2, 'right'), p('W', 3, 4, 0, 'top')],
+    props: { ohm: 1000, pct: 50, text: '1kΩ 50%' }
+  },
   resistor_net: {
     label: '排阻', category: 'passive', w: 3, h: 8,
     pins: [p('COM', 1, 0, 0, 'left'), p('R1', 2, 3, 1, 'right'), p('R2', 3, 3, 2, 'right'),
@@ -524,7 +535,7 @@ export const CATEGORIES = [
  */
 export const PORT_PREFIX = {
   mcu: '', mcu51: '', mcu12c5a: '',
-  resistor: 'R', resistor_net: 'RN', resistor_s: 'R',
+  resistor: 'R', resistor_net: 'RN', resistor_s: 'R', pot: 'RV',
   capacitor: 'C', capacitor_pol: 'C', inductor: 'L', crystal: 'XTAL',
   led: 'LED', led_s: 'LED', diode: 'D', zener: 'DZ',
   seg7: 'SEG', seg7_ca: 'SEG', seg7x4: 'SEG',

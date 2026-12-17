@@ -874,6 +874,52 @@ function bindCanvas() {
     clearWirePreview();
   });
 
+  /**
+   * 拖动滑动变阻器百分比条：用轨道的屏幕变换把鼠标位置换算到元件局部坐标，
+   * 得到 0~100 的百分比，直接改这一只元件的 DOM（不整图重绘，拖拽才跟手），
+   * props 同步更新，松手时由 pointerup 统一记历史。
+   */
+  function applyPotDrag(d, e) {
+    const track = d.track;
+    if (!track || !track.ownerSVGElement) return;
+    const ctm = track.getScreenCTM();
+    if (!ctm) return;
+    const pt = track.ownerSVGElement.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const local = pt.matrixTransform(ctm.inverse());
+    const x0 = track.x.baseVal.value, w = track.width.baseVal.value;
+    if (!(w > 0)) return;
+    let pct = Math.round((local.x - x0) / w * 100);
+    pct = Math.max(0, Math.min(100, pct));
+    const part = sch.parts.find(x => x.id === d.potId);
+    if (!part) return;
+    if (part.props.pct === pct) return;
+    part.props.pct = pct;
+    const armX = x0 + w * pct / 100;
+    const q = (role) => root.querySelector(`[data-pot="${d.potId}"][data-pot-role="${role}"]`);
+    const arm = q('arm'), arrow = q('arrow'), knob = q('knob'), label = q('label');
+    if (arm) { arm.setAttribute('x1', armX); arm.setAttribute('x2', armX); }
+    if (arrow) {
+      const ry = g2pLocal(part.y + part.def.pins[0].dy);
+      arrow.setAttribute('d', `M${armX-5},${ry-15} L${armX+5},${ry-15} L${armX},${ry-8} Z`);
+    }
+    if (knob) knob.setAttribute('x', armX - 5);
+    if (label) {
+      // props.text 可能自带旧百分比（如 "1kΩ 50%"），去掉尾部百分号再拼当前值，避免出现两个百分比
+      const base = String(part.props.text || formatOhmLocal(part.props.ohm)).replace(/\s*\d+%\s*$/, '').trim();
+      label.textContent = base + ' ' + pct + '%';
+    }
+    d.moved = true;
+  }
+  const g2pLocal = (g) => g * 12;
+  function formatOhmLocal(v) {
+    const n = Number(v); if (!isFinite(n) || n <= 0) return '?Ω';
+    const t = (x) => String(Math.round(x * 100) / 100);
+    if (n >= 1e6) return t(n / 1e6) + 'MΩ';
+    if (n >= 1e3) return t(n / 1e3) + 'kΩ';
+    return t(n) + 'Ω';
+  }
+
   svg.addEventListener('pointerdown', (e) => {
     if (e.button === 2) return;          // 右键交给 contextmenu
     const t = e.target;
@@ -889,6 +935,25 @@ function bindCanvas() {
     if (e.button === 1) {
       e.preventDefault();
       drag = { mode: 'pan', px: e.clientX, py: e.clientY, vb: { ...vb }, moved: false };
+      svg.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    /* ---- 滑动变阻器：点/拖百分比条（优先于元件选中与连线） ---- */
+    const potEl = up('[data-pot]');
+    if (potEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      const pid = potEl.dataset.pot;
+      const part = sch.parts.find(x => x.id === pid);
+      if (!part) return;
+      const track = root.querySelector(`[data-pot="${pid}"][data-pot-role="track"]`);
+      const knob = root.querySelector(`[data-pot="${pid}"][data-pot-role="knob"]`);
+      drag = {
+        mode: 'pot', potId: pid, track, knob, moved: false,
+        partId: pid, origPct: Number(part.props?.pct ?? 50)
+      };
+      applyPotDrag(drag, e);
       svg.setPointerCapture(e.pointerId);
       return;
     }
@@ -1110,6 +1175,7 @@ function bindCanvas() {
 
   svg.addEventListener('pointermove', (e) => {
     if (!drag) { onCanvasHover(e); return; }
+    if (drag.mode === 'pot') { applyPotDrag(drag, e); return; }
     if (drag.mode === 'pan') {
       const dx = e.clientX - drag.px, dy = e.clientY - drag.py;
       const k = vb.w / (svg.clientWidth || 1);
@@ -1440,6 +1506,7 @@ export function refreshCircuit() { render(); }
  */
 const PROP_SCHEMA = {
   resistor: { key: 'ohm', label: '阻值', fmt: fmtOhm, ex: '220 / 1k / 4.7k' },
+  pot: { key: 'ohm', label: '总阻值', fmt: fmtOhm, ex: '1k / 10k / 100k' },
   resistor_net: { key: 'ohm', label: '单路阻值', fmt: fmtOhm, ex: '1k / 10k' },
   capacitor: { key: 'farad', label: '容值', fmt: fmtFarad, ex: '30p / 100n / 10u' },
   capacitor_pol: { key: 'farad', label: '容值', fmt: fmtFarad, ex: '10u / 100u' },
@@ -1518,6 +1585,19 @@ function editPartProps(part) {
     const cur = part.props[schema.key];
     const inp = el('input', { class: 'input', value: schema.fmt ? String(cur).replace(/[^0-9.eE+-]/g, '') : (cur ?? ''), placeholder: schema.ex });
     inputs.__val = inp; lab.append(inp); wrap.append(lab);
+  }
+
+  /*
+   * 滑动变阻器：总阻值由上面的 schema 提供（总阻值 ohm），这里补百分比。
+   * 用一个数字框（0~100）直接设定，拖动画布上的蓝色滑块则可以实时调整。
+   */
+  if (part.type === 'pot') {
+    const lab = el('label', {}, ['滑臂位置（0~100%，也可在画布上直接拖动蓝色滑块）']);
+    const inp = el('input', { class: 'input', type: 'number', min: '0', max: '100', step: '1',
+      value: String(part.props.pct ?? 50), placeholder: '0~100' });
+    inputs.__pct = inp; lab.append(inp); wrap.append(lab);
+    wrap.append(el('div', { class: 'props-note',
+      text: '有效阻值 = 总阻值 × 百分比。例如 1kΩ 调到 50% 时，滑动端相对一端的阻值约为 500Ω（用于标注与教学讨论）。' }));
   }
 
   /*
@@ -1699,6 +1779,11 @@ function applyProps(part, inputs, schema) {
     }
   }
   if (inputs.__color) part.props.color = inputs.__color.value;
+  if (inputs.__pct) {
+    const v = Number(inputs.__pct.value);
+    if (!isFinite(v) || v < 0 || v > 100) { toast('滑臂百分比需在 0~100 之间', 'err'); return false; }
+    part.props.pct = Math.round(v);
+  }
 
   if (inputs.__gain) {
     const g = Number(inputs.__gain.value);
