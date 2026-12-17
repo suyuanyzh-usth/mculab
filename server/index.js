@@ -1383,7 +1383,9 @@ route('GET', '/api/teacher/problems', async (req, res) => {
   sendJSON(res, 200, {
     problems: rows.map(r => ({
       id: r.id, title: r.title, chapter: r.chapter || '', difficulty: r.difficulty || '',
-      published: r.published !== 0, edited: !!r.edited, updatedAt: r.updated_at || ''
+      published: r.published !== 0, edited: !!r.edited, updatedAt: r.updated_at || '',
+      // 只有题库发布的实验可删；内置实验（seed 里定义的）只能取消发布
+      deletable: String(r.id).startsWith('bk_') && !PROBLEMS.some(p => p.id === r.id)
     }))
   });
 });
@@ -1400,6 +1402,44 @@ route('POST', '/api/teacher/problems/publish', async (req, res) => {
   for (const id of ids) { const r = st.run(on ? 1 : 0, at, id); n += r.changes || 0; }
   db.logEvent(u.id, 'problems_publish', { count: n, published: on });
   sendJSON(res, 200, { ok: true, updated: n, published: on });
+});
+
+/**
+ * 教师：删除误添加的实验题目（仅限题库发布的题，内置实验不可删）。
+ * 级联清掉该实验关联的任务/提交/报告/提问/作品/记录，避免留下孤儿数据。
+ * 内置 seed 题（PROBLEMS 里的）只能取消发布，不能删除——否则重启会被 seed 加回来，
+ * 造成"删了又出现"的困惑，且会破坏课程默认实验。
+ */
+route('POST', '/api/teacher/problems/delete', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const b = await readJSON(req);
+  const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(String).filter(Boolean))] : [];
+  if (!ids.length) return sendJSON(res, 400, { error: '没有选中要删除的实验' });
+  const builtin = new Set(PROBLEMS.map(p => p.id));
+  const illegal = ids.filter(id => builtin.has(id) || !id.startsWith('bk_'));
+  if (illegal.length) return sendJSON(res, 400, { error: '内置实验不能删除（只能取消发布）：' + illegal.join('、') });
+  const CASCADE = ['assignments', 'submissions', 'reports', 'attempts', 'questions', 'sketches', 'events'];
+  const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
+  let removed = 0; const details = [];
+  const sql = db.sql;
+  sql.exec('BEGIN');
+  try {
+    for (const id of ids) {
+      const title = sql.prepare('SELECT title FROM problems WHERE id=?').get(id)?.title || id;
+      const cnt = {};
+      for (const t of CASCADE) {
+        try { cnt[t] = sql.prepare(`DELETE FROM ${t} WHERE problem_id=?`).run(id).changes || 0; } catch { cnt[t] = 0; }
+      }
+      const gone = sql.prepare('DELETE FROM problems WHERE id=?').run(id).changes || 0;
+      if (gone) { removed++; details.push({ id, title, ...cnt }); }
+    }
+    sql.exec('COMMIT');
+  } catch (e) {
+    try { sql.exec('ROLLBACK'); } catch { }
+    return sendJSON(res, 500, { error: '删除失败已回滚：' + e.message });
+  }
+  db.logEvent(u.id, 'problems_delete', { ids, removed, details });
+  sendJSON(res, 200, { ok: true, removed, details });
 });
 
 /* 从名单里移除一条（导错了名字/班级时用；不影响已注册的账号） */

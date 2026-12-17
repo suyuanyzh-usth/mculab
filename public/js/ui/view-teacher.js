@@ -236,7 +236,7 @@ function renderProblemAdmin() {
     <table class="data-table">
       <thead><tr>
         <th style="width:28px"><input type="checkbox" id="chkAllProblems" title="全选/全不选"></th>
-        <th>实验</th><th>章节</th><th>难度</th><th>状态</th><th>最近修改</th>
+        <th>实验</th><th>章节</th><th>难度</th><th>状态</th><th>最近修改</th><th style="width:56px">操作</th>
       </tr></thead>
       <tbody>${adminProblems.map(p => `
         <tr>
@@ -246,9 +246,27 @@ function renderProblemAdmin() {
           <td class="small">${esc(p.difficulty || '')}</td>
           <td class="small">${p.published ? '<span class="tag basic">已发布</span>' : '<span class="tag warn">未发布</span>'}</td>
           <td class="small">${esc(p.updatedAt || '—')}</td>
+          <td>${p.deletable ? `<button class="btn sm ghost" data-delpid="${esc(p.id)}" title="删除这个误添加的实验及其全部记录">删除</button>` : '<span class="small muted" title="内置实验不能删除，只能取消发布">—</span>'}</td>
         </tr>`).join('')}</tbody>
     </table>`;
   renderProblemAdminSelection();
+  box.onclick = async (e) => {
+    const btn = e.target.closest('button[data-delpid]');
+    if (!btn) return;
+    const id = btn.dataset.delpid;
+    const p = adminProblems.find(x => x.id === id);
+    const ok = await confirmBox('删除实验',
+      `确定删除「${p?.title || id}」吗？\n\n该实验及其任务、提交记录、报告、提问、作品都会被永久删除，无法恢复。内置实验不受影响、也不能这样删除。`,
+      '永久删除');
+    if (!ok) return;
+    try {
+      const r = await api('/api/teacher/problems/delete', { method: 'POST', body: { ids: [id] } });
+      toast(`已删除 ${r.removed} 个实验及其关联记录`, 'ok');
+      await loadProblemAdmin();
+      // 同步全局题目列表，界面其它处不再引用已删除的题
+      state.problems = (state.problems || []).filter(x => x.id !== id);
+    } catch (err) { toast('删除失败：' + err.message, 'err'); }
+  };
 }
 
 /** 已勾选的实验 id */
