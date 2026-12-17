@@ -20,6 +20,7 @@ const suites = [
   ['bank-publish.test.mjs', '题库发布为实验携带手绘原理图'],
   ['draft.test.mjs', '预设只保存不发布草稿流程'],
   ['problem-delete.test.mjs', '删除实验题目与内置题保护'],
+  ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['network.test.mjs', '网络适应性（gzip/304/PWA/反代感知）']
 ];
 

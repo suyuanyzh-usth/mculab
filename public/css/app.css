@@ -459,6 +459,14 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
 #schCanvas { cursor: default; }
 #schCanvas.tool-wire { cursor: crosshair; }
 #schCanvas.tool-delete { cursor: not-allowed; }
+/*
+ * 引脚热区半径 6px，密排芯片（如 P0 口）上彼此重叠、还会盖住旁边的导线。
+ * 选择/删除/结点模式下若保留热区，点导线会命中附近元件的 pin-hit 而被误判成
+ * "点到元件"，甚至落到空白框选分支把一片元件框选中（见用户截图）。
+ * 只在连线模式启用引脚热区；其它模式让点击穿透到导线/元件本体，按几何正确命中。
+ */
+#schCanvas circle.pin-hit { pointer-events: none; }
+#schCanvas.tool-wire circle.pin-hit { pointer-events: all; }
 /* 原理图右键快捷菜单（Proteus 风格：常用器件一步放置） */
 .ctx-menu {
   position: absolute; z-index: 40; min-width: 168px; padding: 5px;

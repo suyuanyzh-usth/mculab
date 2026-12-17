@@ -1318,6 +1318,28 @@ export class CircuitSim {
       const j = idx('D' + i);
       if (j >= 0 && this.pinLevel(c, j) === 1) data |= (1 << i);
     }
+    /*
+     * HD44780 读状态寄存器：RS=0、RW=1 时 BF 输出到 D7（0=不忙，1=忙）。
+     * 教材标准程序 `while(dt & 0x80)` 等 BF=0 才写。Proteus 输出 BF；平台此前
+     * 不输出，P0 悬空读成 0xFF（D7=1）→ 死循环卡死。
+     * 这里在读状态期间把 D7 所连 CPU 引脚经 setPinExt 拉低（BF=0），写状态恢复。
+     * portExt 只参与"读引脚"的 pinValue、不参与写端口(portLatch)，所以及时恢复
+     * 后不会污染随后写入的命令/数据（旧 markNetLow 方案正是缺了恢复才把 0x85 削成 0x05）。
+     */
+    const iD7 = idx('D7');
+    if (iD7 >= 0 && this.cpu) {
+      const ni = this.netlist.netOf(this.netlist.pinNet, c.id, iD7);
+      const net = ni === undefined ? null : this.netlist.nets[ni];
+      let d7Pin = null;
+      if (net) for (const m of net.members) {
+        const pid = this.pinIdOf(m.comp, m.pin);
+        if (pid !== null) { d7Pin = pid; break; }
+      }
+      if (d7Pin !== null) {
+        if (rs === 0 && rw === 1) this.cpu.setPinExt(d7Pin, true);   // BF=0：拉低 D7
+        else this.cpu.setPinExt(d7Pin, false);                       // 写状态：恢复，不污染数据
+      }
+    }
     ctrl.tick(rs, rw, e, data);
   }
   simI2c(c, st) {
