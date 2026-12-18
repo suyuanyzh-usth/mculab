@@ -462,18 +462,21 @@ D2:     DJNZ R6, D2
   const mcu = new Part('mcu', 40, 2);
   sch.parts.push(dac, dac2, lcd, mcu);
   const names = devicePortNames(sch.parts);
+  // 按引脚名找索引，不写死数组下标——器件引脚可按功能重排，端口名应始终跟物理脚号
+  const dacXfer = dac.def.pins.findIndex(p => p.name === 'XFER');
+  const dacCs = dac.def.pins.findIndex(p => p.name === 'CS');
   ok('H7-1 单片机端口名保持 P0.6 口径', names.get(mcu.id)[32] === 'P0.6');
-  ok('H7-2 DAC0832 端口按物理脚号命名', names.get(dac.id)[13] === 'DAC17' && names.get(dac.id)[0] === 'DAC1');
-  ok('H7-3 同类器件多实例顺序编号', names.get(dac2.id)[13] === 'DAC2-17');
+  ok('H7-2 DAC0832 端口按物理脚号命名', names.get(dac.id)[dacXfer] === 'DAC17' && names.get(dac.id)[dacCs] === 'DAC1');
+  ok('H7-3 同类器件多实例顺序编号', names.get(dac2.id)[dacXfer] === 'DAC2-17');
   ok('H7-4 LCD1602 端口按物理脚号命名', names.get(lcd.id).includes('LCD4') && names.get(lcd.id).includes('LCD14'));
 
   // 端子显式绑定 DAC0832 的 17 脚 XFER：不画导线也应电气相连
   const t = new Part('terminal', 30, 20);
   t.props.text = 'DAC17';
-  t.props.bind = { comp: dac.id, pin: 13 };
+  t.props.bind = { comp: dac.id, pin: dacXfer };
   sch.parts.push(t);
   sch.refresh();
-  const pinNet = sch.netlist.netOf(sch.netlist.pinNet, dac.id, 13);
+  const pinNet = sch.netlist.netOf(sch.netlist.pinNet, dac.id, dacXfer);
   const termNet = sch.netlist.netOf(sch.netlist.pinNet, t.id, 0);
   ok('H7-5 绑定端子与目标引脚同一网络', pinNet !== undefined && pinNet === termNet);
   ok('H7-6 绑定网络可反查芯片端口名', sch.netLabel(termNet) === 'DAC17', '实际 ' + sch.netLabel(termNet));

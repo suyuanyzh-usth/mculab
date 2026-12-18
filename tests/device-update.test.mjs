@@ -73,7 +73,9 @@ try {
   const nI = net.netOf(net.pinNet, dacp.id, dacp.def.pins.findIndex(p => p.name === 'IOUT1'));
   const nO = net.netOf(net.pinNet, opp.id, opp.def.pins.findIndex(p => p.name === 'IN-'));
   ok('21 DAC预设 IOUT1→运放IN- 连通', nI !== undefined && nI === nO);
-  ok('22 DAC预设交叉数显著减少(<60)', crossings < 60, '交叉=' + crossings);
+  // 用户要求：局部电路用正常导线、不滥用端子；T型分叉放结点
+  ok('22 DAC预设零接线端子(全正常导线)', dp.parts.filter(p => p.type === 'terminal').length === 0);
+  ok('23 DAC预设含接线结点(晶振/VREF分叉)', dp.junctions.length >= 2, '结点=' + dp.junctions.length);
 } catch (e) {
   ok('测试异常', false, e.stack || e.message);
 }

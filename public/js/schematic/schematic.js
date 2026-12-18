@@ -2534,20 +2534,17 @@ export const PRESETS = {
    */
   dac_wave: () => {
     /*
-     * DAC0832 波形发生器 —— 布局按信号流从左到右分区，跨模块信号一律用
-     * 接线端子（网络标号）相连，避免长距离导线交叉：
-     *   按键区 → 单片机 → [P2 数据端子] → 排阻 → [P2 端子] → DAC0832
-     *                                        └ [控制端子] ──────┘
-     *   DAC → 运放 UA741 → 示波器；VREF 稳压支路与电源就近放置。
-     * 只用 P2 口输出波形：起始代码 `P2 = SIN_code[i]`，题目说明 P2.0~P2.7，
-     * 参考图 P20~P27（平台口径写作 P2.0）。
+     * DAC0832 波形发生器 —— 全部用正常导线（与 Proteus 教材参考图一致），
+     * 不用接线端子。DAC0832 的 8 位数据线按逻辑符号排布全在左侧（DI7→DI0 自上而下），
+     * 排阻旋转 180° 使 R8→R1 自上而下，与 P2.7→P2.0 顺序一致，8 根数据线平行接入零交叉。
+     * T 型分叉处（晶振地、VREF 滤波）放接线结点。
+     * P2 口输出波形（起始代码 P2=SIN_code[i]），题目说明 P2.0~P2.7，参考图 P20~P27。
      */
     const s = new Schematic(); s.onStatus = () => { };
-    // 关闭自动绕行：端子短连线用直线，避免绕出交叉
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
 
-    /* 晶振：MCU 左下方，两只 30pF 接地汇一点 */
+    /* ---- 晶振：两只 30pF 接地汇到一点，汇合处放结点 ---- */
     const x1 = place(s, 'crystal', 22, 27, { text: '11.0592M' }); x1.rot = 90;
     const c1 = place(s, 'capacitor', 14, 26, { text: '30p' });
     const c2 = place(s, 'capacitor', 14, 32, { text: '30p' });
@@ -2555,180 +2552,109 @@ export const PRESETS = {
     wire(s, x1, '1', u, 'XTAL2'); wire(s, x1, '2', u, 'XTAL1');
     wire(s, c1, '2', x1, '1'); wire(s, c2, '2', x1, '2');
     wire(s, c1, '1', gndX, 'GND'); wire(s, c2, '1', gndX, 'GND');
+    const gxp = gndX.pinGrid(0); s.addJunction(gxp.x, gxp.y);
 
-    /* 五个波形选择键：P1.0~P1.4 → 按键 → 地 */
+    /* ---- 五个波形选择键：P1.0~P1.4 → 按键 → 地（正常导线） ---- */
     const names = ['正弦', '方波', '三角', '梯形', '锯齿'];
     for (let i = 0; i < 5; i++) {
-      const k = place(s, 'key', 2 + i * 5, 8, { text: names[i] });
+      const k = place(s, 'key', 2 + i * 5, 6, { text: names[i] });
       const g = place(s, 'gnd', 3 + i * 5, 14);
       wire(s, u, 'P1.' + i, k, '1'); wire(s, k, '2', g, 'GND');
     }
 
-    /* ---- P2 数据总线：三处同名端子相连，零长距离交叉 ----
-     * 每条 P2.x 放三个端子：①接 MCU 的 P2.x ②接排阻分路 R(x+1) ③接 DAC 的 DIx。
-     * 同名端子电气相连，等价于"P2.x → 上拉排阻 → DAC DIx"，但图上没有交叉导线。 */
-    const rn = place(s, 'resistor_net', 46, 4, { text: '10k' });
-    const vccPull = place(s, 'vcc', 47, -4);
+    /* ---- 数据总线：P2 口 → 上拉排阻 → DAC0832 DI0~DI7，全部正常导线 ----
+     * 排阻 rot=180：R8 在上(y小)→R1 在下(y大)，与 P2.7 在上、P2.0 在下一致；
+     * DAC0832 DI7 在上、DI0 在下。三者对齐后 8 根线平行、零交叉。 */
+    const rn = place(s, 'resistor_net', 44, 17, { text: '10k' }); rn.rot = 180;
+    const vccPull = place(s, 'vcc', 45, 27);
     wire(s, rn, 'COM', vccPull, 'VCC');
-    const dac = place(s, 'dac0832', 60, 5);
+    const dac = place(s, 'dac0832', 54, 16);
     for (let i = 0; i < 8; i++) {
-      const net = 'P2.' + i;
-      // MCU 侧：贴 MCU 右边界，按 P2.x 引脚真实行排（P2.0 在 dy19 最下、P2.7 在 dy12 最上）
-      const mp = u.pinGrid(20 + i);
-      netTerminal(s, u, 'P2.' + i, 43, mp.y, net);
-      // 排阻侧：贴排阻右边界，按 R(i+1) 真实行排
-      const rp = rn.pinGrid(i + 1);
-      netTerminal(s, rn, 'R' + (i + 1), 51, rp.y, net);
-      // DAC 侧：DI0~3 在左列、DI4~7 在右列，端子贴各自引脚外侧
-      const di = dac.def.pins.findIndex(p => p.name === 'DI' + i);
-      const dp = dac.pinGrid(di);
-      const side = dac.def.pins[di].side;
-      netTerminal(s, dac, 'DI' + i, side === 'left' ? 57 : 71, dp.y, net);
+      wire(s, u, 'P2.' + i, rn, 'R' + (i + 1));
+      wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
     }
 
-    /* ---- DAC 控制信号：同名端子，消除横跨长导线 ---- */
-    const vccDac = place(s, 'vcc', 73, 2);
-    wire(s, dac, 'VCC', vccDac, 'VCC');
-    wire(s, dac, 'ILE', vccDac, 'VCC');
-    const mpCs = u.pinGrid(11), mpWr = u.pinGrid(15);   // P3.2 / P3.6
-    netTerminal(s, u, 'P3.2', 26, mpCs.y, '/CS');
-    netTerminal(s, dac, 'CS', 57, 5, '/CS');
-    netTerminal(s, u, 'P3.6', 26, mpWr.y, '/WR');
-    netTerminal(s, dac, 'WR1', 57, 6, '/WR');
-    netTerminal(s, dac, 'WR2', 71, 7, '/WR');
-    /* DAC 三个地脚就近各接一只 gnd 符号（gnd 符号按网络名自动同网），
-     * 不再把三根线都拉到同一个地符号造成交叉。 */
-    /* DAC 三个地脚各接一个紧凑的 GND 端子（1 格高），靠 GND 网络名同网，
-     * 不用高 4 格的 gnd 符号，避免与旁边的 P2.x 端子重叠。 */
-    netTerminal(s, dac, 'AGND', 55, 7, 'GND', true);
-    netTerminal(s, dac, 'DGND', 55, 14, 'GND', true);
-    netTerminal(s, dac, 'XFER', 74, 8, 'GND', true);
+    /* ---- DAC 控制与电源/地：正常导线，就近摆放 ---- */
+    const vccDac = place(s, 'vcc', 66, 14);
+    wire(s, dac, 'VCC', vccDac, 'VCC'); wire(s, dac, 'ILE', vccDac, 'VCC');
+    wire(s, u, 'P3.2', dac, 'CS'); wire(s, u, 'P3.6', dac, 'WR1'); wire(s, u, 'P3.6', dac, 'WR2');
+    const gndDac = place(s, 'gnd', 60, 32);
+    wire(s, dac, 'XFER', gndDac, 'GND'); wire(s, dac, 'AGND', gndDac, 'GND'); wire(s, dac, 'DGND', gndDac, 'GND');
 
-    /* ---- VREF 基准：DAC 上方独立一行，+5V→680Ω→5.1V 稳压→100n 滤波 ---- */
-    const vRefTop = place(s, 'vcc', 68, -14);
-    const rRef = place(s, 'resistor', 66, -8, { text: '680' });
-    const zRef = place(s, 'zener', 70, -8, { vz: 5.1, text: '5.1V' });
-    const cRef = place(s, 'capacitor', 74, -8, { text: '100n' });
-    const gndRef = place(s, 'gnd', 72, -4);
+    /* ---- VREF 基准：+5V→680Ω→5.1V 稳压→100n 滤波，正常导线 + 结点 ---- */
+    const rRef = place(s, 'resistor', 58, 4, { text: '680' });
+    const zRef = place(s, 'zener', 64, 4, { vz: 5.1, text: '5.1V' });
+    const cRef = place(s, 'capacitor', 70, 4, { text: '100n' }); cRef.rot = 180;
+    const gndRef = place(s, 'gnd', 74, 8);
+    const vRefTop = place(s, 'vcc', 58, -1);
     wire(s, vRefTop, 'VCC', rRef, '1');
     wire(s, rRef, '2', zRef, 'K');
     wire(s, zRef, 'K', cRef, '1');
     wire(s, zRef, 'A', gndRef, 'GND');
     wire(s, cRef, '2', gndRef, 'GND');
-    netTerminal(s, zRef, 'K', 79, -8, 'VREF', true);
-    netTerminal(s, dac, 'VREF', 57, 12, 'VREF', true);
+    wire(s, zRef, 'K', dac, 'VREF');
+    const zk = zRef.pinGrid(zRef.def.pins.findIndex(p => p.name === 'K'));
+    s.addJunction(zk.x, zk.y);
 
-    /* ---- UA741 反相放大：IOUT1→IN−，Rfb 反馈，IN+ 接地，±12V ---- */
-    const op = place(s, 'opamp741', 78, 8, { mode: 'inv', gain: 2, vsat: 12 });
-    netTerminal(s, dac, 'IOUT1', 71, 14, 'AOUT', true);
-    netTerminal(s, op, 'IN-', 75, 12, 'AOUT', true);
-    netTerminal(s, dac, 'Rfb', 71, 13, 'RFB', true);
-    netTerminal(s, op, 'OUT', 87, 11, 'RFB', true);
-    const opGnd = place(s, 'gnd', 75, 18);
-    wire(s, op, 'IN+', opGnd, 'GND');
-    netTerminal(s, dac, 'IOUT2', 71, 15, 'IOUT2', true);
-    netTerminal(s, opGnd, 'GND', 80, 18, 'IOUT2', true);
-    const vp = place(s, 'vcc12', 82, 2);
-    const vn = place(s, 'vee12', 82, 20);
-    wire(s, op, 'V+', vp, 'VCC');
-    wire(s, op, 'V-', vn, 'VCC');
+    /* ---- UA741 反相放大：DAC↔运放、运放↔电源/地，全部正常导线 ---- */
+    const op = place(s, 'opamp741', 80, 18, { mode: 'inv', gain: 2, vsat: 12 });
+    wire(s, dac, 'IOUT1', op, 'IN-');
+    wire(s, dac, 'Rfb', op, 'OUT');
+    const opGnd = place(s, 'gnd', 78, 28);
+    wire(s, op, 'IN+', opGnd, 'GND'); wire(s, dac, 'IOUT2', opGnd, 'GND');
+    const vp = place(s, 'vcc12', 84, 12); const vn = place(s, 'vee12', 84, 30);
+    wire(s, op, 'V+', vp, 'VCC'); wire(s, op, 'V-', vn, 'VCC');
 
-    /* ---- 示波器：CHA 看放大输出，CHB 看 DAC 原始输出，共地 ---- */
-    const osc = place(s, 'oscillo', 92, 6);
-    netTerminal(s, op, 'OUT', 87, 9, 'SCOPE_A', true);
-    netTerminal(s, osc, 'CHA', 90, 8, 'SCOPE_A', true);
-    netTerminal(s, dac, 'IOUT1', 71, 16, 'SCOPE_B', true);
-    netTerminal(s, osc, 'CHB', 90, 10, 'SCOPE_B', true);
-    netTerminal(s, osc, 'GND', 90, 12, 'AGND', true);
-    netTerminal(s, dac, 'AGND', 57, 7, 'AGND', true);
+    /* ---- 示波器：CHA/CHB/GND 全正常导线 ---- */
+    const osc = place(s, 'oscillo', 94, 16);
+    wire(s, op, 'OUT', osc, 'CHA');
+    wire(s, dac, 'IOUT1', osc, 'CHB');
+    wire(s, dac, 'AGND', osc, 'GND');
 
     s.refresh(); return s;
   },
   seg_static: () => {
-    /* 静态数码管：P0.0~P0.7 经 470Ω×8 上拉排阻驱动 a~dp。
-     * 因 MCU 的 P0.7 在上、P0.0 在下，而数码管 a 在上、dp 在下，两者顺序相反，
-     * 直接连线会交叉 40 余处。这里三处用同名端子 P0.x（MCU侧/排阻侧/数码管侧），
-     * 靠网络标号连通，图上零长距离交叉，同时保持 P0.0→a 的程序段码映射不变。 */
+    /* 静态数码管：P0.0~P0.7 经 470Ω 上拉排阻驱动 a~dp，全部正常导线。
+     * P0 口、排阻 R1~R8、数码管 a~dp 都是自上而下同序，8 根线平行接入不交叉。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const rn = place(s, 'resistor_net', 38, 4, { text: '470' });
-    const seg = place(s, 'seg7', 56, 4, { type: 'cc' });
-    const vccR = place(s, 'vcc', 39, -3);
-    const gndS = place(s, 'gnd', 62, 15);
+    const rn = place(s, 'resistor_net', 36, 4, { text: '470' });
+    const seg = place(s, 'seg7', 52, 4, { type: 'cc' });
+    const vccR = place(s, 'vcc', 37, -2);
+    const gndS = place(s, 'gnd', 54, 16);
     wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
-    for (let i = 0; i < 8; i++) {
-      const net = names[i];
-      const mp = u.pinGrid(38 - i);          // P0.0=索引38(dy1)、P0.7=索引31(dy8)，倒序
-      netTerminal(s, u, names[i], 34, mp.y, net);
-      const rp = rn.pinGrid(i + 1);
-      netTerminal(s, rn, 'R' + (i + 1), 43, rp.y, net);
-      const sp = seg.def.pins.findIndex(p => p.name === segs[i]);
-      const gp = seg.pinGrid(sp);
-      netTerminal(s, seg, segs[i], 54, gp.y, net);
-    }
+    for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
     wire(s, seg, 'COM', gndS, 'GND');
     s.refresh(); return s;
   },
   /** 四位数码管动态扫描 */
   seg_scan: () => {
-    /* 动态扫描：段线同 seg_static 用 P0.x 端子消交叉；位选 P2.0~P2.3 也用端子。 */
+    /* 动态扫描：段线同静态、位选 P2.0~P2.3 接 D1~D4，全部正常导线。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const rn = place(s, 'resistor_net', 38, 4, { text: '470' });
-    const seg = place(s, 'seg7x4', 56, 4, { type: 'cc' });
-    const vccR = place(s, 'vcc', 39, -3);
+    const rn = place(s, 'resistor_net', 36, 4, { text: '470' });
+    const seg = place(s, 'seg7x4', 52, 4, { type: 'cc' });
+    const vccR = place(s, 'vcc', 37, -2);
     wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
-    for (let i = 0; i < 8; i++) {
-      const net = names[i];
-      const mp = u.pinGrid(38 - i);          // P0 口倒序：P0.0=38、P0.7=31
-      netTerminal(s, u, names[i], 34, mp.y, net);
-      const rp = rn.pinGrid(i + 1);
-      netTerminal(s, rn, 'R' + (i + 1), 43, rp.y, net);
-      const sp = seg.def.pins.findIndex(p => p.name === segs[i]);
-      const gp = seg.pinGrid(sp);
-      netTerminal(s, seg, segs[i], 54, gp.y, net);
-    }
-    for (let d = 0; d < 4; d++) {
-      const net = 'P2.' + d;
-      const mp = u.pinGrid(20 + d);
-      netTerminal(s, u, 'P2.' + d, 34, mp.y, net);
-      const sp = seg.def.pins.findIndex(p => p.name === 'D' + (d + 1));
-      const gp = seg.pinGrid(sp);
-      netTerminal(s, seg, 'D' + (d + 1), 69, gp.y, net);
-    }
+    for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
+    for (let d = 0; d < 4; d++) wire(s, u, 'P2.' + d, seg, 'D' + (d + 1));
     s.refresh(); return s;
   },
   /** 矩阵键盘 + 数码管显示键值 */
   matrix_keypad: () => {
-    /* 4×4 矩阵键盘：行 R1~R4 接 P1.0~P1.3、列 C1~C4 接 P1.4~P1.7。
-     * 键盘行脚在左列、列脚在右列，8 根线若直接横跨会交叉。改用同名端子
-     * （MCU 侧 + 键盘侧）按网络标号相连，图上无长距离交叉。 */
+    /* 4×4 矩阵键盘：P1.0~P1.3 接行 R1~R4，P1.4~P1.7 接列 C1~C4，正常导线。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
     const kp = place(s, 'keypad4x4', 46, 8);
-    for (let i = 0; i < 4; i++) {
-      const net = 'R' + (i + 1);
-      const mp = u.pinGrid(i);                  // P1.0~P1.3
-      netTerminal(s, u, 'P1.' + i, 17, mp.y, net, true);
-      const kpIdx = kp.def.pins.findIndex(p => p.name === net);
-      const gp = kp.pinGrid(kpIdx);
-      netTerminal(s, kp, net, 43, gp.y, net, true);
-    }
-    for (let i = 0; i < 4; i++) {
-      const net = 'C' + (i + 1);
-      const mp = u.pinGrid(i + 4);              // P1.4~P1.7
-      netTerminal(s, u, 'P1.' + (i + 4), 17, mp.y, net, true);
-      const kpIdx = kp.def.pins.findIndex(p => p.name === net);
-      const gp = kp.pinGrid(kpIdx);
-      netTerminal(s, kp, net, 60, gp.y, net, true);
-    }
+    for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + i, kp, 'R' + (i + 1));
+    for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + (i + 4), kp, 'C' + (i + 1));
     s.refresh(); return s;
   },
   /**
@@ -2833,37 +2759,25 @@ export const PRESETS = {
   },
   /** I2C：AT24C02 */
   i2c: () => {
-    /*
-     * I2C EEPROM：SCL/SDA 用同名端子（网络标号）连接 MCU 与 AT24C02，
-     * 消除两条横跨全图的长导线；上拉电阻就近放在 EEPROM 侧。
-     * P2.0=SCL、P2.1=SDA，与起始代码一致。
-     */
+    /* I2C EEPROM：正常导线。EEPROM 的 SDA/SCL/WP/VCC 在右列、GND 在左列，
+     * 电源/上拉电阻放右侧、地放左侧，就近接入，不穿器件本体。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const mem = place(s, 'at24c02', 48, 5);
-    const vccM = place(s, 'vcc', 49, 0);
-    const gndM = place(s, 'gnd', 49, 17);
-    wire(s, mem, 'VCC', vccM, 'VCC');
+    const mem = place(s, 'at24c02', 48, 18);
+    const gndM = place(s, 'gnd', 44, 25);          // GND 在 EEPROM 左侧（GND 脚在左列）
     wire(s, mem, 'GND', gndM, 'GND');
-    wire(s, mem, 'WP', gndM, 'GND');
-    // SCL：MCU P2.0 ↔ EEPROM SCL，同名端子
-    const mScl = u.pinGrid(20);       // P2.0
-    netTerminal(s, u, 'P2.0', 34, mScl.y, 'SCL', true);
-    const eScl = mem.pinGrid(mem.def.pins.findIndex(p => p.name === 'SCL'));
-    netTerminal(s, mem, 'SCL', 44, eScl.y, 'SCL', true);
-    // SDA：MCU P2.1 ↔ EEPROM SDA
-    const mSda = u.pinGrid(21);       // P2.1
-    netTerminal(s, u, 'P2.1', 34, mSda.y, 'SDA', true);
-    const eSda = mem.pinGrid(mem.def.pins.findIndex(p => p.name === 'SDA'));
-    netTerminal(s, mem, 'SDA', 44, eSda.y, 'SDA', true);
-    // 上拉电阻：就近放 EEPROM 右侧，一端接 VCC、一端接同名 SCL/SDA 端子
-    const r1 = place(s, 'resistor', 58, 5, { text: '4.7k' });
-    const r2 = place(s, 'resistor', 58, 11, { text: '4.7k' });
-    const vccR = place(s, 'vcc', 59, -2);
-    wire(s, r1, '1', vccR, 'VCC'); wire(s, r2, '1', vccR, 'VCC');
-    netTerminal(s, r1, '2', 63, 5, 'SCL', true);
-    netTerminal(s, r2, '2', 63, 11, 'SDA', true);
+    const gndW = place(s, 'gnd', 62, 21);
+    wire(s, mem, 'WP', gndW, 'GND');
+    // 电源与上拉电阻放 EEPROM 右侧（SDA/SCL/VCC 都在右列）
+    const vccM = place(s, 'vcc', 58, 25);
+    wire(s, mem, 'VCC', vccM, 'VCC');
+    const r1 = place(s, 'resistor', 58, 18, { text: '4.7k' });
+    const r2 = place(s, 'resistor', 58, 21, { text: '4.7k' });
+    wire(s, vccM, 'VCC', r1, '1'); wire(s, vccM, 'VCC', r2, '1');
+    wire(s, r1, '2', mem, 'SCL'); wire(s, r2, '2', mem, 'SDA');
+    wire(s, u, 'P2.0', mem, 'SCL');
+    wire(s, u, 'P2.1', mem, 'SDA');
     s.refresh(); return s;
   },
   /** SPI：74HC595 驱动 8 位 LED */

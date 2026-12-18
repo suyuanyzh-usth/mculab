@@ -456,7 +456,10 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
 .canvas-wrap.is-empty .canvas-empty { display: grid; }
 /* 框选矩形 */
 .marquee { fill: rgba(26, 115, 232, .10); stroke: #1a73e8; stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
-#schCanvas { cursor: default; }
+/* 原理图是一张交互画布，绝不能让浏览器把器件标注/端子名称当文本选中——
+ * 点导线时若顺带选中附近文字，会显示成一片蓝底白字，看起来像"附近元件都被选中"。
+ * user-select:none + pointerdown 的 preventDefault 双保险根治这个视觉假象。 */
+#schCanvas { cursor: default; user-select: none; -webkit-user-select: none; }
 #schCanvas.tool-wire { cursor: crosshair; }
 #schCanvas.tool-delete { cursor: not-allowed; }
 /*

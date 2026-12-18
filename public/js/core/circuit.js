@@ -448,18 +448,23 @@ export const DEVICE_DEFS = {
    *     每轮仿真在所有器件刷新之后统一求解一遍，探头采样后由示波器面板绘制。
    */
   dac0832: {
-    /* 引脚按 DIP-20 实物排布：左列 1(CS)~10(DGND) 从上到下，右列 20(VCC)~11(IOUT1) 从上到下 */
-    label: 'DAC0832', category: 'module', w: 10, h: 13,
+    /* 引脚按 Proteus 教材逻辑符号排布（与参考图一致）：8 位数据线 DI0~DI7 全在左侧、
+     * 从上到下 DI7→DI0，这样 P2 口经排阻可用平行短导线接入、不交叉。
+     * 物理脚号仍保留（p 的第二参数），只按功能重新分组摆放；仿真按引脚名读，不受影响。 */
+    label: 'DAC0832', category: 'module', w: 10, h: 14,
     pins: [
-      /* CS/WR1/WR2/XFER 均为低电平有效（datasheet 名称顶上有横线），alt='activeLow' 标记 */
-      p('CS', 1, 0, 0, 'left', 'i', 'activeLow'), p('WR1', 2, 0, 1, 'left', 'i', 'activeLow'), p('AGND', 3, 0, 2, 'left', 'gnd'),
-      p('DI3', 4, 0, 3, 'left', 'i'), p('DI2', 5, 0, 4, 'left', 'i'), p('DI1', 6, 0, 5, 'left', 'i'), p('DI0', 7, 0, 6, 'left', 'i'),
-      p('VREF', 8, 0, 7, 'left', 'pwr'), p('Rfb', 9, 0, 8, 'left'), p('DGND', 10, 0, 9, 'left', 'gnd'),
-      /* 引脚编号以 TI datasheet SNAS534B 为准：17=XFER、18=WR2（旧版把两脚写反了） */
-      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'), p('WR2', 18, 10, 2, 'right', 'i', 'activeLow'),
-      p('XFER', 17, 10, 3, 'right', 'i', 'activeLow'), p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
-      p('DI6', 14, 10, 6, 'right', 'i'), p('DI7', 13, 10, 7, 'right', 'i'),
-      p('IOUT2', 12, 10, 8, 'right'), p('IOUT1', 11, 10, 9, 'right')
+      /* 左列：控制 + 8 位数据总线（DI7 在上、DI0 在下）+ 基准/反馈/地 */
+      p('CS', 1, 0, 0, 'left', 'i', 'activeLow'), p('WR1', 2, 0, 1, 'left', 'i', 'activeLow'),
+      p('DI7', 13, 0, 2, 'left', 'i'), p('DI6', 14, 0, 3, 'left', 'i'),
+      p('DI5', 15, 0, 4, 'left', 'i'), p('DI4', 16, 0, 5, 'left', 'i'),
+      p('DI3', 4, 0, 6, 'left', 'i'), p('DI2', 5, 0, 7, 'left', 'i'),
+      p('DI1', 6, 0, 8, 'left', 'i'), p('DI0', 7, 0, 9, 'left', 'i'),
+      p('VREF', 8, 0, 10, 'left', 'pwr'), p('Rfb', 9, 0, 11, 'left'),
+      p('AGND', 3, 0, 12, 'left', 'gnd'), p('DGND', 10, 0, 13, 'left', 'gnd'),
+      /* 右列：电源 + 其余控制 + 模拟输出 */
+      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'),
+      p('WR2', 18, 10, 2, 'right', 'i', 'activeLow'), p('XFER', 17, 10, 3, 'right', 'i', 'activeLow'),
+      p('IOUT2', 12, 10, 4, 'right'), p('IOUT1', 11, 10, 5, 'right')
     ],
     props: { vref: 5 }, sim: 'dac0832'
   },
@@ -528,7 +533,10 @@ export const DEVICE_DEFS = {
   terminal: {
     label: '接线端子', category: 'power', w: 2, h: 1,
     pins: [p('T', 1, 0, 0, 'left', 'i')],
-    props: { text: '' }, sim: 'none'
+    props: { text: '' }, sim: 'none',
+    /* 端子不允许从元件库/右键菜单自由放置：只能通过"连线工具点引脚→点空白"创建，
+     * 保证每个端子都连着导线，移动时导线跟随，不会留下悬空端子。 */
+    noPalette: true
   }
 };
 

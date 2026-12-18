@@ -283,7 +283,8 @@ function renderPalette() {
   box.innerHTML = '';
   for (const cat of CATEGORIES) {
     const items = Object.entries(DEVICE_DEFS).filter(([, d]) =>
-      d.category === cat.id && (!kw || (d.label + ' ' + Object.keys(d).join(' ')).toLowerCase().includes(kw)));
+      d.category === cat.id && !d.noPalette &&
+      (!kw || (d.label + ' ' + Object.keys(d).join(' ')).toLowerCase().includes(kw)));
     if (!items.length) continue;
     const g = el('div', { class: 'pal-group' }, [el('h4', { text: cat.label })]);
     for (const [type, d] of items) {
@@ -599,7 +600,7 @@ function toGrid(evt) {
 const CTX_ITEMS = [
   { type: 'vcc', label: 'VCC 电源 (+5V)', ico: 'V' },
   { type: 'gnd', label: 'GND 接地', ico: 'G' },
-  { type: 'terminal', label: '接线端子', ico: '◎' },
+  /* 接线端子不进右键菜单：只能"连线工具点引脚→点空白"创建，保证端子必连导线 */
   { type: '__junction', label: '接线结点（交叉点）', ico: '●' },
   { sep: true },
   { type: 'resistor', label: '电阻', ico: 'R' },
@@ -922,6 +923,10 @@ function bindCanvas() {
 
   svg.addEventListener('pointerdown', (e) => {
     if (e.button === 2) return;          // 右键交给 contextmenu
+    /* 阻止浏览器把 SVG 里的器件标注/端子名称当文本选中：
+     * 点导线时若顺带选中附近文字，会显示成一片蓝底白字，看起来像"附近元件都被选中"
+     * （用户反复反馈的假象）。画布是交互区，不该有文本选择行为。 */
+    if (e.button === 0) e.preventDefault();
     const t = e.target;
     /*
      * 关键修复：SVG 里真正被点中的是最内层的 <rect>/<line>/<text>，
