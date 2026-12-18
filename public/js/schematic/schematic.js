@@ -2543,7 +2543,7 @@ export const PRESETS = {
      * 参考图 P20~P27（平台口径写作 P2.0）。
      */
     const s = new Schematic(); s.onStatus = () => { };
-    s._autoRoute = true;
+    // 关闭自动绕行：端子短连线用直线，避免绕出交叉
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
 
@@ -2596,10 +2596,13 @@ export const PRESETS = {
     netTerminal(s, u, 'P3.6', 26, mpWr.y, '/WR');
     netTerminal(s, dac, 'WR1', 57, 6, '/WR');
     netTerminal(s, dac, 'WR2', 71, 7, '/WR');
-    const gndDac = place(s, 'gnd', 60, 20);
-    wire(s, dac, 'XFER', gndDac, 'GND');
-    wire(s, dac, 'AGND', gndDac, 'GND');
-    wire(s, dac, 'DGND', gndDac, 'GND');
+    /* DAC 三个地脚就近各接一只 gnd 符号（gnd 符号按网络名自动同网），
+     * 不再把三根线都拉到同一个地符号造成交叉。 */
+    /* DAC 三个地脚各接一个紧凑的 GND 端子（1 格高），靠 GND 网络名同网，
+     * 不用高 4 格的 gnd 符号，避免与旁边的 P2.x 端子重叠。 */
+    netTerminal(s, dac, 'AGND', 55, 7, 'GND', true);
+    netTerminal(s, dac, 'DGND', 55, 14, 'GND', true);
+    netTerminal(s, dac, 'XFER', 74, 8, 'GND', true);
 
     /* ---- VREF 基准：DAC 上方独立一行，+5V→680Ω→5.1V 稳压→100n 滤波 ---- */
     const vRefTop = place(s, 'vcc', 68, -14);
@@ -2830,20 +2833,37 @@ export const PRESETS = {
   },
   /** I2C：AT24C02 */
   i2c: () => {
+    /*
+     * I2C EEPROM：SCL/SDA 用同名端子（网络标号）连接 MCU 与 AT24C02，
+     * 消除两条横跨全图的长导线；上拉电阻就近放在 EEPROM 侧。
+     * P2.0=SCL、P2.1=SDA，与起始代码一致。
+     */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    // EEPROM 改成 8×10 的竖长方形后，下面要给 GND 让出位置（原来 8×8 时贴得太近）
     const mem = place(s, 'at24c02', 48, 5);
-    const vccM = place(s, 'vcc', 49, 0);           // EEPROM 的就近电源
+    const vccM = place(s, 'vcc', 49, 0);
     const gndM = place(s, 'gnd', 49, 17);
-    const r1 = place(s, 'resistor', 40, 18, { text: '4.7k' }), r2 = place(s, 'resistor', 40, 23, { text: '4.7k' });
     wire(s, mem, 'VCC', vccM, 'VCC');
     wire(s, mem, 'GND', gndM, 'GND');
     wire(s, mem, 'WP', gndM, 'GND');
-    wire(s, u, 'P2.0', mem, 'SCL'); wire(s, u, 'P2.1', mem, 'SDA');
-    wire(s, r1, '1', vccM, 'VCC'); wire(s, r1, '2', mem, 'SCL');
-    wire(s, r2, '1', vccM, 'VCC'); wire(s, r2, '2', mem, 'SDA');
+    // SCL：MCU P2.0 ↔ EEPROM SCL，同名端子
+    const mScl = u.pinGrid(20);       // P2.0
+    netTerminal(s, u, 'P2.0', 34, mScl.y, 'SCL', true);
+    const eScl = mem.pinGrid(mem.def.pins.findIndex(p => p.name === 'SCL'));
+    netTerminal(s, mem, 'SCL', 44, eScl.y, 'SCL', true);
+    // SDA：MCU P2.1 ↔ EEPROM SDA
+    const mSda = u.pinGrid(21);       // P2.1
+    netTerminal(s, u, 'P2.1', 34, mSda.y, 'SDA', true);
+    const eSda = mem.pinGrid(mem.def.pins.findIndex(p => p.name === 'SDA'));
+    netTerminal(s, mem, 'SDA', 44, eSda.y, 'SDA', true);
+    // 上拉电阻：就近放 EEPROM 右侧，一端接 VCC、一端接同名 SCL/SDA 端子
+    const r1 = place(s, 'resistor', 58, 5, { text: '4.7k' });
+    const r2 = place(s, 'resistor', 58, 11, { text: '4.7k' });
+    const vccR = place(s, 'vcc', 59, -2);
+    wire(s, r1, '1', vccR, 'VCC'); wire(s, r2, '1', vccR, 'VCC');
+    netTerminal(s, r1, '2', 63, 5, 'SCL', true);
+    netTerminal(s, r2, '2', 63, 11, 'SDA', true);
     s.refresh(); return s;
   },
   /** SPI：74HC595 驱动 8 位 LED */
