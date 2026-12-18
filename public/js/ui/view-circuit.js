@@ -1167,6 +1167,27 @@ function bindCanvas() {
       hint('拖出方框可框选元件；按住鼠标滚轮拖动可平移画布。');
       return;
     }
+    /*
+     * 连线模式 + 已选起点、点空白：Proteus 式放置接线端口。
+     * 从起点引脚拉出的悬空导线落在此处，就地生成一个接线端子并接上；
+     * 双击端子即可用现有「引出器件 / 器件引脚」下拉定义它的网络标号。
+     */
+    if (sch.tool === 'wire' && sch.pendingWire) {
+      const a = sch.pendingWire;
+      const A = sch.parts.find(x => x.id === a.comp);
+      const t = sch.addPart('terminal', gx, gy, { checkOverlap: false });
+      if (A && t) {
+        const ga = A.pinGrid(a.pin), gt = t.pinGrid(0);
+        sch.connectPin({ comp: A.id, pin: a.pin, gx: ga.x, gy: ga.y },
+                       { comp: t.id, pin: 0, gx: gt.x, gy: gt.y });
+        sch.sel = new Set([t.id]);
+        pushHistory();
+        setStatus('已在此放置接线端子，双击端子可定义其对应管脚', 'ok');
+      }
+      sch.pendingWire = null;
+      clearWirePreview(); render();
+      return;
+    }
     // 连线/删除模式下点空白：只是取消当前操作，不移动视图
     sch.pendingWire = null;
     sch.sel.clear();
@@ -1216,24 +1237,13 @@ function bindCanvas() {
         const clash = sch.parts.find(q => q.id !== p.id && q.overlaps(p));
         if (clash) { p.x = o.x; p.y = o.y; setStatus('移动受阻：元件不可重叠', 'warn'); }
       }
-      sch.rebindWireEndpoints(drag.ids);
       /*
-       * 关键：拖动过程中对"相连的导线"实时重布线。
-       *
-       * 只做 rebindWireEndpoints 的话，端点跟着引脚走了、中间拐点还留在原地，
-       * 导线就会临时变成"从引脚斜着扯出去再折回来"的样子 —— 学生截图反馈的
-       * "拖单片机时那一排线像连错了"就是这个瞬间。重布一遍让每根线始终是最优
-       * 正交路径，拖动过程中就不会出现这种错觉。
-       * 只在跨格时重布（同格内多次 pointermove 没有意义），且限制条数，
-       * 保证 60fps 手感；条数过多时退回增量绘制，松手后再统一整理。
+       * 移动器件时导线不自适应：只把绑在引脚上的端点跟过去，走线与拐点保持原样。
+       * 旧版在这里调 rerouteWires 做整线重排，导致拖动一个元件时满屏导线跟着跳，
+       * 学生无法照着参考图对齐。Proteus 的语义是"导线被拉伸、不重新规划"，此处照此。
+       * rebindWireEndpoints 仅更新端点并做最小正交维持，不会跨图重排。
        */
-      const cellMoved = !drag.lastCell || drag.lastCell.gx !== gx || drag.lastCell.gy !== gy;
-      if (cellMoved) {
-        drag.lastCell = { gx, gy };
-        if (drag.wireIds.length && drag.wireIds.length <= 16) {
-          try { sch.rerouteWires(drag.ids); } catch { /* 布线失败不影响拖动 */ }
-        }
-      }
+      sch.rebindWireEndpoints(drag.ids);
       drag.moved = true;
       // 关键：拖动过程中只做增量绘制（改 transform / points），不重建整图
       paintDrag(drag.ids, drag.wireIds);
@@ -1290,10 +1300,8 @@ function bindCanvas() {
     }
     // 任何拖动（元件/导线/拐点）结束后都记一条撤销记录
     if (drag && drag.moved) {
-      // 松手时把相连导线再整体整理一次（含消解互重叠），保证落位后最干净
-      if (drag.mode === 'move' && drag.ids) {
-        try { sch.rerouteWires(drag.ids); sch.resolveOverlaps(6); } catch { /* 整理失败不阻断 */ }
-      }
+      /* 松手时不再整线重排/消解重叠：与拖动过程一致，导线保持原走向。
+       * 端点已在 pointermove 里跟随引脚，电气连通不受影响。 */
       pushHistory();
     }
     // 拖动期间是增量绘制，这里做一次完整重绘：清掉临时 transform、刷新净表/诊断/统计
@@ -1378,8 +1386,45 @@ function onKey(e) {
     if (wireIds.length) { sch.wires = sch.wires.filter(w => !wireIds.includes(w.id)); sch.refresh(); }
     render(); pushHistory();
   }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelectedParts(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteParts(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+}
+
+/* ================================================================ 复制 / 粘贴
+ * 只复制元件（含属性/旋转/镜像），不复制导线：导线要重新连，避免复制后
+ * 一根线两端指向新元件造成难查的重叠。剪贴板是内存级的，刷新即清空。
+ */
+let partClipboard = [];
+let pasteOffset = 0;
+function copySelectedParts() {
+  const ids = [...sch.sel];
+  const parts = ids.map(id => sch.parts.find(p => p.id === id)).filter(Boolean);
+  if (!parts.length) { setStatus('请先选中要复制的元件', 'warn'); return; }
+  partClipboard = parts.map(p => ({
+    type: p.type, x: p.x, y: p.y, rot: p.rot, mirror: !!p.mirror,
+    props: JSON.parse(JSON.stringify(p.props || {}))
+  }));
+  pasteOffset = 0;
+  setStatus(`已复制 ${parts.length} 个元件（Ctrl+V 粘贴）`, 'ok');
+}
+function pasteParts() {
+  if (!partClipboard.length) { setStatus('剪贴板为空，请先 Ctrl+C 复制元件', 'warn'); return; }
+  pasteOffset += 2;                       // 每次粘贴向右下错开 2 格，避免压在原图上
+  const made = [];
+  for (const src of partClipboard) {
+    const x = src.x + pasteOffset, y = src.y + pasteOffset;
+    const p = sch.addPart(src.type, x, y, { checkOverlap: false });
+    if (!p) continue;
+    p.rot = src.rot; p.mirror = src.mirror;
+    Object.assign(p.props, src.props);
+    made.push(p.id);
+  }
+  if (!made.length) return;
+  sch.sel = new Set(made);
+  sch.refresh(); render(); pushHistory();
+  setStatus(`已粘贴 ${made.length} 个元件（再按 Ctrl+V 继续错开粘贴）`, 'ok');
 }
 
 /* ================================================================ 预设 / 存取 */
