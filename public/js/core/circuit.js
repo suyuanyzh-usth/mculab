@@ -464,16 +464,15 @@ export const DEVICE_DEFS = {
     props: { vref: 5 }, sim: 'dac0832'
   },
   opamp741: {
-    /* 标准运放符号布局：2(IN−)/3(IN+) 在左侧（2 下 3 上），6(OUT) 在右顶点，
-       7(V+)/5(OB)/1(OA) 从上斜边向上伸出，4(V−) 从底边向下伸出；8 空脚不画 */
+    /* 管脚排列与 Proteus/教材图一致：左侧 3(IN+) 在上、2(IN−) 在下，6(OUT) 右顶点；
+       7(V+) 顶、4(V−)/1(OA)/5(OB) 在底部（1、5 为调零/偏置脚）；8 空脚不画。 */
     label: 'UA741 运放', category: 'module', w: 8, h: 6,
     pins: [
-      p('IN-', 2, 0, 2, 'left', 'i'), p('IN+', 3, 0, 4, 'left', 'i'),
+      p('IN+', 3, 0, 2, 'left', 'i'), p('IN-', 2, 0, 4, 'left', 'i'),
       p('OUT', 6, 8, 3, 'right', 'o'),
-      p('V+', 7, 3.5, 0, 'top', 'pwr'), p('V-', 4, 3.5, 6, 'bottom', 'pwr'),
-      /* 顶部三脚均匀落在上斜边 x∈[X+30,X+74] 内；OA 旧值 7.5 → x=X+90 超出
-         斜边终点，竖线会一路画到 Y+44 穿过 OUT 线，序号「1」飘到输出旁。 */
-      p('OB', 5, 5.0, 0, 'top'), p('OA', 1, 6.5, 0, 'top')
+      p('V+', 7, 4, 0, 'top', 'pwr'),
+      p('V-', 4, 2.5, 6, 'bottom', 'pwr'),
+      p('OA', 1, 4.5, 6, 'bottom'), p('OB', 5, 6.5, 6, 'bottom')
     ],
     props: { mode: 'inv', gain: 1, vsat: 12 }, sim: 'opamp'
   },
@@ -524,9 +523,11 @@ export const DEVICE_DEFS = {
    * 与 junction（交叉结点）不同：端子可放在任意位置、本身就是连线端点，
    * 用于标注 P20~P27 这类排针/接口，或给一段网络命名。不参与仿真。
    */
+  /* 接线端子做紧凑：本体高 1 格（原 2 格）、引脚落在左上角 (0,0)，
+   * 这样从连续引脚（间距 1 格）引出的端子能紧贴排列在同一列，导线水平等长、不拐弯。 */
   terminal: {
-    label: '接线端子', category: 'power', w: 2, h: 2,
-    pins: [p('T', 1, 0, 1, 'left', 'i')],
+    label: '接线端子', category: 'power', w: 2, h: 1,
+    pins: [p('T', 1, 0, 0, 'left', 'i')],
     props: { text: '' }, sim: 'none'
   }
 };

@@ -1176,14 +1176,12 @@ function bindCanvas() {
       const a = sch.pendingWire;
       const A = sch.parts.find(x => x.id === a.comp);
       /*
-       * 端子引脚 T 在本体 dy=1 行。放置时把端子上移一格，让 T 与起点引脚**同一行**，
-       * 这样从连续引脚（如 P0.4/P0.5/P0.6）引出的导线都是水平直线、彼此并列，
-       * 不会因点击位置偏低而拐出弯折（用户截图反馈的"导线弯、不并列"）。
-       * x 仍用点击的列，端子落在用户想要的位置。
+       * 端子本体已缩小到 1 格、引脚落在左上角。放置时 y 取起点引脚所在行，
+       * 导线从引脚水平引出；x 由点击列决定——连续引脚只要在同一列依次点击，
+       * 端子就紧贴排列、导线水平等长并列（配合缩小后的端子，不再长短不一）。
        */
       const ga = A ? A.pinGrid(a.pin) : null;
-      const ty = ga ? ga.y - 1 : gy;
-      const t = sch.addPart('terminal', gx, ty, { checkOverlap: false });
+      const t = sch.addPart('terminal', gx, ga ? ga.y : gy, { checkOverlap: false });
       if (A && t) {
         const gt = t.pinGrid(0);
         sch.connectPin({ comp: A.id, pin: a.pin, gx: ga.x, gy: ga.y },

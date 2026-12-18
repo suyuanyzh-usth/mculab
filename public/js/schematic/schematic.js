@@ -998,6 +998,10 @@ export class Schematic {
      */
     for (const c of this.parts) {
       if (c.type !== 'terminal') continue;
+      /* 自定义网络标号端子（如 AOUT/RFB/VREF）：保留用户指定的 text，不按所连引脚改名。
+       * 这类端子靠"同名"把分布在不同引脚上的点并为同一网络；若在这里按端口名改名，
+       * 先放的端子被改、后放的仍用原名，同名合并就会失效（网表在 build 阶段已建好）。 */
+      if (c.props?.keepText) continue;
       const bind = c.props?.bind;
       if (bind) {
         // 同类器件被删除后序号会重排，绑定端子的名字跟着当前实例编号更新
@@ -1632,25 +1636,21 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'terminal': {
-      /* 接线端子：实心圆点 + 网络名，放在任意位置表示该网络在此引出。
-       * 符号（引线+圆点）随旋转，但名称文字**始终水平正朝上**（与 Proteus 一致）——
-       * 旧代码把文字也塞进 <g rot>，旋转后名称倒过来（截图里的 TdL 就是倒转的标注）。 */
+      /* 接线端子：紧凑小圆点 + 网络名。本体高 1 格，连续引脚（间距 1 格）可紧贴排列，
+       * 导线水平等长不拐弯。符号随旋转，名称文字**始终水平正朝上**（与 Proteus 一致）。 */
       const name = part.props?.text || '?';
-      const py = Y + g2p(def.pins[0].dy);
-      /* 符号跟着旋转 */
+      const py = Y + g2p(def.pins[0].dy);   // 引脚 T 落在左上角 (0,0) → py = Y
+      /* 符号跟着旋转：短引线 + 小圆点，整体压在 1 格内 */
       const symbol = `<g ${rot}>
-        <line x1="${X}" y1="${py}" x2="${X + 12}" y2="${py}" stroke="#1a7f37" stroke-width="1.6"/>
-        <circle cx="${X + 15}" cy="${py}" r="4" fill="#1a7f37" stroke="#0c5223" stroke-width="0.9"/>
+        <line x1="${X}" y1="${py}" x2="${X + 7}" y2="${py}" stroke="#1a7f37" stroke-width="1.4"/>
+        <circle cx="${X + 9}" cy="${py}" r="2.6" fill="#1a7f37" stroke="#0c5223" stroke-width="0.8"/>
       </g>`;
-      /*
-       * 文字锚点用旋转后的实际引线终点。引脚 T 局部在 (0,1)，圆点在局部 (X+15, py)；
-       * 按 part.rot 把该点旋转到全局，文字始终水平写在其外侧，不再跟着倒。
-       */
-      const dot = rotatedPoint(part, X + 15, py);
-      let tx = dot.x + 7, ty = dot.y + 3, anchor = 'start';
-      if (part.rot === 180) { tx = dot.x - 7; anchor = 'end'; }
-      else if (part.rot === 90 || part.rot === 270) { tx = dot.x + 6; ty = dot.y + 3; anchor = 'start'; }
-      body = symbol + `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="8" font-weight="700"
+      /* 文字锚点用旋转后的小圆点位置，文字水平写在外侧 */
+      const dot = rotatedPoint(part, X + 9, py);
+      let tx = dot.x + 5, ty = dot.y + 2.6, anchor = 'start';
+      if (part.rot === 180) { tx = dot.x - 5; anchor = 'end'; }
+      else if (part.rot === 90 || part.rot === 270) { tx = dot.x + 5; ty = dot.y + 2.6; anchor = 'start'; }
+      body = symbol + `<text x="${tx}" y="${ty}" text-anchor="${anchor}" font-size="7" font-weight="700"
         fill="#1a7f37" font-family="ui-monospace,Consolas,monospace">${esc(name)}</text>`;
       break;
     }
@@ -1897,9 +1897,9 @@ export function renderPart(part, sim, sch) {
       }
       body = `<g ${rot}>
         <path d="M${X + 30},${Y + 14} L${X + 30},${Y + 58} L${X + 74},${Y + 36} Z" fill="#f3f7ff" stroke="#3a4250" stroke-width="1.6"/>
-        <text x="${X + 37}" y="${Y + 27}" font-size="12" font-weight="700" fill="#3a4250">−</text>
-        <text x="${X + 37}" y="${Y + 50}" font-size="12" font-weight="700" fill="#3a4250">+</text>
-        <text x="${X + 62}" y="${Y + H + 2}" text-anchor="middle" font-size="8.5" fill="#5a6472">UA741</text>
+        <text x="${X + 37}" y="${Y + 27}" font-size="12" font-weight="700" fill="#3a4250">+</text>
+        <text x="${X + 37}" y="${Y + 50}" font-size="12" font-weight="700" fill="#3a4250">−</text>
+        <text x="${X + 52}" y="${Y + 64}" text-anchor="middle" font-size="8" fill="#5a6472">UA741</text>
         ${opins}</g>`;
       break;
     }
@@ -2346,8 +2346,8 @@ function place(sch, type, x, y, props) {
  * 在 (x,y) 放一个接线端子（网络标号），用一小段导线把它接到 (part,pinName) 引脚，
  * 并把端子名设为 text。同名端子在网表里电气相连，可替代元件之间的长距离交叉导线。
  */
-function netTerminal(sch, part, pinName, x, y, text) {
-  const t = place(sch, 'terminal', x, y, { text });
+function netTerminal(sch, part, pinName, x, y, text, keepText = false) {
+  const t = place(sch, 'terminal', x, y, keepText ? { text, keepText: true } : { text });
   wire(sch, part, pinName, t, 'T');
   return t;
 }
@@ -2533,96 +2533,111 @@ export const PRESETS = {
    *   探头 A 看放大限幅后的输出，探头 B 看 DAC 原始输出（画面上可叠加对比）。
    */
   dac_wave: () => {
+    /*
+     * DAC0832 波形发生器 —— 布局按信号流从左到右分区，跨模块信号一律用
+     * 接线端子（网络标号）相连，避免长距离导线交叉：
+     *   按键区 → 单片机 → [P2 数据端子] → 排阻 → [P2 端子] → DAC0832
+     *                                        └ [控制端子] ──────┘
+     *   DAC → 运放 UA741 → 示波器；VREF 稳压支路与电源就近放置。
+     * 只用 P2 口输出波形：起始代码 `P2 = SIN_code[i]`，题目说明 P2.0~P2.7，
+     * 参考图 P20~P27（平台口径写作 P2.0）。
+     */
     const s = new Schematic(); s.onStatus = () => { };
-    s._autoRoute = true;   // 元件密集，用自动绕行减少交叉
+    s._autoRoute = true;
     const u = place(s, 'mcu', 30, 6);
     mcuPower(s, u);
 
-    /* ---- 晶振：竖放，两只 30pF，接地端汇到一点（按用户要求保留） ---- */
+    /* 晶振：MCU 左下方，两只 30pF 接地汇一点 */
     const x1 = place(s, 'crystal', 22, 27, { text: '11.0592M' }); x1.rot = 90;
     const c1 = place(s, 'capacitor', 14, 26, { text: '30p' });
     const c2 = place(s, 'capacitor', 14, 32, { text: '30p' });
     const gndX = place(s, 'gnd', 17, 36);
-    wire(s, x1, '1', u, 'XTAL2');
-    wire(s, x1, '2', u, 'XTAL1');
-    wire(s, c1, '2', x1, '1');
-    wire(s, c2, '2', x1, '2');
-    wire(s, c1, '1', gndX, 'GND');
-    wire(s, c2, '1', gndX, 'GND');
+    wire(s, x1, '1', u, 'XTAL2'); wire(s, x1, '2', u, 'XTAL1');
+    wire(s, c1, '2', x1, '1'); wire(s, c2, '2', x1, '2');
+    wire(s, c1, '1', gndX, 'GND'); wire(s, c2, '1', gndX, 'GND');
 
-    /* ---- 五个波形选择键：P1.0~P1.4 → 按键 → 地 ---- */
+    /* 五个波形选择键：P1.0~P1.4 → 按键 → 地 */
     const names = ['正弦', '方波', '三角', '梯形', '锯齿'];
     for (let i = 0; i < 5; i++) {
       const k = place(s, 'key', 2 + i * 5, 8, { text: names[i] });
       const g = place(s, 'gnd', 3 + i * 5, 14);
-      wire(s, u, 'P1.' + i, k, '1');
-      wire(s, k, '2', g, 'GND');
+      wire(s, u, 'P1.' + i, k, '1'); wire(s, k, '2', g, 'GND');
     }
 
-    /* ---- DAC0832：P2 口经上拉排阻接 DI0~DI7 ----
-     * 必须用 P2 口：起始代码用 `P2 = SIN_code[i]` 输出波形，题目说明也写
-     * "P2.0~P2.7 接 DAC0832 的 DI0~DI7"，参考图标注 P20~P27。
-     * 旧版误用 P0 口接 DAC，导致图与代码/题目不一致、仿真不出波形。
-     *
-     * 连线方式按用户要求改用**接线端子（网络标号）**，不再画 MCU→排阻的
-     * 8 根长交叉导线：每条 P2.x 网络放两个同名端子，一个接单片机 P2.x、
-     * 一个接排阻对应分路；同名端子在网表里相连。参考图的 P20~P27 正是这种
-     * 网络标号，平台口径写作 P2.0~P2.7。 ---- */
-    const rn = place(s, 'resistor_net', 44, 3, { text: '10k×8' });
-    const vccPull = place(s, 'vcc', 47, -6);
+    /* ---- P2 数据总线：三处同名端子相连，零长距离交叉 ----
+     * 每条 P2.x 放三个端子：①接 MCU 的 P2.x ②接排阻分路 R(x+1) ③接 DAC 的 DIx。
+     * 同名端子电气相连，等价于"P2.x → 上拉排阻 → DAC DIx"，但图上没有交叉导线。 */
+    const rn = place(s, 'resistor_net', 46, 4, { text: '10k' });
+    const vccPull = place(s, 'vcc', 47, -4);
     wire(s, rn, 'COM', vccPull, 'VCC');
-    const dac = place(s, 'dac0832', 54, 4);
+    const dac = place(s, 'dac0832', 60, 5);
     for (let i = 0; i < 8; i++) {
-      const netName = 'P2.' + i;
-      // 单片机侧端子：放在 MCU 右边界外 x=43（MCU 占 30~42），按 2 格间距排开避免端子相撞
-      netTerminal(s, u, 'P2.' + i, 43, 20 + i * 2, netName);
-      // 排阻侧端子：排在排阻正下方一列（排阻占 y=3~11），同样 2 格间距
-      netTerminal(s, rn, 'R' + (i + 1), 45, 12 + i * 2, netName);
-      // 排阻分路 → DAC DIx 保持短连线
-      wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
+      const net = 'P2.' + i;
+      // MCU 侧：贴 MCU 右边界，按 P2.x 引脚真实行排（P2.0 在 dy19 最下、P2.7 在 dy12 最上）
+      const mp = u.pinGrid(20 + i);
+      netTerminal(s, u, 'P2.' + i, 43, mp.y, net);
+      // 排阻侧：贴排阻右边界，按 R(i+1) 真实行排
+      const rp = rn.pinGrid(i + 1);
+      netTerminal(s, rn, 'R' + (i + 1), 51, rp.y, net);
+      // DAC 侧：DI0~3 在左列、DI4~7 在右列，端子贴各自引脚外侧
+      const di = dac.def.pins.findIndex(p => p.name === 'DI' + i);
+      const dp = dac.pinGrid(di);
+      const side = dac.def.pins[di].side;
+      netTerminal(s, dac, 'DI' + i, side === 'left' ? 57 : 71, dp.y, net);
     }
 
-    /* ---- DAC 控制信号：ILE→+5V，CS/WR1/WR2→单片机，XFER 接地（直通方式） ---- */
-    const vccDac = place(s, 'vcc', 66, 0);
+    /* ---- DAC 控制信号：同名端子，消除横跨长导线 ---- */
+    const vccDac = place(s, 'vcc', 73, 2);
     wire(s, dac, 'VCC', vccDac, 'VCC');
     wire(s, dac, 'ILE', vccDac, 'VCC');
-    wire(s, u, 'P3.2', dac, 'CS');
-    wire(s, u, 'P3.6', dac, 'WR1');
-    wire(s, u, 'P3.6', dac, 'WR2');
-    const gndDac = place(s, 'gnd', 64, 20);
+    const mpCs = u.pinGrid(11), mpWr = u.pinGrid(15);   // P3.2 / P3.6
+    netTerminal(s, u, 'P3.2', 26, mpCs.y, '/CS');
+    netTerminal(s, dac, 'CS', 57, 5, '/CS');
+    netTerminal(s, u, 'P3.6', 26, mpWr.y, '/WR');
+    netTerminal(s, dac, 'WR1', 57, 6, '/WR');
+    netTerminal(s, dac, 'WR2', 71, 7, '/WR');
+    const gndDac = place(s, 'gnd', 60, 20);
     wire(s, dac, 'XFER', gndDac, 'GND');
     wire(s, dac, 'AGND', gndDac, 'GND');
     wire(s, dac, 'DGND', gndDac, 'GND');
 
-    /* ---- VREF 基准：+5V 经电阻 + 5.1V 稳压管 + 滤波电容（案例的 RV1/D1/C5 支路）
-     * 复用 DAC 旁边的 vccDac/gndDac，避免另建电源符号造成元件重叠。 ---- */
-    const rRef = place(s, 'resistor', 62, -4, { text: '680' });
-    const zRef = place(s, 'zener', 62, 0, { vz: 5.1, text: '5.1V' });
-    const cRef = place(s, 'capacitor', 62, 4, { text: '100n' });
-    wire(s, vccDac, 'VCC', rRef, '1');
+    /* ---- VREF 基准：DAC 上方独立一行，+5V→680Ω→5.1V 稳压→100n 滤波 ---- */
+    const vRefTop = place(s, 'vcc', 68, -14);
+    const rRef = place(s, 'resistor', 66, -8, { text: '680' });
+    const zRef = place(s, 'zener', 70, -8, { vz: 5.1, text: '5.1V' });
+    const cRef = place(s, 'capacitor', 74, -8, { text: '100n' });
+    const gndRef = place(s, 'gnd', 72, -4);
+    wire(s, vRefTop, 'VCC', rRef, '1');
     wire(s, rRef, '2', zRef, 'K');
     wire(s, zRef, 'K', cRef, '1');
-    wire(s, zRef, 'A', gndDac, 'GND');
-    wire(s, cRef, '2', gndDac, 'GND');
-    wire(s, zRef, 'K', dac, 'VREF');
+    wire(s, zRef, 'A', gndRef, 'GND');
+    wire(s, cRef, '2', gndRef, 'GND');
+    netTerminal(s, zRef, 'K', 79, -8, 'VREF', true);
+    netTerminal(s, dac, 'VREF', 57, 12, 'VREF', true);
 
-    /* ---- UA741 反相放大：IOUT1→IN-，Rfb 反馈，IN+ 接地，±12V 供电 ---- */
-    const op = place(s, 'opamp741', 72, 8, { mode: 'inv', gain: 2, vsat: 12 });
-    wire(s, dac, 'IOUT1', op, 'IN-');
-    wire(s, dac, 'Rfb', op, 'OUT');
-    const opGnd = place(s, 'gnd', 70, 18);
+    /* ---- UA741 反相放大：IOUT1→IN−，Rfb 反馈，IN+ 接地，±12V ---- */
+    const op = place(s, 'opamp741', 78, 8, { mode: 'inv', gain: 2, vsat: 12 });
+    netTerminal(s, dac, 'IOUT1', 71, 14, 'AOUT', true);
+    netTerminal(s, op, 'IN-', 75, 12, 'AOUT', true);
+    netTerminal(s, dac, 'Rfb', 71, 13, 'RFB', true);
+    netTerminal(s, op, 'OUT', 87, 11, 'RFB', true);
+    const opGnd = place(s, 'gnd', 75, 18);
     wire(s, op, 'IN+', opGnd, 'GND');
-    wire(s, dac, 'IOUT2', opGnd, 'GND');
-    const vp = place(s, 'vcc12', 74, 1);
-    const vn = place(s, 'vee12', 74, 19);
+    netTerminal(s, dac, 'IOUT2', 71, 15, 'IOUT2', true);
+    netTerminal(s, opGnd, 'GND', 80, 18, 'IOUT2', true);
+    const vp = place(s, 'vcc12', 82, 2);
+    const vn = place(s, 'vee12', 82, 20);
     wire(s, op, 'V+', vp, 'VCC');
     wire(s, op, 'V-', vn, 'VCC');
 
-    /* ---- 示波器：CHA 看放大后输出，CHB 看 DAC 原始电流输出，GND 共地 ---- */
-    const osc = place(s, 'oscillo', 86, 4);
-    wire(s, op, 'OUT', osc, 'CHA');
-    wire(s, dac, 'IOUT1', osc, 'CHB');
-    wire(s, dac, 'AGND', osc, 'GND');
+    /* ---- 示波器：CHA 看放大输出，CHB 看 DAC 原始输出，共地 ---- */
+    const osc = place(s, 'oscillo', 92, 6);
+    netTerminal(s, op, 'OUT', 87, 9, 'SCOPE_A', true);
+    netTerminal(s, osc, 'CHA', 90, 8, 'SCOPE_A', true);
+    netTerminal(s, dac, 'IOUT1', 71, 16, 'SCOPE_B', true);
+    netTerminal(s, osc, 'CHB', 90, 10, 'SCOPE_B', true);
+    netTerminal(s, osc, 'GND', 90, 12, 'AGND', true);
+    netTerminal(s, dac, 'AGND', 57, 7, 'AGND', true);
 
     s.refresh(); return s;
   },

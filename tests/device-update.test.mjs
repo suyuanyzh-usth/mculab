@@ -2,7 +2,7 @@
  * device-update.test.mjs — 端子对齐/LCD1602高度/LCD12864/排阻命名
  */
 import { DEVICE_DEFS, PORT_PREFIX } from '../public/js/core/circuit.js';
-import { Schematic, Part, renderPart } from '../public/js/schematic/schematic.js';
+import { Schematic, Part, renderPart, PRESETS } from '../public/js/schematic/schematic.js';
 
 let pass = 0, fail = 0;
 const ok = (n, c, e = '') => { if (c) { pass++; console.log('  [PASS] ' + n); } else { fail++; console.log('  [FAIL] ' + n + (e ? '  → ' + e : '')); } };
@@ -36,20 +36,44 @@ try {
   const sr2 = renderPart(rn, null, null);
   ok('12 count/ohm 改后标注 220Ω', /fill="#5a6474">220Ω</.test(sr2));
 
-  // 端子对齐：Proteus 式放置让端子引脚与起点引脚同行
+  // 端子缩小：本体高 1 格、引脚在左上角 (0,0)
+  ok('13 端子本体高 1 格', DEVICE_DEFS.terminal.h === 1);
+  ok('14 端子引脚落在左上角(0,0)', DEVICE_DEFS.terminal.pins[0].dx === 0 && DEVICE_DEFS.terminal.pins[0].dy === 0);
+
+  // 连续引脚放端子：本体 1 格可紧贴、导线水平等长
   const s = new Schematic(); s.onStatus = () => { };
   const u = s.addPart('mcu', 2, 5, { checkOverlap: false });
-  const pi = u.def.pins.findIndex(p => p.name === 'P0.4');
-  const pg = u.pinGrid(pi);
-  const t = s.addPart('terminal', pg.x + 8, pg.y - 1, { checkOverlap: false });
-  const tg = t.pinGrid(0);
-  const w = s.connectPin({ comp: u.id, pin: pi, gx: pg.x, gy: pg.y }, { comp: t.id, pin: 0, gx: tg.x, gy: tg.y });
-  s.refresh();
-  ok('13 端子引脚与起点引脚同行', pg.y === tg.y);
-  ok('14 导线水平(两点同y、无弯折)', w.vertices.length === 2 && w.vertices[0].y === w.vertices[1].y);
-  const n1 = s.netlist.netOf(s.netlist.pinNet, u.id, pi);
-  const n2 = s.netlist.netOf(s.netlist.pinNet, t.id, 0);
-  ok('15 端子与引脚同网', n1 !== undefined && n1 === n2);
+  const lens = [];
+  for (const nm of ['P0.4', 'P0.5', 'P0.6']) {
+    const pi = u.def.pins.findIndex(p => p.name === nm), pg = u.pinGrid(pi);
+    const t = s.addPart('terminal', 14, pg.y, { checkOverlap: false });  // 同列、引脚同行
+    const tg = t.pinGrid(0);
+    const w = s.connectPin({ comp: u.id, pin: pi, gx: pg.x, gy: pg.y }, { comp: t.id, pin: 0, gx: tg.x, gy: tg.y });
+    lens.push({ horiz: w.vertices[0].y === w.vertices[1].y, len: Math.abs(w.vertices[1].x - w.vertices[0].x) });
+  }
+  ok('15 连续引脚端子导线水平等长并列', lens.every(x => x.horiz) && new Set(lens.map(x => x.len)).size === 1);
+
+  // UA741 管脚排列与 Proteus 参考图一致：3(+)左上、2(-)左下、7(V+)顶、4/1/5 底、6(OUT)右
+  const od = DEVICE_DEFS.opamp741;
+  const pinOf = (n) => od.pins.find(p => p.name === n);
+  ok('16 UA741 IN+(3) 在左上、IN-(2) 在左下', pinOf('IN+').num === 3 && pinOf('IN+').dy < pinOf('IN-').dy);
+  ok('17 UA741 V+(7) 在顶部', pinOf('V+').side === 'top');
+  ok('18 UA741 V-(4)/OA(1)/OB(5) 在底部', ['V-','OA','OB'].every(n => pinOf(n)?.side === 'bottom'));
+  ok('19 UA741 OUT(6) 在右侧', pinOf('OUT').side === 'right' && pinOf('OUT').num === 6);
+
+  // DAC 预设布局：电气连通 + 交叉显著减少
+  const dp = PRESETS.dac_wave();
+  const crossings = dp.wires.reduce((a, w) => a + (w.crossings || 0), 0);
+  const dacp = dp.parts.find(p => p.type === 'dac0832'), opp = dp.parts.find(p => p.type === 'opamp741');
+  const net = dp.netlist;
+  const nA = net.netOf(net.pinNet, dacp.id, dacp.def.pins.findIndex(p => p.name === 'DI0'));
+  const mcuP = dp.parts.find(p => p.type === 'mcu');
+  const nB = net.netOf(net.pinNet, mcuP.id, mcuP.def.pins.findIndex(p => p.name === 'P2.0'));
+  ok('20 DAC预设 P2.0→DAC.DI0 连通', nA !== undefined && nA === nB);
+  const nI = net.netOf(net.pinNet, dacp.id, dacp.def.pins.findIndex(p => p.name === 'IOUT1'));
+  const nO = net.netOf(net.pinNet, opp.id, opp.def.pins.findIndex(p => p.name === 'IN-'));
+  ok('21 DAC预设 IOUT1→运放IN- 连通', nI !== undefined && nI === nO);
+  ok('22 DAC预设交叉数显著减少(<60)', crossings < 60, '交叉=' + crossings);
 } catch (e) {
   ok('测试异常', false, e.stack || e.message);
 }
