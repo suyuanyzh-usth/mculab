@@ -2642,43 +2642,90 @@ export const PRESETS = {
     s.refresh(); return s;
   },
   seg_static: () => {
+    /* 静态数码管：P0.0~P0.7 经 470Ω×8 上拉排阻驱动 a~dp。
+     * 因 MCU 的 P0.7 在上、P0.0 在下，而数码管 a 在上、dp 在下，两者顺序相反，
+     * 直接连线会交叉 40 余处。这里三处用同名端子 P0.x（MCU侧/排阻侧/数码管侧），
+     * 靠网络标号连通，图上零长距离交叉，同时保持 P0.0→a 的程序段码映射不变。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const rn = place(s, 'resistor_net', 44, 4, { text: '470×8' });
-    const seg = place(s, 'seg7', 60, 4, { type: 'cc' });
-    const vccR = place(s, 'vcc', 45, -2);          // 排阻公共端 → 本地 VCC
-    const gndS = place(s, 'gnd', 62, 16);          // 数码管公共端 → 本地 GND
+    const rn = place(s, 'resistor_net', 38, 4, { text: '470' });
+    const seg = place(s, 'seg7', 56, 4, { type: 'cc' });
+    const vccR = place(s, 'vcc', 39, -3);
+    const gndS = place(s, 'gnd', 62, 15);
     wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
-    for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
+    for (let i = 0; i < 8; i++) {
+      const net = names[i];
+      const mp = u.pinGrid(38 - i);          // P0.0=索引38(dy1)、P0.7=索引31(dy8)，倒序
+      netTerminal(s, u, names[i], 34, mp.y, net);
+      const rp = rn.pinGrid(i + 1);
+      netTerminal(s, rn, 'R' + (i + 1), 43, rp.y, net);
+      const sp = seg.def.pins.findIndex(p => p.name === segs[i]);
+      const gp = seg.pinGrid(sp);
+      netTerminal(s, seg, segs[i], 54, gp.y, net);
+    }
     wire(s, seg, 'COM', gndS, 'GND');
     s.refresh(); return s;
   },
   /** 四位数码管动态扫描 */
   seg_scan: () => {
+    /* 动态扫描：段线同 seg_static 用 P0.x 端子消交叉；位选 P2.0~P2.3 也用端子。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
-    const rn = place(s, 'resistor_net', 44, 4, { text: '470×8' });
-    const seg = place(s, 'seg7x4', 60, 4, { type: 'cc' });
-    const vccR = place(s, 'vcc', 45, -2);
+    const rn = place(s, 'resistor_net', 38, 4, { text: '470' });
+    const seg = place(s, 'seg7x4', 56, 4, { type: 'cc' });
+    const vccR = place(s, 'vcc', 39, -3);
     wire(s, rn, 'COM', vccR, 'VCC');
     const names = ['P0.0', 'P0.1', 'P0.2', 'P0.3', 'P0.4', 'P0.5', 'P0.6', 'P0.7'];
     const segs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'dp'];
-    for (let i = 0; i < 8; i++) { wire(s, u, names[i], rn, 'R' + (i + 1)); wire(s, rn, 'R' + (i + 1), seg, segs[i]); }
-    for (let d = 0; d < 4; d++) wire(s, u, 'P2.' + d, seg, 'D' + (d + 1));
+    for (let i = 0; i < 8; i++) {
+      const net = names[i];
+      const mp = u.pinGrid(38 - i);          // P0 口倒序：P0.0=38、P0.7=31
+      netTerminal(s, u, names[i], 34, mp.y, net);
+      const rp = rn.pinGrid(i + 1);
+      netTerminal(s, rn, 'R' + (i + 1), 43, rp.y, net);
+      const sp = seg.def.pins.findIndex(p => p.name === segs[i]);
+      const gp = seg.pinGrid(sp);
+      netTerminal(s, seg, segs[i], 54, gp.y, net);
+    }
+    for (let d = 0; d < 4; d++) {
+      const net = 'P2.' + d;
+      const mp = u.pinGrid(20 + d);
+      netTerminal(s, u, 'P2.' + d, 34, mp.y, net);
+      const sp = seg.def.pins.findIndex(p => p.name === 'D' + (d + 1));
+      const gp = seg.pinGrid(sp);
+      netTerminal(s, seg, 'D' + (d + 1), 69, gp.y, net);
+    }
     s.refresh(); return s;
   },
   /** 矩阵键盘 + 数码管显示键值 */
   matrix_keypad: () => {
+    /* 4×4 矩阵键盘：行 R1~R4 接 P1.0~P1.3、列 C1~C4 接 P1.4~P1.7。
+     * 键盘行脚在左列、列脚在右列，8 根线若直接横跨会交叉。改用同名端子
+     * （MCU 侧 + 键盘侧）按网络标号相连，图上无长距离交叉。 */
     const s = new Schematic(); s.onStatus = () => { };
     const u = place(s, 'mcu', 20, 6);
     mcuPower(s, u);
     const kp = place(s, 'keypad4x4', 46, 8);
-    for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + i, kp, 'R' + (i + 1));
-    for (let i = 0; i < 4; i++) wire(s, u, 'P1.' + (i + 4), kp, 'C' + (i + 1));
+    for (let i = 0; i < 4; i++) {
+      const net = 'R' + (i + 1);
+      const mp = u.pinGrid(i);                  // P1.0~P1.3
+      netTerminal(s, u, 'P1.' + i, 17, mp.y, net, true);
+      const kpIdx = kp.def.pins.findIndex(p => p.name === net);
+      const gp = kp.pinGrid(kpIdx);
+      netTerminal(s, kp, net, 43, gp.y, net, true);
+    }
+    for (let i = 0; i < 4; i++) {
+      const net = 'C' + (i + 1);
+      const mp = u.pinGrid(i + 4);              // P1.4~P1.7
+      netTerminal(s, u, 'P1.' + (i + 4), 17, mp.y, net, true);
+      const kpIdx = kp.def.pins.findIndex(p => p.name === net);
+      const gp = kp.pinGrid(kpIdx);
+      netTerminal(s, kp, net, 60, gp.y, net, true);
+    }
     s.refresh(); return s;
   },
   /**
