@@ -23,6 +23,7 @@ const suites = [
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['potentiometer.test.mjs', '滑动变阻器器件'],
   ['circuit-edit.test.mjs', '编辑交互不变量(端子/移动导线)'],
+  ['device-update.test.mjs', '器件更新(端子对齐/LCD/排阻)'],
   ['network.test.mjs', '网络适应性（gzip/304/PWA/反代感知）']
 ];
 

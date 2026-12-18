@@ -1175,9 +1175,17 @@ function bindCanvas() {
     if (sch.tool === 'wire' && sch.pendingWire) {
       const a = sch.pendingWire;
       const A = sch.parts.find(x => x.id === a.comp);
-      const t = sch.addPart('terminal', gx, gy, { checkOverlap: false });
+      /*
+       * 端子引脚 T 在本体 dy=1 行。放置时把端子上移一格，让 T 与起点引脚**同一行**，
+       * 这样从连续引脚（如 P0.4/P0.5/P0.6）引出的导线都是水平直线、彼此并列，
+       * 不会因点击位置偏低而拐出弯折（用户截图反馈的"导线弯、不并列"）。
+       * x 仍用点击的列，端子落在用户想要的位置。
+       */
+      const ga = A ? A.pinGrid(a.pin) : null;
+      const ty = ga ? ga.y - 1 : gy;
+      const t = sch.addPart('terminal', gx, ty, { checkOverlap: false });
       if (A && t) {
-        const ga = A.pinGrid(a.pin), gt = t.pinGrid(0);
+        const gt = t.pinGrid(0);
         sch.connectPin({ comp: A.id, pin: a.pin, gx: ga.x, gy: ga.y },
                        { comp: t.id, pin: 0, gx: gt.x, gy: gt.y });
         sch.sel = new Set([t.id]);
@@ -1644,6 +1652,15 @@ function editPartProps(part) {
     wrap.append(el('div', { class: 'props-note',
       text: '有效阻值 = 总阻值 × 百分比。例如 1kΩ 调到 50% 时，滑动端相对一端的阻值约为 500Ω（用于标注与教学讨论）。' }));
   }
+  /* 排阻：单路阻值由 schema 提供，这里补「电阻数量」（2~16），图上的引脚数随数量更新。 */
+  if (part.type === 'resistor_net') {
+    const lab = el('label', {}, ['电阻数量（2~16，图上引脚数随之变化）']);
+    const inp = el('input', { class: 'input', type: 'number', min: '2', max: '16', step: '1',
+      value: String(part.props.count ?? 8), placeholder: '8' });
+    inputs.__count = inp; lab.append(inp); wrap.append(lab);
+    wrap.append(el('div', { class: 'props-note',
+      text: '标注只显示单路阻值（如 1kΩ），不显示 ×数量。' }));
+  }
 
   /*
    * 运放（UA741）专属参数：放大倍数 / 饱和电压 / 工作模式。
@@ -1828,6 +1845,12 @@ function applyProps(part, inputs, schema) {
     const v = Number(inputs.__pct.value);
     if (!isFinite(v) || v < 0 || v > 100) { toast('滑臂百分比需在 0~100 之间', 'err'); return false; }
     part.props.pct = Math.round(v);
+  }
+  if (inputs.__count) {
+    const v = Number(inputs.__count.value);
+    if (!isFinite(v) || v < 2 || v > 16) { toast('电阻数量需在 2~16 之间', 'err'); return false; }
+    part.props.count = Math.round(v);
+    part.props.text = '';   // 清空旧标注（如 1k×8），让渲染按 ohm 重新生成纯阻值
   }
 
   if (inputs.__gain) {

@@ -110,7 +110,7 @@ export const DEVICE_DEFS = {
     pins: [p('COM', 1, 0, 0, 'left'), p('R1', 2, 3, 1, 'right'), p('R2', 3, 3, 2, 'right'),
     p('R3', 4, 3, 3, 'right'), p('R4', 5, 3, 4, 'right'), p('R5', 6, 3, 5, 'right'),
     p('R6', 7, 3, 6, 'right'), p('R7', 8, 3, 7, 'right'), p('R8', 9, 3, 8, 'right')],
-    props: { ohm: 1000, text: '1k×8' }
+    props: { ohm: 1000, count: 8, text: '' }
   },
   capacitor: {
     label: '电容', category: 'passive', w: 3, h: 2,
@@ -285,6 +285,24 @@ export const DEVICE_DEFS = {
       p('RW', 5, 10, 12, 'bottom', 'i'), p('K', 16, 14, 12, 'bottom', 'gnd')
     ],
     props: { cols: 16, rows: 2, addr: 0x27 },
+    sim: 'lcd1602'
+  },
+  /* LCD12864：点阵液晶（ST7920 兼容）。教学按字符模式简化：4 行 × 16 字符，
+   * 复用 HD44780 的并行时序（RS/RW/E + D0..D7），4 行 DDRAM。图形模式不在仿真范围。 */
+  lcd12864: {
+    label: 'LCD12864', category: 'module', w: 18, h: 13,
+    pins: [
+      p('D0', 7, 0, 1, 'left', 'io'), p('D1', 8, 0, 2, 'left', 'io'),
+      p('D2', 9, 0, 3, 'left', 'io'), p('D3', 10, 0, 4, 'left', 'io'),
+      p('D4', 11, 0, 5, 'left', 'io'), p('D5', 12, 0, 6, 'left', 'io'),
+      p('D6', 13, 0, 7, 'left', 'io'), p('D7', 14, 0, 8, 'left', 'io'),
+      p('E', 6, 0, 9, 'left', 'i'), p('RS', 4, 0, 10, 'left', 'i'),
+      p('RW', 5, 0, 11, 'left', 'i'), p('PSB', 15, 0, 12, 'left', 'i'),
+      p('VDD', 2, 6, 0, 'top', 'pwr'), p('A', 19, 14, 0, 'top', 'pwr'),
+      p('VSS', 1, 4, 13, 'bottom', 'gnd'), p('V0', 3, 9, 13, 'bottom'),
+      p('K', 20, 14, 13, 'bottom', 'gnd')
+    ],
+    props: { cols: 16, rows: 4 },
     sim: 'lcd1602'
   },
   oled12864: {
@@ -542,7 +560,7 @@ export const PORT_PREFIX = {
   buzzer: 'BUZ', buzzer_passive: 'BUZ', speaker: 'SPK',
   key: 'KEY', keypad4x4: 'KEY', dipswitch: 'SW',
   vcc: '', vcc12: 'PWR12', vee12: 'NEG12', gnd: '',
-  lcd1602: 'LCD', oled12864: 'OLED', matrix8x8: 'MAT',
+  lcd1602: 'LCD', lcd12864: 'LCD', oled12864: 'OLED', matrix8x8: 'MAT',
   at24c02: 'EEPROM', hc595: '595', ds1302: 'RTC',
   npn: 'Q', pnp: 'Q',
   probe: 'PROBE', uart_term: 'UART',

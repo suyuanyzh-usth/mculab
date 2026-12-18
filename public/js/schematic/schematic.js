@@ -1696,7 +1696,10 @@ export function renderPart(part, sim, sch) {
       const a = part.pinGrid(0), b = part.pinGrid(1);
       const ax = g2p(a.x), ay = g2p(a.y), bx2 = g2p(b.x), by2 = g2p(b.y);
       const horiz = Math.abs(ay - by2) < 1;
-      const text = part.props?.text || '';
+      /* 命名口径：只显示"数值+单位"（如 1kΩ），不再带 ×数量。
+       * 旧图纸 text 里若残留 '1k×8'，去掉 ×N 部分保持兼容。 */
+      let text = String(part.props?.text || '').replace(/\s*[×xX]\s*\d+\s*$/, '').trim();
+      if (!text && part.props?.ohm != null) text = fmtOhmLocal(part.props.ohm);
       let lx, ly, anchor;
       /*
        * 标注一律按"元件包围盒"定位，不能按引脚轴：
@@ -1705,7 +1708,10 @@ export function renderPart(part, sim, sch) {
        */
       const bx0 = g2p(part.x), by0 = g2p(part.y);
       const bw = g2p(part.w), bh = g2p(part.h);
-      if (horiz) {
+      if (part.type === 'resistor_net') {
+        /* 排阻（竖直）标注写在器件图形正中间，与 screenshot 的平台口径一致。 */
+        lx = bx0 + bw / 2; ly = by0 + bh / 2 + 3; anchor = 'middle';
+      } else if (horiz) {
         lx = bx0 + bw / 2; ly = by0 + bh + 9; anchor = 'middle';
       } else {
         ly = by0 + bh / 2 + 3;
@@ -1725,19 +1731,26 @@ export function renderPart(part, sim, sch) {
         else { lx = bx0 + bw + 8; anchor = 'start'; }
       }
       body = `<g ${rot}>${renderPassive(part, X, Y, W, H)}</g>`
-        + `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8" fill="#5a6474">${esc(text)}</text>`;
+        + `<text x="${lx}" y="${ly}" text-anchor="${anchor}" font-size="8" font-weight="700" fill="#5a6474">${esc(text)}</text>`;
       break;
     }
-    case 'lcd1602': {
-      const lines = st?.ctrl ? st.ctrl.getText() : ['', ''];
+    case 'lcd1602': case 'lcd12864': {
+      const rows = Number(part.props?.rows) || (part.type === 'lcd12864' ? 4 : 2);
+      const lines = st?.ctrl ? st.ctrl.getText() : Array.from({ length: rows }, () => '');
       const on = st?.ctrl?.displayOn !== false;
       /*
-       * 引脚名必须画在符号上：LCD1602 有 16 个脚，学生全靠"哪根线接 D4"来判断
-       * 程序里 4 位总线写得对不对。只画一个绿框等于没画。
+       * 引脚名必须画在符号上：学生全靠"哪根线接 D4"来判断程序里 4 位总线写得对不对。
        * 名字贴在体内对应的一侧（左列贴左边缘、顶边贴顶、底边贴底），
        * 屏幕窗口整体内缩，给左列名字留出 26px 的边距。
        */
-      const scr = { x: X + 26, y: Y + 20, w: W - 38, h: H - 46 };
+      /*
+       * 显示区高度按实际行数排（每行约 21px + 上下各约 8px）并在器件内垂直居中：
+       * LCD1602=2 行（56px）、LCD12864=4 行（约 100px）。
+       * 不再固定撑满 H（那会让 1602 看着像能放 4 行的 2004）。
+       */
+      const lineH = 21;
+      const scrH = rows * lineH + 14;
+      const scr = { x: X + 26, y: Y + (H - scrH) / 2, w: W - 38, h: scrH };
       let names = '';
       for (const pd of def.pins) {
         const px = X + g2p(pd.dx), py = Y + g2p(pd.dy);
@@ -1748,9 +1761,9 @@ export function renderPart(part, sim, sch) {
       body = `
         <rect x="${X}" y="${Y}" width="${W}" height="${H}" rx="4" fill="#0f5132" stroke="#1a3a2a" stroke-width="2"/>
         <rect x="${scr.x}" y="${scr.y}" width="${scr.w}" height="${scr.h}" rx="2" fill="${on ? '#9fdb8a' : '#3d6b50'}" stroke="#0a3a24"/>
-        ${[0, 1].map(r => {
+        ${Array.from({ length: rows }, (_, r) => {
         const txt = (lines[r] || '').padEnd(16, ' ').slice(0, 16);
-        return `<text x="${scr.x + 6}" y="${scr.y + 26 + r * 21}" font-size="12" fill="#0b2e1c"
+        return `<text x="${scr.x + 6}" y="${scr.y + 20 + r * lineH}" font-size="12" font-weight="400" fill="#0b2e1c"
               font-family="ui-monospace,Consolas,monospace" letter-spacing="0.4">${esc(txt)}</text>`;
       }).join('')}
         ${names}`;
@@ -2107,7 +2120,8 @@ export function renderPart(part, sim, sch) {
             filter="url(#selGlow)"/></g>` : '';
   // 命中区也要跟着旋转，否则转过之后点击位置对不上
   const hit = `<g ${rot}><rect class="part-hit" x="${hb.x}" y="${hb.y}" width="${hb.w}" height="${hb.h}" fill="transparent"/></g>`;
-  return `<g class="part${selected ? ' part-selected' : ''}" data-part="${part.id}">${body}${hl}${hit}${pinDots(part)}</g>`;
+  /* 所有器件名称/标注统一黑体加粗（用户要求）；屏幕显示字符在 lcd case 里显式覆盖为 400。 */
+  return `<g class="part${selected ? ' part-selected' : ''}" data-part="${part.id}" font-weight="700">${body}${hl}${hit}${pinDots(part)}</g>`;
 }
 
 
@@ -2200,9 +2214,13 @@ function renderPassive(part, X, Y, W, H) {
       </g>`;
   }
   if (part.type === 'resistor_net') {
+    /* 电阻数量决定内部串联电阻的条数（视觉）；封装引脚仍按 def.pins 固定。 */
+    const count = Math.max(2, Math.min(16, Number(part.props?.count ?? 8)));
     let s = `<rect x="${X + 4}" y="${Y + 2}" width="${W - 8}" height="${H - 4}" rx="3" fill="#f3e9d8" stroke="#8a7a5c"/>`;
-    for (let i = 1; i <= 8; i++) s += `<line x1="${X + 4}" y1="${Y + i}" x2="${X + W - 4}" y2="${Y + i}" stroke="#7a5c3a" stroke-width="0.6" opacity="0.4"/>`;
-    s += ``;
+    for (let i = 1; i < count; i++) {
+      const gy = Y + 2 + (H - 4) * i / count;
+      s += `<line x1="${X + 4}" y1="${gy}" x2="${X + W - 4}" y2="${gy}" stroke="#7a5c3a" stroke-width="0.6" opacity="0.4"/>`;
+    }
     return s;
   }
   if (part.type === 'inductor') {

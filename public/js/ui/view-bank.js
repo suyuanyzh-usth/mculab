@@ -178,13 +178,28 @@ function publishDialog(it) {
 }
 
 
-function editItem(it) {
+async function editItem(it) {
   const presetOpts = Object.keys(PRESETS).map(k =>
     `<option value="${k}" ${it && it.preset === k ? 'selected' : ''}>${k}</option>`).join('');
+  /* 拉取教师在「原理图」模块保存的作品，供题库选择为题目原理图。 */
+  let sketches = [];
+  try { sketches = (await api('/api/sketches')).sketches || []; } catch { /* 拉取失败仍可编辑其它字段 */ }
+  const sketchOpts = sketches.map(s =>
+    `<option value="${esc(s.id)}">${esc(s.name)}（${esc(s.problem_id || '自由编辑')}，${esc(s.updated_at || '')}）</option>`).join('');
+  // 当前条目若用内置预设则来源=preset，否则（已有手绘图或新建）默认也先给 preset，用户可切到作品
+  const srcPreset = !(it && it.schematic_data && !it.preset);
   modal(it ? '编辑题库题目' : '新建题库题目', `
     <label class="fld">标题 <input id="bkTitle" value="${esc(it?.title || '')}"></label>
-    <label class="fld">原理图预设（PRESETS 键，可留空）
+    <label class="fld">原理图来源
+      <select id="bkSchSource">
+        <option value="preset" ${srcPreset ? 'selected' : ''}>内置预设（PRESETS 键）</option>
+        <option value="sketch" ${!srcPreset ? 'selected' : ''}>我的作品（原理图模块保存）</option>
+      </select></label>
+    <label class="fld" id="bkPresetRow">原理图预设
       <select id="bkPreset"><option value="">（无）</option>${presetOpts}</select></label>
+    <label class="fld hidden" id="bkSketchRow">我的原理图作品
+      <select id="bkSketch"><option value="">（请选择作品）</option>${sketchOpts}</select></label>
+    <p class="small muted" id="bkSchHint">选择「我的作品」并用某份作品保存，会把该作品的原理图写入本题目。</p>
     ${it && it.schematic_data ? `<p class="small muted">该条目已保存手绘原理图（${it.schematic_data.length} 字节）：${esc(schBrief(it.schematic_data))}。在原理图编辑器里改完点「保存到题库」即可更新，此处不会覆盖它。</p>` : ''}
     <label class="fld">题目说明 <textarea id="bkStatement" rows="6">${esc(it?.statement || '')}</textarea></label>
     <label class="fld">起始代码 <textarea id="bkStarter" rows="8">${esc(it?.starter || '')}</textarea></label>
@@ -192,16 +207,27 @@ function editItem(it) {
     [{
       label: '保存', primary: true, onClick: async () => {
         try {
+          const src = $('#bkSchSource').value;
+          const body = {
+            id: it?.id || undefined,
+            title: $('#bkTitle').value,
+            statement: $('#bkStatement').value,
+            starter: $('#bkStarter').value,
+            published: $('#bkPub').checked
+          };
+          if (src === 'sketch') {
+            const sid = $('#bkSketch').value;
+            if (!sid) { toast('请选择一份原理图作品', 'warn'); return false; }
+            const { sketch } = await api('/api/sketches/' + encodeURIComponent(sid));
+            if (!sketch || !sketch.json) { toast('该作品的原理图数据为空', 'err'); return false; }
+            body.schematicData = sketch.json;   // 用作品图作为题目原理图
+            body.preset = '';                    // 清空内置的 PRESETS 键，避免混淆
+          } else {
+            body.preset = $('#bkPreset').value;
+          }
           await api('/api/teacher/bank', {
             method: 'POST',
-            body: {
-              id: it?.id || undefined,
-              title: $('#bkTitle').value,
-              statement: $('#bkStatement').value,
-              starter: $('#bkStarter').value,
-              preset: $('#bkPreset').value,
-              published: $('#bkPub').checked
-            }
+            body
           });
           toast('已保存', 'ok');
           await load();
@@ -212,6 +238,14 @@ function editItem(it) {
         }
       }
     }]);
+  // 来源切换：内置预设 / 我的作品，显示对应的下拉行
+  const syncSrc = () => {
+    const isSketch = $('#bkSchSource')?.value === 'sketch';
+    $('#bkPresetRow')?.classList.toggle('hidden', isSketch);
+    $('#bkSketchRow')?.classList.toggle('hidden', !isSketch);
+  };
+  $('#bkSchSource')?.addEventListener('change', syncSrc);
+  syncSrc();
 }
 
 async function removeItem(it) {
