@@ -174,8 +174,15 @@ function bootstrap() {
      * 教师的修改又盖回仓库里的默认版本 —— 那就等于"改了等于没改"。
      * 题目本身的标题/说明仍可由 seed 更新（那是平台作者维护的）。
      */
-    const upsert = db.sql.prepare(`INSERT INTO problems (id,title,chapter,difficulty,statement,starter,tests,preset,hex,order_no)
-      VALUES (?,?,?,?,?,?,?,?,?,?)
+    /*
+     * 发布状态口径（N+97）：
+     * 内置实验默认发布（学生要做），所以 INSERT 显式写 published = p.published !== 0（缺省 1）。
+     * 关键点：ON CONFLICT 分支**从不更新 published**——教师手动取消/开启的发布状态
+     * 在每次重启 seed 时完整保留，绝不会被 seed 覆盖。这是防止"教师没动发布开关，
+     * 题却自己变了状态"的核心保障。新版本新增的内置题才会以默认发布状态首次出现。
+     */
+    const upsert = db.sql.prepare(`INSERT INTO problems (id,title,chapter,difficulty,statement,starter,tests,preset,hex,order_no,published)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, chapter=excluded.chapter, difficulty=excluded.difficulty,
         statement=excluded.statement, tests=excluded.tests,
@@ -185,7 +192,7 @@ function bootstrap() {
     for (const [i, p] of PROBLEMS.entries()) {
       const existed = db.sql.prepare('SELECT 1 FROM problems WHERE id=?').get(p.id);
       upsert.run(p.id, p.title, p.chapter, p.difficulty, p.statement, p.starter,
-        JSON.stringify(p.tests || []), p.preset || '', p.hex || '', i);
+        JSON.stringify(p.tests || []), p.preset || '', p.hex || '', i, p.published === 0 ? 0 : 1);
       existed ? updated++ : added++;
     }
     console.log(`  题库同步：新增 ${added} 个实验，更新 ${updated} 个。`);

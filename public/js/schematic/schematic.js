@@ -2284,11 +2284,14 @@ export function renderSchematic(sch, sim, opts = {}) {
    * 或导线绑在同一引脚体现，这里不再画任何自动 T 点。
    */
   const dots = '';
-  /* 接线结点：实心圆点画在导线之上，表示交叉处相连 */
+  /* 接线结点：实心圆点画在导线之上，表示交叉处相连。
+   * 样式与导线一致（导线默认 #1a7f37 绿），不再用突兀的黑色大圆点+白边；
+   * 半径缩到 3.2 与线宽匹配，选中时仍用蓝色标识。 */
   let junctionSvg = '';
   for (const j of sch.junctions) {
-    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="4.6" fill="${sch.sel.has(j.id) ? '#1a73e8' : '#1f2933'}"
-      stroke="#ffffff" stroke-width="1" data-junction="${j.id}" style="cursor:pointer"/>`;
+    const jcol = sch.sel.has(j.id) ? '#1a73e8' : '#1a7f37';
+    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="3.2" fill="${jcol}"
+      stroke="#0c5223" stroke-width="0.6" data-junction="${j.id}" style="cursor:pointer"/>`;
   }
   // 引脚名标注（MCU 之外）
   let labels = '';

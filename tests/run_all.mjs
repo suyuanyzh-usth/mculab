@@ -20,6 +20,8 @@ const suites = [
   ['bank-publish.test.mjs', '题库发布为实验携带手绘原理图'],
   ['draft.test.mjs', '预设只保存不发布草稿流程'],
   ['problem-delete.test.mjs', '删除实验题目与内置题保护'],
+  ['publish-persist.test.mjs', '发布状态重启持久化(不被seed覆盖)'],
+  ['bank-lcd.test.mjs', '题库LCD1602题(接线/结点/显示Welcome)'],
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['potentiometer.test.mjs', '滑动变阻器器件'],
   ['circuit-edit.test.mjs', '编辑交互不变量(端子/移动导线)'],

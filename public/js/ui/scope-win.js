@@ -156,6 +156,37 @@ function seriesInto(buf, head, n, out) {
 }
 
 /**
+ * 触发对齐（N+97）：无触发时每次 draw 都从环形缓冲最新点取数，head 每帧都在变，
+ * 周期波形会在屏幕上持续水平漂移（用户看到"晃来晃去/方向乱"）。这里在触发通道
+ * 的可见窗口里找"最近一个上升沿穿过中位电平"的位置作为共同起点，四通道用同一
+ * 起点，既锁定波形、又保留通道间正确相位（反相通道仍上下相反，但不再乱跑）。
+ * @returns 相对本次取数窗口起点的偏移（采样点数）；无有效沿返回 0
+ */
+let trigOffset = 0;           // 上次触发点，做迟滞避免沿抖动
+function triggerOffset(buf, head, n) {
+  if (!buf || n < 64) return 0;
+  const cap = buf.length;
+  const cnt = Math.min(n, cap);
+  const start = (head - cnt + cap * 2) % cap;
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < cnt; i++) { const v = buf[(start + i) % cap]; if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (mx - mn < 0.3) return 0;                       // 近似直流，不触发
+  const mid = mn + (mx - mn) * 0.5;
+  // 从新到旧找最近一个上升沿（前一个点<mid、后一个点>=mid），触发点落在窗口右半，
+  // 这样触发点左侧至少有半个窗口的波形可看，不会一触发就只剩一条线。
+  for (let i = cnt - Math.floor(cnt * 0.6); i > 4; i--) {
+    const prev = buf[(start + i - 1) % cap], cur = buf[(start + i) % cap];
+    if (prev < mid && cur >= mid) {
+      // 迟滞：与上次触发点相差过小则沿用，避免同一沿附近抖动
+      if (Math.abs(i - trigOffset) < 3) return trigOffset;
+      trigOffset = i;
+      return i;
+    }
+  }
+  return trigOffset;
+}
+
+/**
  * 固定测量窗口：频率/周期测量专用，长度不随显示时基变化。
  * 早期直接用"显示窗口内的上升沿数量 ÷ 窗口时长"测频，窗口边界经常截断半个周期，
  * 数出的沿会少一个或多一个；窗口长度又跟时基绑定，于是调节时基或波形滚动时
@@ -226,9 +257,19 @@ function draw() {
   const n = Math.max(64, Math.min(4000, Math.round(GX * opts.timePerDiv / SAMPLE_US)));
   const meas = [];
   if (st && st.buf) {
+    // 统一触发：用第一个显示且有信号的通道定触发点，四通道共用同一显示窗口，
+    // 周期波形锁定不漂、通道间相位关系保持不变。
+    let trig = 0;
     for (let k = 0; k < 4; k++) {
       if (!opts.show[k]) continue;
-      const len = seriesInto(st.buf[k], st.head, n, REUSE[k]);
+      const off = triggerOffset(st.buf[k], st.head, n);
+      if (off) { trig = off; break; }
+    }
+    const cap = st.buf[0]?.length || 8192;
+    const displayHead = trig ? ((st.head - trig + Math.floor(n * 0.4)) % cap + cap) % cap : st.head;
+    for (let k = 0; k < 4; k++) {
+      if (!opts.show[k]) continue;
+      const len = seriesInto(st.buf[k], displayHead, n, REUSE[k]);
       const arr = REUSE[k];
       const y0 = h / 2;
       const yScale = (h / GY) / Math.max(0.01, opts.voltPerDiv);

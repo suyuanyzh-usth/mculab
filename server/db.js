@@ -298,7 +298,8 @@ export class DB {
     this.ensureColumn('problems', 'starter_draft', "TEXT DEFAULT ''"); // 教师保存但尚未发布的起始代码草稿（学生不可见）
     this.ensureColumn('problems', 'edited', 'INTEGER DEFAULT 0');      // 1 = 教师改过，启动时不要用 seed 覆盖
     this.ensureColumn('problems', 'updated_at', "TEXT DEFAULT ''");
-    // 是否对学生发布：默认全部发布（1），教师可在题目详情里逐个关闭
+    // 是否对学生发布：内置实验默认发布（1），教师可在题目详情逐个关闭。
+    // 教师设置受 seed 的 ON CONFLICT 保护（不更新 published），重启不会被覆盖。
     this.ensureColumn('problems', 'published', 'INTEGER DEFAULT 1');
     // 发布时是否公开预设原理图/起始代码：默认公开（1），教师可关闭——关闭后
     // 学生端不显示"载入起始代码/预设电路"按钮，且学生请求拿到的题目数据不含这些内容
