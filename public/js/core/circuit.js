@@ -448,23 +448,24 @@ export const DEVICE_DEFS = {
    *     每轮仿真在所有器件刷新之后统一求解一遍，探头采样后由示波器面板绘制。
    */
   dac0832: {
-    /* 引脚按 Proteus 教材逻辑符号排布（与参考图一致）：8 位数据线 DI0~DI7 全在左侧、
-     * 从上到下 DI7→DI0，这样 P2 口经排阻可用平行短导线接入、不交叉。
-     * 物理脚号仍保留（p 的第二参数），只按功能重新分组摆放；仿真按引脚名读，不受影响。 */
-    label: 'DAC0832', category: 'module', w: 10, h: 14,
+    /* 严格按 DIP-20 物理脚位（与数据手册/教材参考图一致）：
+     * 左侧自上而下 1(CS) 2(WR1) 3(GND) 4(DI3) 5(DI2) 6(DI1) 7(DI0) 8(VREF) 9(Rfb) 10(GND)；
+     * 右侧自上而下 20(VCC) 19(ILE) 18(WR2) 17(XFER) 16(DI4) 15(DI5) 14(DI6) 13(DI7) 12(IOUT2) 11(IOUT1)。
+     * 序号与位置一一对应，绝不为"少交叉"重排数据线——仿真按引脚名读，不受位置影响。 */
+    label: 'DAC0832', category: 'module', w: 10, h: 11,
     pins: [
-      /* 左列：控制 + 8 位数据总线（DI7 在上、DI0 在下）+ 基准/反馈/地 */
+      /* 左列：物理脚 1~10 */
       p('CS', 1, 0, 0, 'left', 'i', 'activeLow'), p('WR1', 2, 0, 1, 'left', 'i', 'activeLow'),
-      p('DI7', 13, 0, 2, 'left', 'i'), p('DI6', 14, 0, 3, 'left', 'i'),
-      p('DI5', 15, 0, 4, 'left', 'i'), p('DI4', 16, 0, 5, 'left', 'i'),
-      p('DI3', 4, 0, 6, 'left', 'i'), p('DI2', 5, 0, 7, 'left', 'i'),
-      p('DI1', 6, 0, 8, 'left', 'i'), p('DI0', 7, 0, 9, 'left', 'i'),
-      p('VREF', 8, 0, 10, 'left', 'pwr'), p('Rfb', 9, 0, 11, 'left'),
-      p('AGND', 3, 0, 12, 'left', 'gnd'), p('DGND', 10, 0, 13, 'left', 'gnd'),
-      /* 右列：电源 + 其余控制 + 模拟输出 */
-      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i'),
+      p('AGND', 3, 0, 2, 'left', 'gnd'), p('DI3', 4, 0, 3, 'left', 'i'),
+      p('DI2', 5, 0, 4, 'left', 'i'), p('DI1', 6, 0, 5, 'left', 'i'),
+      p('DI0', 7, 0, 6, 'left', 'i'), p('VREF', 8, 0, 7, 'left', 'pwr'),
+      p('Rfb', 9, 0, 8, 'left'), p('DGND', 10, 0, 9, 'left', 'gnd'),
+      /* 右列：物理脚 20~11 */
+      p('VCC', 20, 10, 0, 'right', 'pwr'), p('ILE', 19, 10, 1, 'right', 'i', 'activeLow'),
       p('WR2', 18, 10, 2, 'right', 'i', 'activeLow'), p('XFER', 17, 10, 3, 'right', 'i', 'activeLow'),
-      p('IOUT2', 12, 10, 4, 'right'), p('IOUT1', 11, 10, 5, 'right')
+      p('DI4', 16, 10, 4, 'right', 'i'), p('DI5', 15, 10, 5, 'right', 'i'),
+      p('DI6', 14, 10, 6, 'right', 'i'), p('DI7', 13, 10, 7, 'right', 'i'),
+      p('IOUT2', 12, 10, 8, 'right'), p('IOUT1', 11, 10, 9, 'right')
     ],
     props: { vref: 5 }, sim: 'dac0832'
   },

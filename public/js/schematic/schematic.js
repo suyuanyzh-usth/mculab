@@ -1805,8 +1805,9 @@ export function renderPart(part, sim, sch) {
       break;
     }
     case 'dac0832': {
-      /* DAC0832 —— 按 DIP-20 实物画，风格与 74HC595 一致：
-         左列 1(CS)~10(DGND)、右列 20(VCC)~11(IOUT1)。
+      /* DAC0832 —— 严格按 DIP-20 数据手册脚位画（与教材参考图一致）：
+         左列自上而下 1(CS) 2(WR1) 3(GND) 4(DI3) 5(DI2) 6(DI1) 7(DI0) 8(VREF) 9(Rfb) 10(GND)；
+         右列自上而下 20(VCC) 19(ILE) 18(WR2) 17(XFER) 16(DI4) 15(DI5) 14(DI6) 13(DI7) 12(IOUT2) 11(IOUT1)。
          三段式水平布局，互不重叠：
            序号  |  引脚点+引线  |  引脚名
          · 序号在引脚点【外侧】(左 X-4 / 右 X+W+4)，引线不会穿过数字；
@@ -1831,7 +1832,7 @@ export function renderPart(part, sim, sch) {
         const nameY = py + 2.8;
         const nameW = pd.name.length * 4.4;
         const bar = pd.alt === 'activeLow'
-          ? `<line x1="${left ? nameX : nameX - nameW}" y1="${nameY - 6}" x2="${left ? nameX + nameW : nameX}" y2="${nameY - 6}" stroke="${col}" stroke-width="0.9"/>`
+          ? `<line x1="${left ? nameX : nameX - nameW}" y1="${nameY - 7.5}" x2="${left ? nameX + nameW : nameX}" y2="${nameY - 7.5}" stroke="${col}" stroke-width="0.9"/>`
           : '';
         /* 序号在引脚点外侧，与引线同一基线，引线不会压住数字。 */
         const numX = left ? X - 4 : X + W + 4;
@@ -2534,9 +2535,10 @@ export const PRESETS = {
    */
   dac_wave: () => {
     /*
-     * DAC0832 波形发生器 —— 全部用正常导线（与 Proteus 教材参考图一致），
-     * 不用接线端子。DAC0832 的 8 位数据线按逻辑符号排布全在左侧（DI7→DI0 自上而下），
-     * 排阻旋转 180° 使 R8→R1 自上而下，与 P2.7→P2.0 顺序一致，8 根数据线平行接入零交叉。
+     * DAC0832 波形发生器 —— 全部用正常导线（与 Proteus 教材参考图一致），不用接线端子。
+     * DAC0832 严格按 DIP-20 数据手册脚位：左列 1(CS)~10(GND)，右列 20(VCC)~11(IOUT1)，
+     * 数据线 DI0~DI3 在左、DI4~DI7 在右（仿真按引脚名读，交叉不影响波形正确性）。
+     * 排阻旋转 180° 使 R8→R1 自上而下对应 P2.7→P2.0。
      * T 型分叉处（晶振地、VREF 滤波）放接线结点。
      * P2 口输出波形（起始代码 P2=SIN_code[i]），题目说明 P2.0~P2.7，参考图 P20~P27。
      */
@@ -2574,8 +2576,10 @@ export const PRESETS = {
       wire(s, rn, 'R' + (i + 1), dac, 'DI' + i);
     }
 
-    /* ---- DAC 控制与电源/地：正常导线，就近摆放 ---- */
-    const vccDac = place(s, 'vcc', 66, 14);
+    /* ---- DAC 控制与电源/地：正常导线，就近摆放 ----
+     * VCC 放在 DAC 右上角上方（y=8），避开右侧 DI4~DI7 数据线所在的 y=20~23 走线通道，
+     * 否则横线会穿过 VCC 电源符号（check_layout 报 wire-through-part）。 */
+    const vccDac = place(s, 'vcc', 66, 8);
     wire(s, dac, 'VCC', vccDac, 'VCC'); wire(s, dac, 'ILE', vccDac, 'VCC');
     wire(s, u, 'P3.2', dac, 'CS'); wire(s, u, 'P3.6', dac, 'WR1'); wire(s, u, 'P3.6', dac, 'WR2');
     const gndDac = place(s, 'gnd', 60, 32);
