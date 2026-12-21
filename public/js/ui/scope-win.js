@@ -162,28 +162,44 @@ function seriesInto(buf, head, n, out) {
  * 起点，既锁定波形、又保留通道间正确相位（反相通道仍上下相反，但不再乱跑）。
  * @returns 相对本次取数窗口起点的偏移（采样点数）；无有效沿返回 0
  */
-let trigOffset = 0;           // 上次触发点，做迟滞避免沿抖动
+/**
+ * N+99 修正：旧实现用「全局 trigOffset + 索引差<3 就沿用」做迟滞，且 displayHead
+ * 公式符号写反（head - trig + 0.4n），导致显示窗口右端越过 head、读到环形缓冲上一圈
+ * 旧数据 → 右端竖直跳变（图形畸变）；触发点又在相邻沿之间跳 → 拼接点左右移动（乱晃）。
+ *
+ * 新实现：无状态（每帧独立计算，切换波形/清屏自动归零，不沿用旧偏移）；迟滞改为按
+ * 信号幅度（5% 施密特带），不再按索引差；只返回触发点相对窗口起点 head-cnt 的偏移 i，
+ * 并钳制 0 ≤ i ≤ 0.4*cnt，保证 draw() 中 displayHead = head + i - 0.4n ≤ head，永不越界。
+ * @returns 触发点偏移（0..0.4*cnt）；无有效沿返回 -1（本帧不触发，显示最新数据）
+ */
+/**
+ * N+99：由触发点计算显示窗口末端（导出供回归测试锁定公式符号）。
+ * 正确公式 head + trig - 0.4n；trig∈[0,0.4n] 时结果恒 ≤ head（不读环形缓冲上一圈旧数据）。
+ * @returns 已对 cap 取模的 displayHead；trig<0（本帧不触发）时返回 head
+ */
+export function computeDisplayHead(head, trig, n, cap) {
+  if (trig < 0) return ((head % cap) + cap) % cap;
+  return ((head + trig - Math.floor(n * 0.4)) % cap + cap) % cap;
+}
+
 function triggerOffset(buf, head, n) {
-  if (!buf || n < 64) return 0;
+  if (!buf || n < 64) return -1;
   const cap = buf.length;
   const cnt = Math.min(n, cap);
   const start = (head - cnt + cap * 2) % cap;
   let mn = Infinity, mx = -Infinity;
   for (let i = 0; i < cnt; i++) { const v = buf[(start + i) % cap]; if (v < mn) mn = v; if (v > mx) mx = v; }
-  if (mx - mn < 0.3) return 0;                       // 近似直流，不触发
-  const mid = mn + (mx - mn) * 0.5;
-  // 从新到旧找最近一个上升沿（前一个点<mid、后一个点>=mid），触发点落在窗口右半，
-  // 这样触发点左侧至少有半个窗口的波形可看，不会一触发就只剩一条线。
-  for (let i = cnt - Math.floor(cnt * 0.6); i > 4; i--) {
+  const amp = mx - mn;
+  if (amp < 0.3) return -1;                            // 近似直流，不触发
+  const mid = mn + amp * 0.5;
+  const hyst = amp * 0.05;                             // 迟滞带按幅度（5%），非按索引差
+  // 从窗口 40% 处向旧方向找最近一个上升沿；i 上限 0.4*cnt 保证显示窗口不越过 head
+  const hi = Math.floor(cnt * 0.4);
+  for (let i = hi; i > 4; i--) {
     const prev = buf[(start + i - 1) % cap], cur = buf[(start + i) % cap];
-    if (prev < mid && cur >= mid) {
-      // 迟滞：与上次触发点相差过小则沿用，避免同一沿附近抖动
-      if (Math.abs(i - trigOffset) < 3) return trigOffset;
-      trigOffset = i;
-      return i;
-    }
+    if (prev < mid - hyst && cur >= mid + hyst) return i;  // 施密特上升沿
   }
-  return trigOffset;
+  return -1;                                           // 本窗口无沿：不触发，显示最新数据
 }
 
 /**
@@ -259,14 +275,22 @@ function draw() {
   if (st && st.buf) {
     // 统一触发：用第一个显示且有信号的通道定触发点，四通道共用同一显示窗口，
     // 周期波形锁定不漂、通道间相位关系保持不变。
-    let trig = 0;
+    let trig = -1;
     for (let k = 0; k < 4; k++) {
       if (!opts.show[k]) continue;
       const off = triggerOffset(st.buf[k], st.head, n);
-      if (off) { trig = off; break; }
+      if (off >= 0) { trig = off; break; }
     }
     const cap = st.buf[0]?.length || 8192;
-    const displayHead = trig ? ((st.head - trig + Math.floor(n * 0.4)) % cap + cap) % cap : st.head;
+    /*
+     * N+99 关键修正：正确公式 displayHead = head + trig - floor(n*0.4)。
+     * 推导：取数窗口 = [displayHead-n, displayHead]，我们希望触发点（位于 head-n+trig）
+     * 落在屏幕 40% 处，即 displayHead-n + 0.4n = head-n+trig → displayHead = head+trig-0.4n。
+     * 旧代码写成 head - trig + 0.4n（符号反），因 trig≤0.4n 导致 displayHead 最多越过 head
+     * 达 0.4n 个采样，右端读到环形缓冲上一圈旧数据 → 竖直跳变（畸变/乱晃）。
+     * 现 trig∈[0,0.4n] 钳制后 displayHead∈[head-0.4n, head]，恒不超过 head，必不越界。
+     */
+    const displayHead = computeDisplayHead(st.head, trig, n, cap);
     for (let k = 0; k < 4; k++) {
       if (!opts.show[k]) continue;
       const len = seriesInto(st.buf[k], displayHead, n, REUSE[k]);

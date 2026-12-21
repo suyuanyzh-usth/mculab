@@ -23,6 +23,7 @@ const suites = [
   ['publish-persist.test.mjs', '发布状态重启持久化(不被seed覆盖)'],
   ['bank-lcd.test.mjs', '题库LCD1602题(接线/结点/显示Welcome)'],
   ['junction-sim.test.mjs', '结点入仿真网表+按键连通性+删线清结点'],
+  ['scope-trigger.test.mjs', '示波器触发公式(不越界/40%位置/环绕)'],
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['potentiometer.test.mjs', '滑动变阻器器件'],
   ['circuit-edit.test.mjs', '编辑交互不变量(端子/移动导线)'],
