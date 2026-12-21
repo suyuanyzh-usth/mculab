@@ -24,6 +24,7 @@ const suites = [
   ['bank-lcd.test.mjs', '题库LCD1602题(接线/结点/显示Welcome)'],
   ['junction-sim.test.mjs', '结点入仿真网表+按键连通性+删线清结点'],
   ['scope-trigger.test.mjs', '示波器触发公式(不越界/40%位置/环绕)'],
+  ['scope-stable.test.mjs', '示波器稳定触发(平滑正弦/方波/锯齿整周期推进)'],
   ['bank-wave-gen.test.mjs', '题库实物波形发生器(接线/无短路/连续波形)'],
   ['diag-locate.test.mjs', '诊断卡片可定位targets+电源端点对齐'],
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
