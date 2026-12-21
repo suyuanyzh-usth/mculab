@@ -71,4 +71,17 @@ resetTrigger('T');
 const reTrig = computeStableDisplayHead('T', buf, head, 2000);
 ok(reTrig !== head, '重置后重新捕获触发点');
 
+// N+103 关键：真实浏览器帧速度（head 每帧跳 2667 点≈22周期），首点必须恒定不抖
+resetTrigger('F');
+let hf = 1136;
+const firsts = [];
+for (let f = 0; f < 12; f++) {
+  hf += 2667;
+  const dh = computeStableDisplayHead('F', buf, hf, 2000);
+  const start = (dh - 2000 + cap * 2) % cap;
+  firsts.push(buf[start]);
+}
+const spread = Math.max(...firsts) - Math.min(...firsts);
+ok(spread < 0.05, '真实帧速度(head+2667/帧)下波形首点恒定不抖，波动=' + spread.toFixed(3));
+
 console.log(`scope-stable.test.mjs: ${pass} 项通过`);

@@ -224,26 +224,36 @@ export function computeStableDisplayHead(partId, buf, head, n) {
   let st = trigState.get(partId);
   // 通道数/时基变化 → 重置锁定
   if (!st || st.cap !== cap || st.n !== n) {
-    st = { displayHead: null, period: null, cap, n };
+    st = { displayHead: null, anchorRise: null, period: null, cap, n, lastHead: head };
     trigState.set(partId, st);
   }
   const period = measurePeriod(buf, head, n) || st.period;
   if (period) st.period = period;
 
-  if (st.displayHead === null) {
-    const rise = findRise(buf, head, n);
-    if (rise === null) return ((head % cap) + cap) % cap;  // 无波形：显示最新
+  // 每帧都在当前窗口捕获最新上升沿；用它与"锚定沿"的周期差决定显示窗口平移量。
+  // 无论 head 一帧跳多少周期，窗口都只按【整数周期】移动 → 波形视觉完全静止。
+  const rise = findRise(buf, head, n);
+  if (rise === null) {
+    // 无波形/直流：退回显示最新数据，并清掉锚点，等信号回来重新锁定
+    st.anchorRise = null;
+    return ((head % cap) + cap) % cap;
+  }
+  /*
+   * 波形冻结（真正的示波器语义）：displayHead 一旦锁定就不再逐帧追随 head。
+   * 只要环形缓冲尚未绕回来覆盖显示窗口（head 距 displayHead 小于 cap-n），
+   * 就一直显示同一段数据 → 波形绝对静止，不会晃/抖/方向乱。
+   * 只有当 head 即将覆盖窗口右端时才重新捕获触发点，跳到一个新相位（此时允许更新）。
+   */
+  if (st.displayHead === null || st.anchorRise === null) {
+    st.anchorRise = rise;
     st.displayHead = (rise + Math.floor(n * 0.6)) % cap;
     return st.displayHead;
   }
-  // 若显示窗口右端离 head 太远（落后 >0.9n），按整数周期追近，保持相位
-  const behind = (head - st.displayHead + cap) % cap;
-  if (period && behind > n * 0.9) {
-    // 追近但不越过 head：一次推进一个周期
-    st.displayHead = (st.displayHead + period) % cap;
-  } else if (behind > n * 1.5) {
-    // 无周期信息但严重落后：直接跟到 head（避免显示过期数据）
-    st.displayHead = ((head % cap) + cap) % cap;
+  // head 距 displayHead 的正向距离；若超过 cap-n，说明快绕回来覆盖了 → 重新捕获
+  const ahead = (head - st.displayHead + cap) % cap;
+  if (ahead > cap - n - period * 2) {
+    st.anchorRise = rise;
+    st.displayHead = (rise + Math.floor(n * 0.6)) % cap;
   }
   return st.displayHead;
 }

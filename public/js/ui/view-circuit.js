@@ -1208,31 +1208,24 @@ function bindCanvas() {
         return;
       }
       // 整条线平移：只移动没有绑定引脚的自由顶点，端点仍锁在元件上
-      const free = w.vertices.map((v, i) => (v.comp ? -1 : i)).filter(i => i >= 0);
+      let free = w.vertices.map((v, i) => (v.comp ? -1 : i)).filter(i => i >= 0);
+      /*
+       * N+103 根治"一拽导线就把结点单独拎出来"：
+       * 落在接线结点上的自由顶点是【公共连接点】（如按键横线端点连到 GND 竖线的结点），
+       * 它不是普通拐点——把它当普通顶点平移会让端点脱离结点、连接断开。
+       * 处理：这类顶点作为锚点保持不动（不加入 orig），结点也保持不动；
+       * 其余自由顶点照常平移。用户想改公共连接，应删除结点或移动整条支路。
+       */
+      const anchored = new Set();
+      for (const i of free) {
+        const v = w.vertices[i];
+        if (sch.junctions.some(j => Math.abs(j.x - v.x) <= 0.5 && Math.abs(j.y - v.y) <= 0.5)) anchored.add(i);
+      }
+      free = free.filter(i => !anchored.has(i));
       if (free.length) {
-        /*
-         * 接线结点跟随：被拖导线上每个结点按同样位移移动；同时把"接在结点上
-         * 的其它导线自由端点"一起带着走，这样拖线后原有交叉连接关系不丢
-         * （旧版只移本线顶点、结点留在原地，一拖就断开，而仿真又没传结点，
-         * 出现"图上断了、仿真结果却不变"的矛盾）。
-         */
-        const jOrig = sch.junctionsOnWire(w).map(j => ({ id: j.id, x: j.x, y: j.y }));
-        const extraMap = new Map();
-        for (const j of jOrig) {
-          for (const w2 of sch.wires) {
-            if (w2 === w) continue;
-            w2.vertices.forEach((v, i) => {
-              if (!v.comp && Math.abs(v.x - j.x) <= 0.5 && Math.abs(v.y - j.y) <= 0.5) {
-                const k = w2.id + '#' + i;
-                if (!extraMap.has(k)) extraMap.set(k, { w: w2, i, x: v.x, y: v.y });
-              }
-            });
-          }
-        }
         drag = {
           mode: 'wire', wireId, start: { gx, gy },
-          orig: new Map(free.map(i => [i, { x: w.vertices[i].x, y: w.vertices[i].y }])), moved: false,
-          jOrig, extra: [...extraMap.values()]
+          orig: new Map(free.map(i => [i, { x: w.vertices[i].x, y: w.vertices[i].y }])), moved: false
         };
         svg.setPointerCapture(e.pointerId);
       }
@@ -1371,19 +1364,10 @@ function bindCanvas() {
         const v = w.vertices[i];
         if (v && !v.comp) { v.x = o.x + dx; v.y = o.y + dy; }
       }
-      // 结点与接在结点上的其它导线自由端点一起跟动，保持交叉连接关系
-      for (const jo of drag.jOrig || []) {
-        const j = sch.junctions.find(x => x.id === jo.id);
-        if (j) { j.x = jo.x + dx; j.y = jo.y + dy; }
-      }
-      const extraWireIds = new Set();
-      for (const eo of drag.extra || []) {
-        const v = eo.w.vertices[eo.i];
-        if (v && !v.comp) { v.x = eo.x + dx; v.y = eo.y + dy; extraWireIds.add(eo.w.id); }
-      }
+      // N+103：落在结点上的端点已作为锚点排除在 orig 之外，保持不动；结点本身也不动，
+      // 因此公共连接（按键横线端点 ↔ GND 竖线结点）在整线平移时永不脱开。
       drag.moved = true;
-      paintWires([drag.wireId, ...extraWireIds]);
-      if (drag.jOrig && drag.jOrig.length) paintJunctionDots();
+      paintWires([drag.wireId]);
       return;
     }
   });

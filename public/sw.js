@@ -14,7 +14,7 @@
  *   · /api/*（编译、统计、登录必须实时）；
  *   · 非 GET 请求。
  */
-const VERSION = 'mculab-v122';
+const VERSION = 'mculab-v123';
 const SHELL = [
   '/',
   '/index.html',
