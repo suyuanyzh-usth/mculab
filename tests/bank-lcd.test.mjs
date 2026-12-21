@@ -45,7 +45,7 @@ try {
   ok('起始代码编译成功', cr.ok && (cr.hex||'').length > 0, JSON.stringify(cr.errors||[]).slice(0,200));
   if (cr.ok) {
     const sim = new CircuitSim(sch.netlist); const cpu = new CPU8051({ fosc: 11059200 });
-    sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires);
+    sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires, sch.junctions);
     cpu.loadHex(cr.hex); cpu.pc = 0;
     const st = sim.devices.get(lcd.id);
     let best = '', maxCmd = 0;

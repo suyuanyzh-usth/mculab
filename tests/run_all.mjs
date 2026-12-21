@@ -22,6 +22,7 @@ const suites = [
   ['problem-delete.test.mjs', '删除实验题目与内置题保护'],
   ['publish-persist.test.mjs', '发布状态重启持久化(不被seed覆盖)'],
   ['bank-lcd.test.mjs', '题库LCD1602题(接线/结点/显示Welcome)'],
+  ['junction-sim.test.mjs', '结点入仿真网表+按键连通性+删线清结点'],
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['potentiometer.test.mjs', '滑动变阻器器件'],
   ['circuit-edit.test.mjs', '编辑交互不变量(端子/移动导线)'],

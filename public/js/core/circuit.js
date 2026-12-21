@@ -857,6 +857,14 @@ export class CircuitSim {
     this.netlist = netlist;
     this.components = [];
     this.wires = [];
+    /*
+     * 接线结点必须随电路一起接入仿真网表（N+98 修复）。
+     * 旧版 setCircuit/rebuild 从不把 sch.junctions 传进 netlist.build，
+     * 仿真里永远看不见结点：靠结点连接的支路（connectPinToPoint 接导线中段）
+     * 在原理图网表里是连通的、在仿真里却是断的；拖动导线导致结点脱离后，
+     * 仿真结果也"有时不变"——因为它压根没用过结点。
+     */
+    this.junctions = [];
     this.cpu = null;
     this.mcuComp = null;
     this.time = 0;                  // 累计机器周期
@@ -871,13 +879,14 @@ export class CircuitSim {
   on(ev, fn) { if (this.listeners[ev]) this.listeners[ev].push(fn); }
   emit(ev, ...a) { for (const f of this.listeners[ev] || []) f(...a); }
 
-  setCircuit(components, wires) {
+  setCircuit(components, wires, junctions = []) {
     this.components = components;
     this.wires = wires;
+    this.junctions = junctions || [];
     this.rebuild();
   }
   rebuild() {
-    this.netlist.build(this.components, this.wires);
+    this.netlist.build(this.components, this.wires, this.junctions || []);
     this.mcuComp = this.components.find(c => DEVICE_DEFS[c.type]?.isMcu) || null;
     /*
      * 时钟频率跟着"摆在图上的那颗芯片"走。
@@ -1118,7 +1127,24 @@ export class CircuitSim {
       const st = this.devices.get(c.id); if (!st) continue;
       const def = DEVICE_DEFS[c.type];
       switch (def?.sim) {
-        case 'key': if (st.pressed) this.markNetLow(c, 0), this.markNetLow(c, 1); break;
+        case 'key': {
+          /*
+           * 按键 = 把 1、2 两脚短接的开关，不是"无条件把两端都拉低"。
+           * 旧模型按下即 markNetLow(0)+markNetLow(1)，于是哪怕按键一端悬空
+           * （原理图漏放结点/没接地），点按它照样把 MCU 引脚拉低、切换波形——物理上不成立。
+           * 现在只有另一端本来就在低电平（接 GND 等）时，才把这一端拉低；
+           * 两端都悬空/都高则按下无效。这样"未接通的按键"就真的按不动。
+           */
+          if (st.pressed) {
+            const n0 = this.netlist.nets[this.netlist.netOf(this.netlist.pinNet, c.id, 0)];
+            const n1 = this.netlist.nets[this.netlist.netOf(this.netlist.pinNet, c.id, 1)];
+            if (n0 && n1) {
+              if (n0.low && !n1.low) this.markNetLow(c, 1);
+              else if (n1.low && !n0.low) this.markNetLow(c, 0);
+            }
+          }
+          break;
+        }
         case 'keypad': {
           if (st.pressed >= 0) {
             const r = Math.floor(st.pressed / 4), col = st.pressed % 4;

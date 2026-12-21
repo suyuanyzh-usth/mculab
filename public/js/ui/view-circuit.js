@@ -438,6 +438,14 @@ function paintWires(wireIds) {
   }
 }
 
+/** 拖动导线/顶点时同步更新结点圆点的位置（不整图重绘） */
+function paintJunctionDots() {
+  for (const c of root.querySelectorAll('circle[data-junction]')) {
+    const j = sch.junctions.find(x => x.id === c.dataset.junction);
+    if (j) { c.setAttribute('cx', j.x * GRID); c.setAttribute('cy', j.y * GRID); }
+  }
+}
+
 /** 与给定元件相连的导线 id（用于拖拽时同步重画） */
 function wiresOf(partIds) {
   const set = new Set(partIds);
@@ -1086,10 +1094,12 @@ function bindCanvas() {
     /* ---- 删除模式 ---- */
     if (sch.tool === 'delete') {
       if (wireId) {
+        const dw = sch.wires.find(w => w.id === wireId);
+        // 与这根被删导线相连的结点一并删除（主干还在经过该点时也不能漏）
+        const onWire = dw ? sch.removeJunctionsOnWire(dw) : 0;
         sch.wires = sch.wires.filter(w => w.id !== wireId);
         sch.sel.delete(wireId);
-        // 导线产生的结点随导线一并消失，不再留下悬空黑点
-        const pruned = sch.pruneOrphanJunctions();
+        const pruned = onWire + sch.pruneOrphanJunctions();
         sch.refresh(); render(); pushHistory();
         setStatus(pruned ? `已删除导线及其 ${pruned} 个结点` : '已删除导线', 'ok');
         return;
@@ -1144,9 +1154,13 @@ function bindCanvas() {
       const w = sch.wires.find(x => x.id === wireId);
       if (!w) return;
       if (vertexIdx !== null && !w.vertices[vertexIdx].comp) {
+        const vx = w.vertices[vertexIdx].x, vy = w.vertices[vertexIdx].y;
         drag = {
           mode: 'vertex', wireId, idx: vertexIdx,
-          start: { gx, gy }, orig: { x: w.vertices[vertexIdx].x, y: w.vertices[vertexIdx].y }, moved: false
+          start: { gx, gy }, orig: { x: vx, y: vy },
+          // 以该自由顶点为端点的接线结点跟着顶点走，不会留在原地脱开
+          juncAtVertex: sch.junctions.filter(j => Math.abs(j.x - vx) <= 0.5 && Math.abs(j.y - vy) <= 0.5),
+          moved: false
         };
         svg.setPointerCapture(e.pointerId);
         return;
@@ -1154,9 +1168,29 @@ function bindCanvas() {
       // 整条线平移：只移动没有绑定引脚的自由顶点，端点仍锁在元件上
       const free = w.vertices.map((v, i) => (v.comp ? -1 : i)).filter(i => i >= 0);
       if (free.length) {
+        /*
+         * 接线结点跟随：被拖导线上每个结点按同样位移移动；同时把"接在结点上
+         * 的其它导线自由端点"一起带着走，这样拖线后原有交叉连接关系不丢
+         * （旧版只移本线顶点、结点留在原地，一拖就断开，而仿真又没传结点，
+         * 出现"图上断了、仿真结果却不变"的矛盾）。
+         */
+        const jOrig = sch.junctionsOnWire(w).map(j => ({ id: j.id, x: j.x, y: j.y }));
+        const extraMap = new Map();
+        for (const j of jOrig) {
+          for (const w2 of sch.wires) {
+            if (w2 === w) continue;
+            w2.vertices.forEach((v, i) => {
+              if (!v.comp && Math.abs(v.x - j.x) <= 0.5 && Math.abs(v.y - j.y) <= 0.5) {
+                const k = w2.id + '#' + i;
+                if (!extraMap.has(k)) extraMap.set(k, { w: w2, i, x: v.x, y: v.y });
+              }
+            });
+          }
+        }
         drag = {
           mode: 'wire', wireId, start: { gx, gy },
-          orig: new Map(free.map(i => [i, { x: w.vertices[i].x, y: w.vertices[i].y }])), moved: false
+          orig: new Map(free.map(i => [i, { x: w.vertices[i].x, y: w.vertices[i].y }])), moved: false,
+          jOrig, extra: [...extraMap.values()]
         };
         svg.setPointerCapture(e.pointerId);
       }
@@ -1273,6 +1307,11 @@ function bindCanvas() {
       v.x = nx; v.y = ny;
       // 用户亲手拖过这个拐点后，就不再让它自动跟随（交还给人工）
       if (v.auto) v.auto = false;
+      // 结点若正压在自由顶点上，跟着顶点移动
+      if (drag.juncAtVertex && drag.juncAtVertex.length) {
+        for (const j of drag.juncAtVertex) { j.x = v.x; j.y = v.y; }
+        paintJunctionDots();
+      }
       drag.moved = true;
       // 拖拐点也必须保持横平竖直，否则一拖就出斜线
       if (sch.normalizeWire) sch.normalizeWire(w);
@@ -1290,8 +1329,19 @@ function bindCanvas() {
         const v = w.vertices[i];
         if (v && !v.comp) { v.x = o.x + dx; v.y = o.y + dy; }
       }
+      // 结点与接在结点上的其它导线自由端点一起跟动，保持交叉连接关系
+      for (const jo of drag.jOrig || []) {
+        const j = sch.junctions.find(x => x.id === jo.id);
+        if (j) { j.x = jo.x + dx; j.y = jo.y + dy; }
+      }
+      const extraWireIds = new Set();
+      for (const eo of drag.extra || []) {
+        const v = eo.w.vertices[eo.i];
+        if (v && !v.comp) { v.x = eo.x + dx; v.y = eo.y + dy; extraWireIds.add(eo.w.id); }
+      }
       drag.moved = true;
-      paintWireWithHandles(drag.wireId);
+      paintWires([drag.wireId, ...extraWireIds]);
+      if (drag.jOrig && drag.jOrig.length) paintJunctionDots();
       return;
     }
   });
@@ -1393,9 +1443,23 @@ function onKey(e) {
     const ids = [...sch.sel];
     const partIds = ids.filter(id => sch.parts.some(p => p.id === id));
     const wireIds = ids.filter(id => sch.wires.some(w => w.id === id));
+    const junctionIds = ids.filter(id => sch.junctions.some(j => j.id === id));
     if (partIds.length) sch.removeParts(partIds);
-    if (wireIds.length) { sch.wires = sch.wires.filter(w => !wireIds.includes(w.id)); sch.refresh(); }
+    if (wireIds.length) {
+      for (const wid of wireIds) {
+        const w = sch.wires.find(x => x.id === wid);
+        if (w) sch.removeJunctionsOnWire(w);
+      }
+      sch.wires = sch.wires.filter(w => !wireIds.includes(w.id));
+      sch.pruneOrphanJunctions();
+      sch.refresh();
+    }
+    if (junctionIds.length) {
+      sch.junctions = sch.junctions.filter(j => !junctionIds.includes(j.id));
+      sch.refresh();
+    }
     render(); pushHistory();
+    if (ids.length) setStatus(`已删除 ${ids.length} 个选中对象`, 'ok');
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') { e.preventDefault(); copySelectedParts(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteParts(); return; }
@@ -1482,7 +1546,7 @@ function loadPreset(name, silent = false) {
   bindCircuit(sch);
   const sel = $('#presetSelect');
   if (sel) sel.disabled = false;
-  hint('点击元件可选中（蓝色虚线框），拖动可移动；按住鼠标滚轮拖拽可平移画布；在空白处拖出方框可框选多个元件。');
+  hint('点击元件可选中（蓝色虚线框），拖动可移动，按 Delete/Backspace 删除选中对象；按住鼠标滚轮拖拽可平移画布；在空白处拖出方框可框选多个元件。');
   if (!silent) toast('已载入预设电路：' + ($('#presetSelect option[value="' + name + '"]')?.textContent || name), 'ok');
   markPresetBaseline();
   return true;   // 调用方要靠它判断成败（曾经漏写，导致"刚载入就被当成失败清空"）

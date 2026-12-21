@@ -34,7 +34,7 @@ function setup(presetName) {
   const sch = PRESETS[presetName]();
   const cpu = new CPU8051();
   const sim = new CircuitSim();
-  sim.setCircuit(sch.parts, sch.wires);
+  sim.setCircuit(sch.parts, sch.wires, sch.junctions);
   sim.cpu = cpu;
   sim.rebuild();
   return { sch, cpu, sim };

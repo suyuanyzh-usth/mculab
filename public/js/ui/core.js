@@ -381,7 +381,8 @@ export function ensureSim() {
 /** 把原理图接入仿真：器件 + 导线 → Netlist */
 export function bindCircuit(sch) {
   const { sim, cpu } = ensureSim();
-  sim.setCircuit(sch.parts, sch.wires);
+  // 接线结点必须一起传入：否则仿真网表看不到结点，支路连接会断
+  sim.setCircuit(sch.parts, sch.wires, sch.junctions || []);
   sim.cpu = cpu;
   sim.rebuild();
   return sim;

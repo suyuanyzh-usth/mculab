@@ -121,7 +121,7 @@ function link(sch, A, ap, B, bp) {
   const cpu = new CPU8051({ fosc: 11059200 });
   const sim = new CircuitSim(sch.netlist);
   sim.cpu = cpu;
-  sim.setCircuit(sch.parts, sch.wires);
+  sim.setCircuit(sch.parts, sch.wires, sch.junctions);
 
   const src = `
         ORG 0000H
@@ -181,7 +181,7 @@ D2:     DJNZ R6, D2
   const sch = PRESETS.seg_scan();
   const cpu = new CPU8051();
   const sim = new CircuitSim(sch.netlist);
-  sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires);
+  sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires, sch.junctions);
   const seg = sch.parts.find(p => p.type === 'seg7x4');
   ok('E4 四位数码管存在 12 个引脚', DEVICE_DEFS.seg7x4.pins.length === 12);
   // 段码经排阻上拉到 VCC，故 P0 输出 0 的位对应"点亮"
@@ -199,7 +199,7 @@ D2:     DJNZ R6, D2
   const bzSch = PRESETS.buzzer();
   const bzSim = new CircuitSim(bzSch.netlist);
   const bzCpu = new CPU8051();
-  bzSim.cpu = bzCpu; bzSim.setCircuit(bzSch.parts, bzSch.wires);
+  bzSim.cpu = bzCpu; bzSim.setCircuit(bzSch.parts, bzSch.wires, bzSch.junctions);
   const bz = bzSch.parts.find(p => p.def.sim === 'buzzer');
   const bzSt = bzSim.devices.get(bz.id);
   ok('E7 蜂鸣器初始为无源类型', bzSt.type === 'passive');
@@ -208,7 +208,7 @@ D2:     DJNZ R6, D2
   const shSch = PRESETS.spi_595();
   const shSim = new CircuitSim(shSch.netlist);
   const shCpu = new CPU8051();
-  shSim.cpu = shCpu; shSim.setCircuit(shSch.parts, shSch.wires);
+  shSim.cpu = shCpu; shSim.setCircuit(shSch.parts, shSch.wires, shSch.junctions);
   const sh = shSch.parts.find(p => p.type === 'hc595');
   const shSt = shSim.devices.get(sh.id);
   ok('E8 74HC595 有 16 个引脚', DEVICE_DEFS.hc595.pins.length === 16);
@@ -237,7 +237,7 @@ D2:     DJNZ R6, D2
   // I2C EEPROM
   const i2cSch = PRESETS.i2c();
   const i2cSim = new CircuitSim(i2cSch.netlist);
-  i2cSim.setCircuit(i2cSch.parts, i2cSch.wires);
+  i2cSim.setCircuit(i2cSch.parts, i2cSch.wires, i2cSch.junctions);
   const mem = i2cSch.parts.find(p => p.type === 'at24c02');
   ok('E12 AT24C02 有 8 个引脚', DEVICE_DEFS.at24c02.pins.length === 8);
   ok('E13 AT24C02 拥有 256 字节存储', i2cSim.devices.get(mem.id).i2c.mem.length === 256);
@@ -322,7 +322,7 @@ D2:     DJNZ R6, D2
 
   // 渲染不抛异常且含 SVG 元素
   const sch = PRESETS.seg_scan();
-  const sim = new CircuitSim(sch.netlist); sim.setCircuit(sch.parts, sch.wires);
+  const sim = new CircuitSim(sch.netlist); sim.setCircuit(sch.parts, sch.wires, sch.junctions);
   const rr = renderSchematic(sch, sim);
   const vb = rr.viewBox.trim().split(/\s+/).map(Number);
   ok('G3 渲染输出 viewBox 合法且含引脚命中点',
@@ -442,7 +442,7 @@ D2:     DJNZ R6, D2
   sch.parts.push(v5);
   link(sch, v5, 'VCC', osc, 'CHA');
   const sim = new CircuitSim(sch.netlist);
-  sim.setCircuit(sch.parts, sch.wires);
+  sim.setCircuit(sch.parts, sch.wires, sch.junctions);
   let err = '';
   // 模拟量降频 8:1（ANALOG_EVERY）——刷新 8 次才跑一次模拟阶段
   try { for (let i = 0; i < 8; i++) sim.refresh(); } catch (e) { err = String(e.message || e); }
@@ -496,7 +496,7 @@ D2:     DJNZ R6, D2
   const sch = PRESETS.dac_wave();
   const sim = new CircuitSim(sch.netlist);
   const cpu = new CPU8051();
-  sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires); cpu.reset();
+  sim.cpu = cpu; sim.setCircuit(sch.parts, sch.wires, sch.junctions); cpu.reset();
   const keys = sch.parts.filter(x => x.type === 'key');
   sim.run(2000);
   ok('I1 未按键 P1 = 0xFF', (cpu.readSfr(0x90) & 0xFF) === 0xFF);

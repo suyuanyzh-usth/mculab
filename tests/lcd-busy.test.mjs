@@ -38,7 +38,7 @@ try {
   ok('RS=P2.7、RW=P2.1、E=P2.6', conn.RS==='P2.7' && conn.RW==='P2.1' && conn.E==='P2.6');
 
   const cpu = new CPU8051(), sim = new CircuitSim();
-  sim.setCircuit(sch.parts, sch.wires); sim.cpu = cpu; sim.rebuild();
+  sim.setCircuit(sch.parts, sch.wires, sch.junctions); sim.cpu = cpu; sim.rebuild();
   const r = cpu.loadHex(hex); ok('HEX 载入', r.loaded > 0); sim.refresh();
   const st = sim.devices.get(lcd.id);
 

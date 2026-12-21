@@ -288,9 +288,13 @@ export class Schematic {
   }
   removeParts(ids) {
     const set = new Set(ids);
-    this.wires = this.wires.filter(w => !w.vertices.some(v => set.has(v.comp)));
+    const removedWires = this.wires.filter(w => w.vertices.some(v => set.has(v.comp)));
+    this.wires = this.wires.filter(w => !removedWires.includes(w));
     this.parts = this.parts.filter(p => !set.has(p.id));
     for (const id of ids) this.sel.delete(id);
+    // 随元件一起删掉的导线，其上的接线结点也一并清理，不留悬空点
+    for (const w of removedWires) this.removeJunctionsOnWire(w);
+    this.pruneOrphanJunctions();
     this.refresh(); this.changed();
   }
   moveParts(ids, dx, dy) {
@@ -1038,19 +1042,45 @@ export class Schematic {
   netMembers(idx) { return idx === undefined ? [] : (this.netlist.nets[idx]?.members || []); }
 
   /* ---------------------------------------------------- 接线结点 */
+  /** 导线 w 是否经过格点 (gx,gy)（含端点） */
+  wirePasses(w, gx, gy) {
+    if (!w) return false;
+    const eps = 0.5;
+    for (const seg of w.segments()) {
+      const onH = seg.y1 === seg.y2 && Math.abs(gy - seg.y1) <= eps
+        && gx >= Math.min(seg.x1, seg.x2) - eps && gx <= Math.max(seg.x1, seg.x2) + eps;
+      const onV = seg.x1 === seg.x2 && Math.abs(gx - seg.x1) <= eps
+        && gy >= Math.min(seg.y1, seg.y2) - eps && gy <= Math.max(seg.y1, seg.y2) + eps;
+      if (onH || onV) return true;
+    }
+    return false;
+  }
+
   /** 判断点 (gx,gy) 是否落在任一导线上（含顶点），返回该导线 */
   wireAt(gx, gy) {
-    for (const w of this.wires) {
-      for (const seg of w.segments()) {
-        const eps = 0.5;
-        const onH = seg.y1 === seg.y2 && Math.abs(gy - seg.y1) <= eps
-          && gx >= Math.min(seg.x1, seg.x2) - eps && gx <= Math.max(seg.x1, seg.x2) + eps;
-        const onV = seg.x1 === seg.x2 && Math.abs(gx - seg.x1) <= eps
-          && gy >= Math.min(seg.y1, seg.y2) - eps && gy <= Math.max(seg.y1, seg.y2) + eps;
-        if (onH || onV) return w;
-      }
-    }
+    for (const w of this.wires) if (this.wirePasses(w, gx, gy)) return w;
     return null;
+  }
+
+  /** 落在导线 w 上的所有接线结点 */
+  junctionsOnWire(w) {
+    if (!w) return [];
+    return this.junctions.filter(j => this.wirePasses(w, j.x, j.y));
+  }
+
+  /**
+   * 删除与某根导线相连的接线结点。
+   * 删除"交叉支路导线"时，主干导线通常还从结点处经过，旧判据（wireAt 仍在导线上）
+   * 会把结点留下成一个多余的黑点；这里按"结点在这根被删导线上"直接一并清掉。
+   * 返回被删掉的结点数量。
+   */
+  removeJunctionsOnWire(w) {
+    if (!w || !this.junctions.length) return 0;
+    const before = this.junctions.length;
+    this.junctions = this.junctions.filter(j => !this.wirePasses(w, j.x, j.y));
+    const removed = before - this.junctions.length;
+    if (removed) this.changed();
+    return removed;
   }
 
   /** 在 (gx,gy) 放置接线结点。返回结点对象；该处没有导线时返回 null */
