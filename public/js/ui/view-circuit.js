@@ -518,16 +518,19 @@ function renderDiag(announce = false) {
   issues.sort((a, b) => (order[a.level] ?? 9) - (order[b.level] ?? 9));
   for (const it of issues) {
     const cls = it.level === 'fatal' || it.level === 'error' ? 'err' : it.level === 'warn' ? 'warn' : 'info';
-    const node = el('div', { class: 'diag-item ' + cls }, [
+    const locatable = (it.targets && it.targets.length) ? ' locatable' : '';
+    const node = el('div', { class: 'diag-item ' + cls + locatable, title: locatable ? '点击在原理图中高亮并定位到相关器件/导线' : '' }, [
       el('b', { text: (it.level === 'fatal' ? '严重：' : it.level === 'error' ? '错误：' : it.level === 'warn' ? '警告：' : '提示：') + (it.code || '') }),
       document.createTextNode(it.msg)
     ]);
     node.addEventListener('click', () => {
       const ids = it.targets || [];
       if (!ids.length) return;
+      // 选中目标器件/导线，并平滑定位到它们的包围盒；再闪一下便于在密集图纸里看清
       sch.sel = new Set(ids);
       render();
       focusOn(ids);
+      flashTargets(ids);
     });
     box.append(node);
   }
@@ -537,18 +540,57 @@ function renderDiag(announce = false) {
   }
 }
 
-function focusOn(ids) {
-  const parts = sch.parts.filter(p => ids.includes(p.id));
-  if (!parts.length) return;
-  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (const p of parts) {
+/**
+ * 诊断卡片点击后的定位：把目标器件/导线纳入包围盒，缩放画布到它们。
+ * ids 里既可能是器件 id，也可能是导线 id（诊断规则的 targets）。
+ */
+function targetBounds(ids) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, found = false;
+  for (const p of sch.parts.filter(p => ids.includes(p.id))) {
     const b = p.bbox();
     x0 = Math.min(x0, b.x * GRID); y0 = Math.min(y0, b.y * GRID);
     x1 = Math.max(x1, (b.x + b.w) * GRID); y1 = Math.max(y1, (b.y + b.h) * GRID);
+    found = true;
   }
+  for (const w of sch.wires.filter(w => ids.includes(w.id))) {
+    for (const s of w.segments()) {
+      x0 = Math.min(x0, s.x1 * GRID); y0 = Math.min(y0, s.y1 * GRID);
+      x1 = Math.max(x1, s.x2 * GRID); y1 = Math.max(y1, s.y2 * GRID);
+      found = true;
+    }
+  }
+  return found ? { x0, y0, x1, y1 } : null;
+}
+function focusOn(ids) {
+  const b = targetBounds(ids);
+  if (!b) return;
   const pad = 80;
-  vb = { x: x0 - pad, y: y0 - pad, w: Math.max(240, x1 - x0 + pad * 2), h: Math.max(180, y1 - y0 + pad * 2) };
+  vb = { x: b.x0 - pad, y: b.y0 - pad, w: Math.max(240, b.x1 - b.x0 + pad * 2), h: Math.max(180, b.y1 - b.y0 + pad * 2) };
   applyVB();
+}
+
+/** 定位后在目标上闪一个高亮框（3 次），便于在密集图纸里一眼看到 */
+function flashTargets(ids) {
+  if (!svg) return;
+  const b = targetBounds(ids);
+  if (!b) return;
+  const pad = 12;
+  const node = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  node.setAttribute('x', b.x0 - pad); node.setAttribute('y', b.y0 - pad);
+  node.setAttribute('width', Math.max(24, b.x1 - b.x0 + pad * 2));
+  node.setAttribute('height', Math.max(24, b.y1 - b.y0 + pad * 2));
+  node.setAttribute('rx', 6);
+  node.setAttribute('fill', 'none');
+  node.setAttribute('stroke', '#e11d48');
+  node.setAttribute('stroke-width', '3');
+  node.setAttribute('stroke-dasharray', '8 4');
+  node.setAttribute('pointer-events', 'none');
+  svg.append(node);
+  let n = 0;
+  const blink = setInterval(() => {
+    node.setAttribute('opacity', (n % 2) ? '0.15' : '1');
+    if (++n >= 6) { clearInterval(blink); node.remove(); }
+  }, 260);
 }
 
 function renderNets() {

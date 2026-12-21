@@ -1205,8 +1205,12 @@ export const Diagnostics = {
     // 1. 电源
     if (!netHas('VCC', 'hasVcc')) add('error', 'NO_VCC', '单片机 VCC（第 40 脚）未连接到电源。请放置 VCC 符号并连线。', [mcu.id]);
     if (!netHas('GND', 'hasGnd')) add('error', 'NO_GND', '单片机 GND（第 20 脚）未接地。所有电路必须共地，否则电平无参考。', [mcu.id]);
-    // VCC 与 GND 短路
-    for (const n of sch.netlist.nets) if (n.hasVcc && n.hasGnd) add('fatal', 'SHORT_VCC_GND', '电源与地短路！请检查是否有器件引脚同时接到了 VCC 和 GND。');
+    // VCC 与 GND 短路：带上短路网络的成员器件，供诊断卡片点击定位高亮
+    for (const n of sch.netlist.nets) if (n.hasVcc && n.hasGnd) {
+      const members = sch.netMembers(sch.netlist.nets.indexOf(n)) || [];
+      const ids = [...new Set(members.map(m => m.comp))];
+      add('fatal', 'SHORT_VCC_GND', '电源与地短路！请检查是否有器件引脚同时接到了 VCC 和 GND。', ids);
+    }
 
     // 2. EA 引脚
     const eaNet = netOfPin('EA');
@@ -1637,32 +1641,42 @@ export function renderPart(part, sim, sch) {
       </g>`;
       break;
     }
+    /*
+     * N+101：电源符号的尾巴/三角中心必须与引脚端点和导线在同一直线上。
+     * 引脚定义 dx=1 → 像素 x = X + g2p(1) = X + 12（GRID=12）。
+     * 旧代码画在 X+18，比端点偏右 6px，导线接到端点后看上去"尾巴错位"。
+     * 统一把中心改为 PX = X + g2p(引脚dx)，箭头/横线/文字随之对齐。
+     */
     case 'vcc': {
-      const lp = rotatedPoint(part, X + 18, Y - 12);
-      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
-        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
+      const PX = X + g2p(def.pins[0].dx);
+      const lp = rotatedPoint(part, PX, Y - 12);
+      body = `<g ${rot}><line x1="${PX}" y1="${Y + 4}" x2="${PX}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
+        <path d="M${PX - 12},${Y + 4} L${PX},${Y - 8} L${PX + 12},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
         <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">VCC</text>`;
       break;
     }
     case 'vcc12': {
-      const lp = rotatedPoint(part, X + 18, Y - 12);
-      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
-        <path d="M${X + 6},${Y + 4} L${X + 18},${Y - 8} L${X + 30},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
+      const PX = X + g2p(def.pins[0].dx);
+      const lp = rotatedPoint(part, PX, Y - 12);
+      body = `<g ${rot}><line x1="${PX}" y1="${Y + 4}" x2="${PX}" y2="${Y + 48}" stroke="#c0392b" stroke-width="2"/>
+        <path d="M${PX - 12},${Y + 4} L${PX},${Y - 8} L${PX + 12},${Y + 4} Z" fill="none" stroke="#c0392b" stroke-width="1.8"/></g>
         <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#c0392b">+12V</text>`;
       break;
     }
     case 'vee12': {
-      const lp = rotatedPoint(part, X + 18, Y - 12);
-      body = `<g ${rot}><line x1="${X + 18}" y1="${Y + 4}" x2="${X + 18}" y2="${Y + 48}" stroke="#185abd" stroke-width="2"/>
-        <path d="M${X + 6},${Y - 8} L${X + 18},${Y + 4} L${X + 30},${Y - 8} Z" fill="none" stroke="#185abd" stroke-width="1.8"/></g>
+      const PX = X + g2p(def.pins[0].dx);
+      const lp = rotatedPoint(part, PX, Y - 12);
+      body = `<g ${rot}><line x1="${PX}" y1="${Y + 4}" x2="${PX}" y2="${Y + 48}" stroke="#185abd" stroke-width="2"/>
+        <path d="M${PX - 12},${Y - 8} L${PX},${Y + 4} L${PX + 12},${Y - 8} Z" fill="none" stroke="#185abd" stroke-width="1.8"/></g>
         <text x="${lp.x}" y="${lp.y}" text-anchor="middle" font-size="10" font-weight="700" fill="#185abd">-12V</text>`;
       break;
     }
     case 'gnd': {
-      body = `<g ${rot}><line x1="${X + 18}" y1="${Y}" x2="${X + 18}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
-        <line x1="${X + 6}" y1="${Y + 34}" x2="${X + 30}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
-        <line x1="${X + 11}" y1="${Y + 40}" x2="${X + 25}" y2="${Y + 40}" stroke="#34495e" stroke-width="2"/>
-        <line x1="${X + 15}" y1="${Y + 46}" x2="${X + 21}" y2="${Y + 46}" stroke="#34495e" stroke-width="2"/></g>`;
+      const PX = X + g2p(def.pins[0].dx);
+      body = `<g ${rot}><line x1="${PX}" y1="${Y}" x2="${PX}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
+        <line x1="${PX - 12}" y1="${Y + 34}" x2="${PX + 12}" y2="${Y + 34}" stroke="#34495e" stroke-width="2"/>
+        <line x1="${PX - 7}" y1="${Y + 40}" x2="${PX + 7}" y2="${Y + 40}" stroke="#34495e" stroke-width="2"/>
+        <line x1="${PX - 3}" y1="${Y + 46}" x2="${PX + 3}" y2="${Y + 46}" stroke="#34495e" stroke-width="2"/></g>`;
       break;
     }
     case 'terminal': {

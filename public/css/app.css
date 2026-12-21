@@ -502,6 +502,9 @@ textarea:focus, .import-box:focus { border-color: var(--primary); box-shadow: 0 
   padding: 7px 9px; border-radius: 5px; font-size: 12px; margin-bottom: 4px;
   border-left: 3px solid var(--border-strong); background: #fafbfc; line-height: 1.5;
 }
+.diag-item.locatable { cursor: pointer; }
+.diag-item.locatable:hover { filter: brightness(0.97); outline: 1px solid var(--primary); }
+.diag-item.locatable::after { content: '⌖ 点击定位'; float: right; font-size: 10px; color: var(--primary); opacity: .75; }
 .diag-item.err { border-left-color: var(--err); background: var(--err-soft); }
 .diag-item.warn { border-left-color: #d99400; background: var(--warn-soft); }
 .diag-item.info { border-left-color: #6b8cba; background: #f2f6fb; }
