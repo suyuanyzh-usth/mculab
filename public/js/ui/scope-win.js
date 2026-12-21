@@ -97,7 +97,7 @@ function build() {
   $('#swClear').addEventListener('click', () => {
     const st = state.sim?.devices.get(partId);
     if (st && st.buf) for (const b of st.buf) b.fill(0);
-    resetTrigger(partId);   // 清屏后重新捕获触发点，避免沿用旧相位
+    resetTrigger(partId);   // 清屏后重置滚动窗口，从最新数据重新开始
     draw();
   });
   $('#swAuto').addEventListener('click', () => auto(false));
@@ -157,21 +157,26 @@ function seriesInto(buf, head, n, out) {
 }
 
 /**
- * 稳定触发（N+102 重写）——彻底解决"正弦/锯齿晃、方向乱、抖"：
- * 旧实现的三个致命缺陷：
- *  ① 迟滞写成"相邻两点跨过整个 5% 带"，平滑正弦每点仅升 0.08V，永远触发不了 → trig=-1 →
- *     displayHead 每帧跟着 head 跑 → 波形持续左移（这就是"晃/抖"的真正根源）。
- *  ② 每帧在固定 0.4n 位置重新找沿，head 增长时相邻两个上升沿交替命中 → 窗口跳一个周期。
- *  ③ 完全无状态，无法把显示窗口锁定在同一个相位。
+ * 平滑滚动显示（N+105）——按用户明确要求：波形按时间连续滚动，x 轴左=早时间、右=晚时间。
  *
- * 新方案（示波器标准做法）：
- *  - 状态机迟滞：信号先跌破低阈值(40%)武装，再升过中位(60%)才算上升沿——平滑波形可正确触发；
- *  - 测周期 T（上升沿间距中位数），显示窗口按【整数周期】推进，波形视觉上完全静止；
- *  - 跨帧锁定 displayHead（按 partId 存），切波形/清屏/时基变化时重置。
+ * 走过的弯路（务必记住，别再犯）：
+ *  - N+97~N+103 一直在做"触发/锁定/冻结"，把波形钉死在屏幕上 → 用户要的是"活的"波形，
+ *    冻结完全违背需求；
+ *  - displayHead 每帧直接 = head 时，因为仿真加速（head 每帧暴涨约 2667 点）而绘制每 150ms
+ *    才一次，相邻帧起始相位随机 → 同一条正弦左右乱跳（这才是"抖"的真正根源）。
+ *
+ * 正确做法（roll 模式）：
+ *  缓冲是连续写入的周期波形，buf[i] 只由 i 决定，所以 displayHead 匀速推进即可得到平滑滚动。
+ *  推进步长取 head 实际增量与上限的较小者：
+ *   - head 暴涨（仿真加速）→ 步长封顶，波形平滑滚动而非乱跳；
+ *   - head 暂停 → 步长 0，波形静止（暂停语义正确）；
+ *   - head 慢速 → 跟随真实推进速度。
+ *  窗口 [displayHead-n, displayHead] 中 out[0]=最早画在最左、out[n-1]=最新画在最右，
+ *  符合"左=前时间、右=后时间"。
  */
 
-/** 触发状态：每个示波器实例一个锁定窗口末端 */
-const trigState = new Map();   // partId -> { displayHead, period, cap, n, sigHash }
+/** 滚动状态：每个示波器实例一个显示窗口末端 */
+const trigState = new Map();   // partId -> { displayHead, lastHead, cap, n }
 export function resetTrigger(id) { if (id) trigState.delete(id); else trigState.clear(); }
 
 /** 在可见窗口里找上升沿的绝对位置（取模 cap），状态机迟滞 */
@@ -215,46 +220,25 @@ function measurePeriod(buf, head, n) {
 }
 
 /**
- * 计算稳定显示窗口末端。返回 displayHead（取模 cap）。
- * 逻辑：首次捕获上升沿并按 0.6n 定位；之后只在 head 追上太多时按整数周期前移，
- * 因此窗口相位恒定、波形视觉静止；无波形时退化为 head（显示最新数据）。
+ * 计算平滑滚动的显示窗口末端（roll 模式）。返回 displayHead（取模 cap）。
+ * 首帧从最新数据开始；之后每帧平滑推进（步长封顶），波形连续按时间流动。
+ * head 增长太快时步长封顶避免乱跳；head 不动（暂停）时步长 0、波形静止。
  */
 export function computeStableDisplayHead(partId, buf, head, n) {
   const cap = buf.length;
   let st = trigState.get(partId);
-  // 通道数/时基变化 → 重置锁定
   if (!st || st.cap !== cap || st.n !== n) {
-    st = { displayHead: null, anchorRise: null, period: null, cap, n, lastHead: head };
+    st = { displayHead: head, lastHead: head, cap, n };
     trigState.set(partId, st);
-  }
-  const period = measurePeriod(buf, head, n) || st.period;
-  if (period) st.period = period;
-
-  // 每帧都在当前窗口捕获最新上升沿；用它与"锚定沿"的周期差决定显示窗口平移量。
-  // 无论 head 一帧跳多少周期，窗口都只按【整数周期】移动 → 波形视觉完全静止。
-  const rise = findRise(buf, head, n);
-  if (rise === null) {
-    // 无波形/直流：退回显示最新数据，并清掉锚点，等信号回来重新锁定
-    st.anchorRise = null;
     return ((head % cap) + cap) % cap;
   }
-  /*
-   * 波形冻结（真正的示波器语义）：displayHead 一旦锁定就不再逐帧追随 head。
-   * 只要环形缓冲尚未绕回来覆盖显示窗口（head 距 displayHead 小于 cap-n），
-   * 就一直显示同一段数据 → 波形绝对静止，不会晃/抖/方向乱。
-   * 只有当 head 即将覆盖窗口右端时才重新捕获触发点，跳到一个新相位（此时允许更新）。
-   */
-  if (st.displayHead === null || st.anchorRise === null) {
-    st.anchorRise = rise;
-    st.displayHead = (rise + Math.floor(n * 0.6)) % cap;
-    return st.displayHead;
-  }
-  // head 距 displayHead 的正向距离；若超过 cap-n，说明快绕回来覆盖了 → 重新捕获
-  const ahead = (head - st.displayHead + cap) % cap;
-  if (ahead > cap - n - period * 2) {
-    st.anchorRise = rise;
-    st.displayHead = (rise + Math.floor(n * 0.6)) % cap;
-  }
+  // head 的实际增量（环形，取模）；仿真加速时会很大，暂停时为 0
+  let advance = (head - st.lastHead + cap) % cap;
+  st.lastHead = head;
+  // 步长封顶：每帧最多推进 n/8（一屏分 8 帧滚完），既不乱跳也能看出流动
+  const maxStep = Math.max(2, Math.round(n / 8));
+  const step = Math.min(advance, maxStep);
+  st.displayHead = (st.displayHead + step) % cap;
   return st.displayHead;
 }
 
@@ -336,18 +320,12 @@ function draw() {
   const meas = [];
   if (st && st.buf) {
     /*
-     * N+102 稳定触发：用第一个显示且有信号的通道做触发参考，四通道共用同一显示窗口。
-     * 窗口按整数周期推进并跨帧锁定 → 周期波形视觉完全静止，通道相位关系保持不变。
+     * N+105 平滑滚动：四通道共用同一显示窗口，保证通道间相位关系不变。
+     * 窗口末端由 computeStableDisplayHead 匀速推进（步长封顶）→ 波形按时间连续
+     * 滚动（左=早、右=晚），既不冻结也不随机跳。窗口推进只依赖 head/n/cap，
+     * 与具体通道数据无关，故直接取 CH0 缓冲即可。
      */
-    let refBuf = null;
-    for (let k = 0; k < 4; k++) {
-      if (!opts.show[k]) continue;
-      const b = st.buf[k];
-      if (!b) continue;
-      // 选幅度最大的显示通道做触发参考，避免选到直流通道
-      if (!refBuf) refBuf = b;
-    }
-    const displayHead = refBuf ? computeStableDisplayHead(partId, refBuf, st.head, n) : st.head;
+    const displayHead = computeStableDisplayHead(partId, st.buf[0], st.head, n);
     for (let k = 0; k < 4; k++) {
       if (!opts.show[k]) continue;
       const len = seriesInto(st.buf[k], displayHead, n, REUSE[k]);

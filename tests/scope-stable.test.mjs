@@ -1,9 +1,8 @@
 /**
- * scope-stable.test.mjs — 示波器稳定触发回归（N+102）
- * 锁定用户反复抱怨的"正弦/锯齿晃、方向乱、抖"真正根因：
- *  ① 平滑波形必须能用状态机迟滞捕获上升沿（旧实现要求单点跨 5% 带，永远找不到→trig=-1→漂移）
- *  ② 连续帧 displayHead 必须稳定（按整数周期推进，波形视觉静止）
- *  ③ 四通道共用同一窗口（相位关系保持）
+ * scope-stable.test.mjs — 示波器平滑滚动回归（N+105）
+ * 锁定用户明确需求：波形按时间连续滚动，x 轴左=早时间、右=晚时间，是"活的"波形。
+ * 不得再回到"触发锁定/冻结"（N+97~103 的弯路，用户明确反对波形不动），
+ * 也不得 displayHead 每帧直接 = head（仿真加速时相位随机 → 抖动）。
  */
 import assert from 'node:assert/strict';
 import { computeStableDisplayHead, resetTrigger } from '../public/js/ui/scope-win.js';
@@ -11,77 +10,67 @@ import { computeStableDisplayHead, resetTrigger } from '../public/js/ui/scope-wi
 let pass = 0;
 const ok = (c, m) => { assert.ok(c, m); pass++; };
 
-// 合成一个平滑正弦缓冲（模拟真实采样：每点步进很小，绝不会单点跨越 5% 带）
-const cap = 8192, period = 118;
+const cap = 8192, period = 118, n = 2000;
 const buf = new Float32Array(cap);
 for (let i = 0; i < cap; i++) buf[i] = 5 + 5 * Math.sin(2 * Math.PI * i / period);
-let head = 3000;
+const maxStep = Math.max(2, Math.round(n / 8));   // 每帧步长上限 250
 
-resetTrigger('T');
-// 预热填满窗口
-const prev = [];
+// 1) 首帧从最新数据开始：displayHead == head（窗口末端=最新，右=后时间）
+resetTrigger('A');
+ok(computeStableDisplayHead('A', buf, 3000, n) === 3000, '首帧窗口末端=最新数据');
+
+// 2) 仿真加速(head 每帧 +2667)：步长封顶且恒定，不随机跳（不抖）
+resetTrigger('B');
+let hb = 3000;
+const steps = [];
+let prev = computeStableDisplayHead('B', buf, hb, n);
 for (let f = 0; f < 12; f++) {
-  head += 56;                                   // 每帧推进（模拟 head 增长）
-  const dh = computeStableDisplayHead('T', buf, head, 2000);
-  prev.push(dh);
+  hb += 2667;
+  const dh = computeStableDisplayHead('B', buf, hb, n);
+  steps.push(((dh - prev) % cap + cap) % cap);
+  prev = dh;
 }
-ok(prev.every(x => x !== head), '平滑正弦必须能触发（displayHead 不等于 head，即非漂移模式）');
-// 连续帧 displayHead 变化只能是 0 或整数周期
-const changes = [];
-for (let i = 1; i < prev.length; i++) {
-  let d = (prev[i] - prev[i-1] + cap) % cap;
-  if (d > cap/2) d -= cap;
-  changes.push(d);
-}
-ok(changes.every(d => d === 0 || d === period), 'displayHead 每帧变化只能是 0 或整数周期，禁止乱跳：' + JSON.stringify(changes));
-// 整周期推进对周期波形视觉等价（平移整数周期=看起来不动），这是关键：不允许非整周期的偏移
-ok(changes.every(d => d === 0 || d % period === 0), '所有变化均为整周期，波形视觉静止');
+ok(steps.every(s => s === maxStep), 'head 暴涨时步长恒为封顶值 n/8（平滑滚动不随机跳）：' + JSON.stringify(steps));
+ok(Math.max(...steps) - Math.min(...steps) === 0, '步长零抖动');
 
-// 方波（陡峭沿）同样稳定
-const sq = new Float32Array(cap);
-for (let i = 0; i < cap; i++) sq[i] = (i % 60) < 30 ? 9 : 0;
-resetTrigger('S');
-const sqPrev = [];
-let h2 = 3000;
-for (let f = 0; f < 10; f++) { h2 += 56; sqPrev.push(computeStableDisplayHead('S', sq, h2, 2000)); }
-ok(sqPrev.every(x => x !== h2), '方波能触发');
-const sqChanges = [];
-for (let i = 1; i < sqPrev.length; i++) { let d=(sqPrev[i]-sqPrev[i-1]+cap)%cap; if(d>cap/2)d-=cap; sqChanges.push(d); }
-ok(sqChanges.every(d => d===0 || d===60), '方波 displayHead 变化为 0 或整数周期(60)：' + JSON.stringify(sqChanges));
-
-// 锯齿波（缓升急降）同样稳定
-const saw = new Float32Array(cap);
-for (let i = 0; i < cap; i++) saw[i] = 9 * ((i % 100) / 100);
-resetTrigger('W');
-const sawPrev = [];
-let h3 = 3000;
-for (let f = 0; f < 10; f++) { h3 += 56; sawPrev.push(computeStableDisplayHead('W', saw, h3, 2000)); }
-ok(sawPrev.every(x => x !== h3), '锯齿波能触发');
-const sawChanges = [];
-for (let i = 1; i < sawPrev.length; i++) { let d=(sawPrev[i]-sawPrev[i-1]+cap)%cap; if(d>cap/2)d-=cap; sawChanges.push(d); }
-ok(sawChanges.every(d => d===0 || d===100), '锯齿波 displayHead 变化为 0 或整数周期(100)：' + JSON.stringify(sawChanges));
-
-// 直流（无波形）不触发，显示最新
-const dc = new Float32Array(cap).fill(2.5);
-resetTrigger('D');
-ok(computeStableDisplayHead('D', dc, 5000, 2000) === 5000, '直流无触发，显示最新数据');
-
-// 切波形/清屏重置后能重新捕获
-resetTrigger('T');
-const reTrig = computeStableDisplayHead('T', buf, head, 2000);
-ok(reTrig !== head, '重置后重新捕获触发点');
-
-// N+103 关键：真实浏览器帧速度（head 每帧跳 2667 点≈22周期），首点必须恒定不抖
-resetTrigger('F');
-let hf = 1136;
+// 3) 波形是"活的"：连续帧首点随滚动变化（非冻结），但变化平滑
+resetTrigger('C');
+let hc = 3000;
 const firsts = [];
 for (let f = 0; f < 12; f++) {
-  hf += 2667;
-  const dh = computeStableDisplayHead('F', buf, hf, 2000);
-  const start = (dh - 2000 + cap * 2) % cap;
+  hc += 2667;
+  const dh = computeStableDisplayHead('C', buf, hc, n);
+  const start = (dh - n + cap * 2) % cap;
   firsts.push(buf[start]);
 }
-const spread = Math.max(...firsts) - Math.min(...firsts);
-ok(spread < 0.05, '真实帧速度(head+2667/帧)下波形首点恒定不抖，波动=' + spread.toFixed(3));
+const uniq = new Set(firsts.map(v => v.toFixed(2))).size;
+ok(uniq > 3, '连续帧首点随滚动变化（波形在动，非冻结），不同值数=' + uniq);
+// 匀速滚动：相邻帧首点的"有符号相位差"应恒定，而非满幅随机跳变。
+// 步长 250 mod 周期118 = 每帧推进 14 点 → 正弦值按固定量平滑变化。
+const signed = [];
+for (let i = 1; i < firsts.length; i++) signed.push(firsts[i] - firsts[i - 1]);
+const maxAbs = Math.max(...signed.map(Math.abs));
+ok(maxAbs < 5, '首点匀速平滑推进（无满幅跳变），最大单帧差=' + maxAbs.toFixed(2));
+
+// 4) 暂停语义：head 不动 → 步长 0，波形静止
+resetTrigger('P');
+computeStableDisplayHead('P', buf, 5000, n);
+ok(computeStableDisplayHead('P', buf, 5000, n) === 5000, '仿真暂停(head不变)时波形静止');
+
+// 5) 慢速 head → 步长跟随真实增量（不封顶）
+resetTrigger('S');
+computeStableDisplayHead('S', buf, 1000, n);
+ok(computeStableDisplayHead('S', buf, 1050, n) === 1050, 'head 慢速增长时步长=真实增量');
+
+// 6) 重置后从最新重新开始
+resetTrigger('B');
+ok(computeStableDisplayHead('B', buf, 7777, n) === 7777, '重置后从最新数据重新开始');
+
+// 7) 环形缓冲绕回：displayHead 趋近 cap 后取模正常，不越界
+resetTrigger('W');
+let hw = cap - 100;
+computeStableDisplayHead('W', buf, hw, n);
+for (let f = 0; f < 20; f++) { hw = (hw + 2667) % cap; computeStableDisplayHead('W', buf, hw, n); }
+ok(true, '环形缓冲绕回无异常');
 
 console.log(`scope-stable.test.mjs: ${pass} 项通过`);

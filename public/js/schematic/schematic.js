@@ -2334,8 +2334,13 @@ export function renderSchematic(sch, sim, opts = {}) {
   let junctionSvg = '';
   for (const j of sch.junctions) {
     const jcol = sch.sel.has(j.id) ? '#1a73e8' : '#1a7f37';
-    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="3.2" fill="${jcol}"
-      stroke="#0c5223" stroke-width="0.6" data-junction="${j.id}" style="cursor:pointer"/>`;
+    /*
+     * N+104：结点必须与导线同色但**看得见**。旧版绿点填充+深绿0.6描边画在绿色导线上，
+     * 与导线完全融为一体，用户"一个都没看见"。改为白色描边(1.6px)形成强对比轮廓，
+     * 内部仍是导线绿(选中蓝)，r 增到 4.2；与白色自由端点(白底蓝边)也能区分。
+     */
+    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="4.2" fill="${jcol}"
+      stroke="#ffffff" stroke-width="1.6" data-junction="${j.id}" style="cursor:pointer"/>`;
   }
   // 引脚名标注（MCU 之外）
   let labels = '';
