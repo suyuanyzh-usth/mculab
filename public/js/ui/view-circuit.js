@@ -175,6 +175,7 @@ export function init() {
        * 正交归一化，否则看别人画的老图时会把当年的斜线原样显示出来。
        */
       sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
+      sch.restoreJunctions(data);  // N+110 结点不能丢（统一入口）
       sch.sel.clear(); sch.pendingWire = null;
       for (const w of sch.wires) sch.normalizeWire(w);
       sch.refresh();
@@ -225,6 +226,13 @@ function loadPresetData(raw) {
       sch.parts.push(part);
     }
     sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
+    /*
+     * N+110 关键修复：恢复接线结点！
+     * 旧版只恢复 parts/wires，漏掉 junctions —— 题库/预设保存时 toJSON() 明明写了 25 个结点，
+     * 但每次「查看原理图」loadPresetData() 载入时全丢，用户永远看不到结点、电气断开、
+     * 诊断报 KEY_NO_RAIL。这就是用户一整晚"看不到结点"的真正根因。
+     */
+    sch.restoreJunctions(data);  // N+110 统一恢复结点
     sch.sel.clear(); sch.pendingWire = null;
     for (const w of sch.wires) { try { sch.normalizeWire(w); } catch { /* 单根线整理失败不影响整图 */ } }
     sch.refresh(); render(); fitView(); bindCircuit(sch);

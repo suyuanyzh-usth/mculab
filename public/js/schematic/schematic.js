@@ -1207,6 +1207,12 @@ export class Schematic {
       junctions: this.junctions.map(j => ({ id: j.id, x: j.x, y: j.y }))
     };
   }
+  /** 从保存数据恢复接线结点（N+110）：所有加载路径统一走这里，杜绝漏加载导致结点消失 */
+  restoreJunctions(data) {
+    this.junctions = (data?.junctions || []).map(j => ({ id: j.id, x: j.x, y: j.y }));
+    return this.junctions.length;
+  }
+
   loadJSON(j) {
     this.parts = []; this.wires = []; this.junctions = []; this.sel.clear();
     for (const q of j.parts || []) {

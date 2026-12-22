@@ -97,6 +97,30 @@ try {
     s.moveParts([k.id], 0, -1);
     ok('8 负坐标器件可拖动（旧 nx<0 拦截 bug）', k.y === 14, 'y=' + k.y);
   }
+
+  // ---------- 6) 加载原理图必须恢复结点（N+110 致命bug：加载丢结点→用户永远看不到） ----------
+  {
+    const s = new Schematic(); s.onStatus = () => { };
+    const a = s.addPart('mcu', 10, 10, { checkOverlap: false });
+    const b = s.addPart('resistor', 20, 10, { checkOverlap: false });
+    const pa = a.pinGrid(0), pb = b.pinGrid(0);
+    s.connectPin({ comp: a.id, pin: 0, gx: pa.x, gy: pa.y }, { comp: b.id, pin: 0, gx: pb.x, gy: pb.y });
+    s.refresh();
+    const w = s.wires[0], seg = w.segments()[0];
+    const mx = Math.round((seg.x1 + seg.x2) / 2), my = Math.round((seg.y1 + seg.y2) / 2);
+    s.addJunction(mx, my);
+    const saved = JSON.stringify(s.toJSON());
+    ok('9 保存数据含结点', JSON.parse(saved).junctions.length === 1);
+    // 模拟"加载"：只 restoreJunctions 也必须恢复（loadPresetData 走的路径）
+    const s2 = new Schematic(); s2.onStatus = () => { };
+    s2.restoreJunctions(JSON.parse(saved));
+    ok('10 加载原理图恢复结点（loadPresetData 漏加载bug）', s2.junctions.length === 1,
+      '实际 ' + s2.junctions.length);
+    // 完整 loadJSON 也要恢复
+    const s3 = new Schematic(); s3.onStatus = () => { };
+    s3.loadJSON(JSON.parse(saved));
+    ok('11 loadJSON 恢复结点', s3.junctions.length === 1);
+  }
 } catch (e) {
   ok('测试异常', false, e.stack || e.message);
 }

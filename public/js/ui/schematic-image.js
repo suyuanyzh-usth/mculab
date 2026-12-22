@@ -36,6 +36,7 @@ export function schematicFromJson(json) {
     return p;
   });
   sch.wires = (data.wires || []).map(w => { const nw = new Wire((w.vertices || []).slice()); nw.id = w.id; nw.color = w.color; nw.locked = !!w.locked; return nw; });
+  sch.restoreJunctions(data);  // N+110 统一恢复结点
   return sch;
 }
 
