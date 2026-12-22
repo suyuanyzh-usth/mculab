@@ -160,6 +160,20 @@ export function md(src) {
   return s;
 }
 
+/* ================================================================ 实验序号显示 */
+/** 1~99 转中文数字（实验序号前缀用） */
+export function cnNum(n) {
+  const d = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (n < 10) return d[n];
+  if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
+  return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
+}
+/** 剥离标题里写死的旧序号，改由当前列表位置动态生成，增删实验后自动重排 */
+export function expTitleWithNo(title, idx) {
+  const clean = String(title || '').replace(/^实验[一二三四五六七八九十百\d]+\s*/, '');
+  return `实验${cnNum(idx)} ${clean}`;
+}
+
 /* ================================================================ 状态 */
 export const state = {
   user: null,

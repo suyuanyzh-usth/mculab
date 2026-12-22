@@ -1214,7 +1214,7 @@ function bindCanvas() {
           lastClickPart = null; lastClickAt = 0;
           editPartProps(hitPart);
         } else { lastClickPart = partId; lastClickAt = now; }
-        return toast('接线端子由导线创建，不能与导线分离；如需调整请先删除该导线再重新连线', 'warn', 4500);
+        return;   // 静默拒绝拖动，不弹提示
       }
       if (e.shiftKey) { sch.sel.has(partId) ? sch.sel.delete(partId) : sch.sel.add(partId); }
       else if (!sch.sel.has(partId)) sch.sel = new Set([partId]);
@@ -1298,7 +1298,19 @@ function bindCanvas() {
        * 端子就紧贴排列、导线水平等长并列（配合缩小后的端子，不再长短不一）。
        */
       const ga = A ? A.pinGrid(a.pin) : null;
-      const t = sch.addPart('terminal', gx, ga ? ga.y : gy, { checkOverlap: false });
+      const targetX = gx, targetY = ga ? ga.y : gy;
+      /*
+       * 智能朝向：从器件左侧引脚引出（或端子落在起点左侧）时，端子旋转 180°，
+       * 使绿色圆头朝左、与右侧端子镜像对称；导线仍水平咬住端子引脚。
+       * 旋转后 pinGrid(0) 有偏移，先反推放置坐标，保证引脚精确落在 (targetX,targetY)。
+       */
+      const t = sch.addPart('terminal', 0, 0, { checkOverlap: false });
+      if (t) {
+        const leftSide = ga && (ga.side === 'left' || targetX < ga.x);
+        t.rot = leftSide ? 180 : 0;
+        const off = t.pinGrid(0);
+        t.x = targetX - off.x; t.y = targetY - off.y;
+      }
       if (A && t) {
         const gt = t.pinGrid(0);
         sch.connectPin({ comp: A.id, pin: a.pin, gx: ga.x, gy: ga.y },

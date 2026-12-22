@@ -2,7 +2,7 @@
  * view-problems.js — 实验题目视图
  * 左侧题目列表（可搜索），右侧题目详情（实验目的/接线要求/现象/评分点）。
  */
-import { $, el, api, state, toast, md, bus, esc, setView, modal, closeModal, confirmBox } from './core.js';
+import { $, el, api, state, toast, md, bus, esc, setView, modal, closeModal, confirmBox, expTitleWithNo } from './core.js';
 import { buildSubmissionPayload, hasRealWork } from './submit-work.js';
 
 let loaded = false;
@@ -76,12 +76,13 @@ function renderList() {
   if (!items.length) { list.innerHTML = '<div class="empty">没有匹配的题目</div>'; return; }
 
   for (const p of items) {
+    const idx = state.problems.indexOf(p) + 1;
     const node = el('div', {
       class: 'problem-item' + (state.problem && state.problem.id === p.id ? ' active' : ''),
       dataset: { id: p.id }
     }, [
       el('div', { class: 'pi-top' }, [
-        el('span', { class: 'pi-title', text: p.title }),
+        el('span', { class: 'pi-title', text: expTitleWithNo(p.title, idx) }),
         p.solved ? el('span', { class: 'tag done', text: '已通过' }) : null
       ]),
       el('div', { class: 'pi-meta' }, [
@@ -105,7 +106,7 @@ function selectProblem(id) {
   const box = $('#problemDetail');
   box.classList.remove('empty-blue');   // 选中题目后去掉空白态的淡蓝底
   box.innerHTML = `
-    <h3 style="font-size:15px;margin-bottom:2px">${esc(p.title)}</h3>
+    <h3 style="font-size:15px;margin-bottom:2px">${esc(expTitleWithNo(p.title, state.problems.indexOf(p) + 1))}</h3>
     <div class="small muted" style="margin-bottom:10px">${esc(p.chapter || '')} · 难度 ${esc(p.difficulty || '')}</div>
     ${md(p.statement || '')}
     <h3 style="margin-top:16px">评分要点</h3>

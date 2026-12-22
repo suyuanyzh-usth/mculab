@@ -368,6 +368,18 @@ route('POST', '/api/auth/change-password', async (req, res) => {
   sendJSON(res, 200, { ok: true });
 });
 
+/* 用户修改自己的显示昵称（姓名）。学生仍以学号为账号，昵称只影响显示与姓名登录别名。 */
+route('POST', '/api/auth/change-name', async (req, res) => {
+  const u = requireRole(req, res); if (!u) return;
+  const b = await readJSON(req);
+  const name = String(b.name || '').trim();
+  if (!name) return sendJSON(res, 400, { error: '昵称不能为空' });
+  if (name.length > 30) return sendJSON(res, 400, { error: '昵称不能超过 30 个字符' });
+  db.sql.prepare('UPDATE users SET name=? WHERE id=?').run(name, u.id);
+  db.logEvent(u.id, 'change_name', { name });
+  sendJSON(res, 200, { ok: true, user: publicUser(db.getUser(u.id)) });
+});
+
 /* 学生注册：仅当教师已导入其学号+班级时才允许 */
 route('POST', '/api/auth/register', async (req, res) => {
   const b = await readJSON(req);

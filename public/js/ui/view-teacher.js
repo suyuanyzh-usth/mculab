@@ -3,7 +3,7 @@
  * 班级-学生批量导入、学情监测（练习次数/通过率/提问）、单生密码重置、
  * AI 学情分析、大模型与平台设置、学生提问处理。
  */
-import { $, $$, el, api, state, toast, esc, md, modal, closeModal, confirmBox, promptBox } from './core.js';
+import { $, $$, el, api, state, toast, esc, md, modal, closeModal, confirmBox, promptBox, expTitleWithNo } from './core.js';
 
 let students = [], classes = [], stats = null, classFilter = '', stuKw = '';
 // 学生名单分页：默认每页 20 人，避免一次性渲染上百行把页面撑爆
@@ -231,19 +231,6 @@ async function loadProblemAdmin() {
   }
 }
 
-/** 1~99 转中文数字（实验序号前缀用） */
-function cnNum(n) {
-  const d = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
-  if (n < 10) return d[n];
-  if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
-  return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
-}
-/** 剥离标题里写死的"实验X "旧前缀，改由当前列表位置动态生成，增删实验后自动重排 */
-function displayExpTitle(title, idx) {
-  const clean = String(title || '').replace(/^实验[一二三四五六七八九十百\d]+\s*/, '');
-  return `实验${cnNum(idx)} ${clean}`;
-}
-
 function renderProblemAdmin() {
   const box = $('#problemAdminList');
   if (!box) return;
@@ -262,7 +249,7 @@ function renderProblemAdmin() {
       <tbody>${adminProblems.map((p, i) => `
         <tr>
           <td><input type="checkbox" data-pid="${esc(p.id)}"></td>
-          <td>${esc(displayExpTitle(p.title, i + 1))}${p.edited ? ' <span class="tag basic" title="教师改过预设">已修改</span>' : ''}</td>
+          <td>${esc(expTitleWithNo(p.title, i + 1))}${p.edited ? ' <span class="tag basic" title="教师改过预设">已修改</span>' : ''}</td>
           <td class="small">${esc(p.chapter || '')}</td>
           <td class="small">${esc(p.difficulty || '')}</td>
           <td class="small">${p.published ? '<span class="tag basic">已发布</span>' : '<span class="tag warn">未发布</span>'}</td>

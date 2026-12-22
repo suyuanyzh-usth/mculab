@@ -366,6 +366,32 @@ function bindAuth() {
       userMenu.classList.add('hidden');
     }
   });
+  $('#menuChangeName').addEventListener('click', () => {
+    const wrap = document.createElement('div');
+    wrap.innerHTML = `
+      <label>新昵称<input class="input" id="nickInput" maxlength="30" value="${esc(state.user?.name || '')}" placeholder="请输入昵称"></label>
+      <div class="small muted">昵称用于页面显示，学生仍以学号登录；教师端学生名单仍按名单姓名显示。</div>`;
+    modal('修改昵称', wrap, [
+      { label: '取消' },
+      {
+        label: '确定修改', primary: true, onClick: async () => {
+          const name = $('#nickInput').value.trim();
+          if (!name) { toast('昵称不能为空', 'err'); return false; }
+          try {
+            const r = await api('/api/auth/change-name', { method: 'POST', body: { name } });
+            state.user = r.user || { ...state.user, name };
+            $('#userLabel').textContent = state.user.name ? `${state.user.name}${state.user.studentNo ? ' · ' + state.user.studentNo : ''}` : state.user.username;
+            $('#userMenuInfo').innerHTML =
+              `<div class="um-name">${esc(state.user.name || state.user.username)}</div>` +
+              `<div class="um-line">${state.user.role === 'teacher' ? '教师' : '学生'}${state.user.username ? ' · ' + esc(state.user.username) : ''}${state.user.studentNo ? ' · 学号 ' + esc(state.user.studentNo) : ''}${state.user.className ? ' · ' + esc(state.user.className) : ''}</div>`;
+            toast('昵称已更新', 'ok');
+          } catch (e) { toast(e.message, 'err'); return false; }
+        }
+      }
+    ]);
+    setTimeout(() => { const i = $('#nickInput'); if (i) { i.focus(); i.select(); } }, 50);
+  });
+
   $('#menuChangePwd').addEventListener('click', () => {
     const wrap = document.createElement('div');
     wrap.innerHTML = `
