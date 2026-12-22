@@ -26,6 +26,7 @@ const suites = [
   ['scope-trigger.test.mjs', '示波器触发公式(不越界/40%位置/环绕)'],
   ['scope-stable.test.mjs', '示波器稳定触发(平滑正弦/方波/锯齿整周期推进)'],
   ['bank-wave-gen.test.mjs', '题库实物波形发生器(接线/无短路/连续波形)'],
+  ['bank-junctions.test.mjs', '题库手绘图T型交叉结点完整性+电源域'],
   ['diag-locate.test.mjs', '诊断卡片可定位targets+电源端点对齐'],
   ['lcd-busy.test.mjs', 'LCD1602标准读忙程序仿真'],
   ['potentiometer.test.mjs', '滑动变阻器器件'],
