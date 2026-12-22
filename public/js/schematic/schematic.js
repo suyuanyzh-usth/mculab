@@ -303,13 +303,54 @@ export class Schematic {
     // 边界与重叠保护
     for (const p of parts) {
       const nx = p.x + dx, ny = p.y + dy;
-      if (nx < 0 || ny < 0) return;
+      // 画布允许负坐标（元件可放在原点左/上方，题库手绘题里按键就在 x=-8）。
+      // 旧版 nx<0||ny<0 直接 return，导致这类元件永远拖不动——改用宽松边界。
+      if (nx < -10000 || ny < -10000 || nx > 10000 || ny > 10000) return;
       const test = new Part(p.type, nx, ny); test.rot = p.rot; test.mirror = p.mirror;
       if (this.parts.some(q => !set.has(q.id) && q.overlaps(test))) { this.onStatus('移动失败：与其它元件重叠', 'warn'); return; }
     }
     for (const p of parts) { p.x += dx; p.y += dy; }
     this.rebindWireEndpoints(set);
+    /*
+     * 结点跟随（N+109）：移动器件会让绑在该器件引脚的导线端点位移，
+     * 若结点恰好压在那个端点上（如按键公共端 (-11,16) 连到 GND 竖线），
+     * 结点必须跟着端点走，否则"导线动了、结点留在原地"→ 视觉上结点消失、电气断开。
+     * 做法：记录移动前每条导线端点的旧坐标→新坐标，把落在旧坐标上的结点按相同位移平移。
+     */
+    this.junctionsFollowWires(dx, dy, set);
     this.refresh(); this.changed();
+  }
+
+  /**
+   * 移动器件后，让压在"被移动端点"上的结点按同样位移跟随。
+   * @param dx,dy 器件位移；@param movedIds 被移动的器件 id 集合
+   */
+  junctionsFollowWires(dx, dy, movedIds) {
+    if (!dx && !dy) return;
+    const ids = movedIds instanceof Set ? movedIds : new Set(movedIds || []);
+    /*
+     * 结点跟随的两种情形：
+     *  ① 结点压在"绑到被移动器件的引脚端点"上（引脚 comp 端点，rebind 后坐标已更新）；
+     *  ② 结点压在"连着被移动器件的那根导线的自由终点"上（如按键横线 xweqq94.0→(-11,16)，
+     *     终点 (-11,16) 是自由顶点、恰是公共端结点）。移动按键时该终点也应跟着走，
+     *     否则导线从结点上"抽走"，结点留在原地 → 用户看到"导线一拖就分开、结点没了"。
+     * 统一判据：结点距某导线"与被移动器件相连的那条导线的任一端点"在 (dx,dy) 位移后吻合。
+     */
+    const followPts = [];
+    for (const w of this.wires) {
+      const touchesMoved = w.vertices.some(v => v.comp && ids.has(v.comp));
+      if (!touchesMoved) continue;
+      for (const v of w.vertices) {
+        // 记录移动"前"的位置：comp 端点已被 rebind 更新，需减回位移；自由顶点未动即原值
+        const px = v.comp && ids.has(v.comp) ? v.x - dx : v.x;
+        const py = v.comp && ids.has(v.comp) ? v.y - dy : v.y;
+        followPts.push({ x: px, y: py });
+      }
+    }
+    for (const j of this.junctions) {
+      const near = followPts.some(p => Math.abs(p.x - j.x) <= 0.6 && Math.abs(p.y - j.y) <= 0.6);
+      if (near) { j.x += dx; j.y += dy; }
+    }
   }
   rotateParts(ids) {
     const set = new Set(ids);

@@ -74,6 +74,29 @@ try {
     // 断开接地按键的 GND 后：也不应再生效
     sim.devices.get(k1.id).pressed = false; sim.devices.get(k2.id).pressed = false;
   }
+  // ---------- 4) 结点跟随：移动器件时压在导线端点上的结点一起移动（N+109） ----------
+  {
+    const s = new Schematic(); s.onStatus = () => { };
+    const mcu = s.addPart('mcu', 20, 20, { checkOverlap: false });
+    const key = s.addPart('key', 2, 20, { checkOverlap: false });   // 负坐标Canvas允许，此处用正坐标避免其它干扰
+    const g = key.pinGrid(0);
+    // 先画导线：从按键 1 脚到自由终点（终点落在 g.x-3），再在该点放结点
+    s.connectPinToPoint({ comp: key.id, pin: 0, gx: g.x, gy: g.y }, g.x - 3, g.y);
+    const j0 = s.addJunction(g.x - 3, g.y);
+    s.refresh();
+    const hadJ = s.junctions.some(j => j.x === g.x - 3 && j.y === g.y);
+    s.moveParts([key.id], 0, -2);
+    const movedJ = s.junctions.some(j => j.x === g.x - 3 && j.y === g.y - 2);
+    ok('7 移动器件时结点跟随导线端点（不脱开）', hadJ && movedJ,
+      'hadJ=' + hadJ + ' movedJ=' + movedJ + ' junctions=' + JSON.stringify(s.junctions));
+  }
+  // ---------- 5) 负坐标器件可移动（N+109） ----------
+  {
+    const s = new Schematic(); s.onStatus = () => { };
+    const k = s.addPart('key', -8, 15, { checkOverlap: false });
+    s.moveParts([k.id], 0, -1);
+    ok('8 负坐标器件可拖动（旧 nx<0 拦截 bug）', k.y === 14, 'y=' + k.y);
+  }
 } catch (e) {
   ok('测试异常', false, e.stack || e.message);
 }
