@@ -2373,7 +2373,10 @@ export function renderSchematic(sch, sim, opts = {}) {
     </filter>
   </defs>`;
   // handles 放最后：保证顶点手柄盖在导线与元件之上，才能抓得住
-  return { viewBox, svg: `${defs}${wires}${dots}${junctionSvg}${labels}${parts}${handles}` };
+  /* 绘制顺序：导线→端点→标注→器件→结点→手柄。
+   * 结点必须画在器件之后，否则会被器件(按键/VCC符号/电阻/运放)盖住看不见；
+   * 手柄(白色空心圆)最后画，选中/编辑时仍可见。 */
+  return { viewBox, svg: `${defs}${wires}${dots}${labels}${parts}${junctionSvg}${handles}` };
 }
 
 export function schematicBounds(sch) {
