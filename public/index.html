@@ -37,12 +37,12 @@
       <button class="tab-btn" data-auth="teacherReg">教师注册</button>
     </div>
     <form id="loginForm" class="auth-form">
-      <label>账号<input name="username" autocomplete="username" placeholder="教师 teacher / 学生自己的账号" required></label>
+      <label>账号<input name="username" autocomplete="username" placeholder="教师 teacher / 学生学号、姓名或账号" required></label>
       <label>密码<input name="password" type="password" autocomplete="current-password" placeholder="初始密码见教师通知" required></label>
       <label class="inline pwd-show"><input type="checkbox" data-pwd-toggle> 显示密码</label>
       <div class="auth-error" id="authError" role="alert"></div>
       <button class="btn primary block" type="submit">登录</button>
-      <p class="hint" id="authHint">首次使用：教师账号 <code>teacher</code>，初始密码见部署说明（登录后请立即修改）</p>
+      <p class="hint" id="authHint">首次使用：教师账号 <code>teacher</code>，初始密码见部署说明（登录后请立即修改）。学生可用学号、姓名或自己设置的账号登录。</p>
     </form>
     <form id="registerForm" class="auth-form hidden">
       <div class="grid2">

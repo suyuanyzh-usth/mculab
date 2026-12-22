@@ -497,16 +497,19 @@ export class DB {
 
   /* ---------------------------------------------------------- 用户 */
   getUserByName(username) { return this.sql.prepare('SELECT * FROM users WHERE username = ?').get(username); }
+  /** 仅在启用账号中按登录名查找（停用账号不得抢占在职学生的学号/姓名登录） */
+  getActiveUserByName(username) { return this.sql.prepare('SELECT * FROM users WHERE username = ? AND active = 1').get(username); }
   /**
    * 学生用学号或姓名登录（名单补全后学生不必记住自己起的账号）。
-   * 学号精确匹配；姓名必须库内唯一（重名返回 null，避免登错人）。
+   * 只查 active=1 的账号：历史停用/残缺记录既不能抢学号，也不能让在职学生变成"重名"。
+   * 学号精确匹配；姓名必须在启用账号中唯一（重名返回 null，避免登错人）。
    */
   findStudentByNoOrName(key) {
     const k = String(key || '').trim();
     if (!k) return null;
-    const byNo = this.sql.prepare("SELECT * FROM users WHERE role='student' AND student_no = ? LIMIT 1").get(k);
+    const byNo = this.sql.prepare("SELECT * FROM users WHERE role='student' AND active = 1 AND student_no = ? LIMIT 1").get(k);
     if (byNo) return byNo;
-    const byName = this.sql.prepare("SELECT * FROM users WHERE role='student' AND name = ?").all(k);
+    const byName = this.sql.prepare("SELECT * FROM users WHERE role='student' AND active = 1 AND name = ?").all(k);
     return byName.length === 1 ? byName[0] : null;
   }
   getUser(id) { return this.sql.prepare('SELECT * FROM users WHERE id = ?').get(id); }

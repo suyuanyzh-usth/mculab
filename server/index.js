@@ -328,9 +328,13 @@ const route = (method, pattern, handler, opts = {}) => {
 /* ============ 认证 ============ */
 route('POST', '/api/auth/login', async (req, res) => {
   const { username, password } = await readJSON(req);
-  let u = db.getUserByName(normKey(username));
-  // 名单补全后，学生可用学号或姓名当登录名（密码仍是他自己设的）
-  if (!u) u = db.findStudentByNoOrName(String(username || '').trim());
+  const key = normKey(username);
+  /* 优先在启用账号中解析：登录名 → 学号 → 姓名（唯一）。
+     历史停用/残缺账号若把在职学生的学号或姓名当成了自己的登录名，
+     不能抢占登录（例：停用账号 username=2024022115 遮住了朱浩翔的学号）。 */
+  let u = db.getActiveUserByName(key) || db.findStudentByNoOrName(key);
+  // 启用账号未命中时，才检查是否命中停用登录名，以保留"账号已停用"提示
+  if (!u) { const off = db.getUserByName(key); if (off && !off.active) u = off; }
   if (!u || !db.checkPassword(u, String(password || ''))) { db.logEvent(u?.id ?? null, 'login_fail', { username }); return sendJSON(res, 401, { error: '账号或密码错误' }); }
   if (!u.active) return sendJSON(res, 403, { error: '账号已停用，请联系教师' });
   const token = db.createSession(u.id);
