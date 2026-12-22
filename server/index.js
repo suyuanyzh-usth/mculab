@@ -27,6 +27,7 @@ import { DB, parseStudentTable } from './db.js';
 import { Compiler } from './compile.js';
 import { LLM, SYSTEM_TUTOR, SYSTEM_TEACHER, LocalTutor } from './llm.js';
 import { PROBLEMS, DEFAULT_SETTINGS, BANK_SEED } from './seed.js';
+import { splitReportImages, joinReportImages, parseImages, MAX_IMAGES_CHARS } from './report-assets.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -1066,7 +1067,7 @@ route('GET', '/api/submissions/:problemId', async (req, res, params) => {
   sendJSON(res, 200, {
     submission: row ? {
       id: row.id, revision: row.revision, code: row.code, files: row.files, schematic: row.schematic,
-      report: row.report, submittedAt: row.submitted_at, updatedAt: row.updated_at,
+      report: joinReportImages(row.report, parseImages(row.images)), submittedAt: row.submitted_at, updatedAt: row.updated_at,
       score: row.score, comment: row.comment, gradedAt: row.graded_at,
       status: st, returnedAt: row.returned_at, returnReason: row.return_reason || '',
       evidence: row.evidence || ''
@@ -1136,14 +1137,20 @@ route('POST', '/api/submissions/:problemId', async (req, res, params) => {
   const pol = guard.policy;
   const exist = guard.exist;
   const code = String(b.code || '').slice(0, 200000);
-  const report = String(b.report || '').slice(0, 200000);
+  /* 提交里的报告图片同样与正文分离，避免截图 base64 被截断成乱码 */
+  const repSplit = splitReportImages(b.report || '');
+  const report = repSplit.body.slice(0, 200000);
+  const repImages = JSON.stringify(repSplit.images);
+  if (repSplit.images.reduce((n, s) => n + s.length, 0) > MAX_IMAGES_CHARS) {
+    return sendJSON(res, 413, { error: '报告截图总大小超过 8MB，请减少截图数量' });
+  }
   const files = typeof b.files === 'string' ? b.files.slice(0, 400000) : JSON.stringify(b.files || []);
   const schematic = typeof b.schematic === 'string' ? b.schematic.slice(0, 4 * 1024 * 1024) : JSON.stringify(b.schematic || '');
   const evidence = typeof b.evidence === 'string' ? b.evidence.slice(0, 900 * 1024) : JSON.stringify(b.evidence || '');
-  if (!code.trim() && !report.trim() && !String(schematic).trim()) {
+  if (!code.trim() && !report.trim() && !repSplit.images.length && !String(schematic).trim()) {
     return sendJSON(res, 400, { error: '代码、报告、原理图至少要提交一项' });
   }
-  const r = db.saveSubmission({ userId: u.id, problemId: pid, code, files, schematic, report, evidence });
+  const r = db.saveSubmission({ userId: u.id, problemId: pid, code, files, schematic, report, evidence, images: repImages });
   recordAssignmentDone(u.id, pid);   // 两个入口共用一份"完成"记录
   db.logEvent(u.id, exist ? 'submission_update' : 'submission_submit', { problemId: pid, revision: r.row.revision });
   sendJSON(res, 200, { ok: true, revision: r.row.revision, updatedAt: r.row.updated_at, canEdit: pol.allowResubmit && (pol.maxResubmit === 0 || r.row.revision <= pol.maxResubmit) });
@@ -1179,7 +1186,8 @@ route('GET', '/api/teacher/submissions/:id', async (req, res, params) => {
     submission: {
       id: r.id, problemId: r.problem_id, userId: r.user_id, username: r.username, name: r.name,
       className: r.class_name, studentNo: r.student_no, revision: r.revision,
-      code: r.code, files: r.files, schematic: r.schematic, report: r.report, evidence: r.evidence || '',
+      code: r.code, files: r.files, schematic: r.schematic,
+      report: joinReportImages(r.report, parseImages(r.images)), evidence: r.evidence || '',
       summary: (() => { try { return JSON.parse(r.summary || '{}'); } catch { return {}; } })(),
       submittedAt: r.submitted_at, updatedAt: r.updated_at, score: r.score, comment: r.comment,
       status: r.status, returnReason: r.return_reason || ''
@@ -1629,11 +1637,45 @@ route('GET', '/api/teacher/questions', async (req, res) => {
   sendJSON(res, 200, { questions: db.listQuestions({ limit: 300 }) });
 });
 
+/* 教师后台：AI 大模型 token 消耗统计（按日/月/选定时间段/总） */
+route('GET', '/api/teacher/ai-usage', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const q = url.parse(req.url, true).query;
+  const period = String(q.period || 'day');
+  const today = new Date().toLocaleString('sv-SE').slice(0, 10);
+  let from = '', to = '';
+  if (period === 'day') from = to = today;
+  else if (period === 'month') { from = today.slice(0, 7) + '-01'; to = today; }
+  else if (period === 'range') { from = String(q.from || '').slice(0, 10); to = String(q.to || '').slice(0, 10); }
+  const rows = db.aiUsageRows({ from, to });
+  const sum = (arr, keyFn) => {
+    const m = new Map();
+    for (const r of rows) {
+      const k = keyFn(r) || '未分类';
+      const o = m.get(k) || { key: k, calls: 0, prompt: 0, completion: 0, total: 0 };
+      o.calls++; o.prompt += r.prompt_tokens || 0; o.completion += r.completion_tokens || 0; o.total += r.total_tokens || 0;
+      m.set(k, o);
+    }
+    return [...m.values()].sort((a, b) => a.key.localeCompare(b.key));
+  };
+  sendJSON(res, 200, {
+    period, from, to,
+    total: rows.reduce((a, r) => ({
+      calls: a.calls + 1, prompt: a.prompt + (r.prompt_tokens || 0),
+      completion: a.completion + (r.completion_tokens || 0), total: a.total + (r.total_tokens || 0)
+    }), { calls: 0, prompt: 0, completion: 0, total: 0 }),
+    byTime: period === 'month' ? sum(rows, r => (r.created_at || '').slice(0, 7)) : sum(rows, r => (r.created_at || '').slice(0, 10)),
+    byKind: sum(rows, r => r.kind),
+    byModel: sum(rows, r => r.model)
+  });
+});
+
 /* ============ 实验报告 ============ */
 route('GET', '/api/reports', async (req, res) => {
   const u = requireRole(req, res); if (!u) return;
   const q = url.parse(req.url, true).query;
   const r = db.getReport(u.id, q.problemId || '');
+  if (r) r.content = joinReportImages(r.content, parseImages(r.images));
   sendJSON(res, 200, { report: r });
 });
 
@@ -1643,9 +1685,17 @@ route('POST', '/api/reports', async (req, res) => {
   if (!b.content || !String(b.content).trim()) return sendJSON(res, 400, { error: '报告内容为空' });
   const exist = db.getReport(u.id, b.problemId || '');
   if (exist && exist.status === 'reviewed') return sendJSON(res, 409, { error: '该报告已被教师批阅，不能再修改' });
+  /* 图片从正文拆出单独存，正文只留 asset:N 短引用，杜绝 base64 被截断成乱码 */
+  let split;
+  try { split = splitReportImages(b.content); }
+  catch { return sendJSON(res, 400, { error: '报告内容格式异常' }); }
+  const imgChars = split.images.reduce((n, s) => n + s.length, 0);
+  if (imgChars > MAX_IMAGES_CHARS) return sendJSON(res, 413, { error: '截图总大小超过 8MB，请减少截图数量或重新压缩后再保存' });
+  if (split.body.length > 200000) return sendJSON(res, 413, { error: '报告正文过长（上限 20 万字符），请精简文字' });
   const id = db.saveReport({
     userId: u.id, problemId: b.problemId || '', title: b.title || '',
-    content: String(b.content).slice(0, 200000),
+    content: split.body,
+    images: JSON.stringify(split.images),
     status: b.status === 'submitted' ? 'submitted' : 'draft',
     evidence: typeof b.evidence === 'string' ? b.evidence : JSON.stringify(b.evidence || {})
   });

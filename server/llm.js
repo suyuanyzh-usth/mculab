@@ -91,7 +91,10 @@ export class LLM {
           : `模型返回了空内容（finish_reason=${finish || '未知'}），请检查模型名称与账户额度。`
       );
     }
-    return { content, finish, usage: j.usage || null, model: j.model || body.model, raw: j };
+    const model = j.model || body.model;
+    // 统一埋点：所有大模型调用（答疑/报告/批改/联网分析）都在此记录 token 消耗
+    try { this.db.recordAiUsage?.({ userId: opts.userId || null, kind: opts.kind || 'chat', model, usage: j.usage || null }); } catch { /* 统计失败不影响主流程 */ }
+    return { content, finish, usage: j.usage || null, model, raw: j };
   }
 }
 

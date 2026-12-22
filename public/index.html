@@ -144,14 +144,14 @@
               <option value="">选择实验项目…</option>
             </select>
             <button class="btn sm" id="btnIdeToCircuit" title="跳转到该实验对应的原理图">对应原理图</button>
-            <button class="btn sm hidden" id="btnSavePresetCode" title="把当前主文件保存为该实验的预设起始代码，学生端立即生效">保存为预设代码</button>
+            <button class="btn sm hidden teacher-only" id="btnSavePresetCode" title="把当前主文件保存为该实验的预设起始代码，学生端立即生效">保存为预设代码</button>
             <button class="btn sm" id="btnNewFromStarter">载入起始代码</button>
             <button class="btn sm" id="btnLoadHexFile">加载 .hex</button>
             <input type="file" id="hexFileInput" accept=".hex,.ihx" class="hidden">
             <button class="btn primary sm" id="btnCompile">编译 (Ctrl+B)</button>
             <button class="btn sm" id="btnDownloadHex">下载 .hex</button>
             <button class="btn sm" id="btnExportZip" title="把工程里所有 .c/.h 打包成 zip">导出代码 ZIP</button>
-            <button class="btn sm ghost" id="btnSaveToBankCode" title="把当前代码保存进题库的起始代码">保存到题库</button>
+            <button class="btn sm ghost teacher-only" id="btnSaveToBankCode" title="把当前代码保存进题库的起始代码">保存到题库</button>
             <button class="btn sm" id="btnMyProjects" title="查看/打开本机保存过的所有代码工程">我的工程</button>
           </div>
         </div>
@@ -205,11 +205,11 @@
             <select id="presetSelect" class="input sm" disabled title="请先在「实验题目」中选择实验，或从 IDE 点「对应原理图」进入">
               <option value="">载入预设电路…</option>
             </select>
-            <button class="btn sm hidden" id="btnSavePresetSch" title="把当前画布保存为该实验的预设原理图，学生端立即生效">保存为预设原理图</button>
+            <button class="btn sm hidden teacher-only" id="btnSavePresetSch" title="把当前画布保存为该实验的预设原理图，学生端立即生效">保存为预设原理图</button>
           <button class="btn sm" id="btnSaveSketch">保存作品</button>
             <button class="btn sm" id="btnLoadSketch">我的作品</button>
             <button class="btn sm" id="btnExportSvg">导出 SVG</button>
-            <button class="btn sm ghost" id="btnSaveToBankSch" title="把当前原理图保存进题库，供发布为实验时使用">保存到题库</button>
+            <button class="btn sm ghost teacher-only" id="btnSaveToBankSch" title="把当前原理图保存进题库，供发布为实验时使用">保存到题库</button>
             <button class="btn sm" id="btnClearAll">清空</button>
           </div>
         </div>
@@ -251,19 +251,11 @@
             <button class="btn sm" id="btnStep">单步</button>
             <button class="btn sm" id="btnResetSim">复位</button>
             <span class="sep"></span>
-            <label class="inline" title="录制时长">录制
-              <select id="recordSec" class="input sm">
-                <option value="1">1 秒</option>
-                <option value="2">2 秒</option>
-                <option value="3">3 秒</option>
-                <option value="4" selected>4 秒</option>
-                <option value="5">5 秒</option>
-                <option value="6">6 秒</option>
-                <option value="8">8 秒</option>
-                <option value="10">10 秒</option>
-              </select>
+            <label class="inline" title="录制时长 0~30 秒">录制
+              <input id="recordSec" class="input sm" type="number" min="0" max="30" step="1" value="4" style="width:62px"> 秒
             </label>
             <button class="btn sm" id="btnRecordSim" title="录制一段仿真现象，提交时随作业一起上传">● 录制现象</button>
+            <button class="btn sm ghost hidden" id="btnReplayRecord" title="回看刚录制的仿真现象">回看录制</button>
             <span class="small muted" id="recordHint"></span>
             <span class="sep"></span>
             <label class="inline">速度
@@ -635,6 +627,29 @@
           <label>附加系统提示<input id="llmSystemExtra" class="input"></label>
           <button class="btn primary sm" id="btnSaveLLM">保存设置</button>
           <div id="llmTestOut" class="small"></div>
+        </div>
+
+        <div class="panel-head"><h2>AI 大模型 Token 消耗统计</h2>
+          <button class="btn sm" id="btnRefreshAiUsage">刷新</button>
+        </div>
+        <div class="row wrap" style="gap:8px;margin-bottom:8px">
+          <label class="inline">范围
+            <select id="aiUsagePeriod" class="input sm">
+              <option value="day">按日（今天）</option>
+              <option value="month">按月（本月）</option>
+              <option value="range">选定时间段</option>
+              <option value="all">全部累计</option>
+            </select>
+          </label>
+          <span id="aiUsageRangeRow" class="inline hidden">
+            <input type="date" id="aiUsageFrom" class="input sm"> ~
+            <input type="date" id="aiUsageTo" class="input sm">
+          </span>
+          <span id="aiUsageTotal" class="small muted"></span>
+        </div>
+        <div id="aiUsageCharts" class="row wrap" style="gap:18px;align-items:flex-start">
+          <div style="flex:1 1 380px"><div class="small muted" style="margin-bottom:4px">按时间消耗（柱状图，输入/输出）</div><div id="aiUsageBar"></div></div>
+          <div style="flex:0 1 260px"><div class="small muted" style="margin-bottom:4px">按用途占比（环状图）</div><div id="aiUsageDonut"></div></div>
         </div>
 
         <div class="panel-head"><h2>教师邀请码</h2></div>

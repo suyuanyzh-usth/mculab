@@ -3,7 +3,7 @@
  * 运行循环：按墙钟时间换算成 8051 机器周期推进（11.0592MHz/12 = 921600 cyc/s）。
  * 每帧上限保护，避免高速档卡死浏览器。
  */
-import { $, el, api, state, toast, bus, esc, fmtDur, hex2, ensureSim, bindCircuit, loadHexIntoSim, setView } from './core.js';
+import { $, el, api, state, toast, bus, esc, fmtDur, hex2, ensureSim, bindCircuit, loadHexIntoSim, setView, modal } from './core.js';
 import { captureSimFrames } from './submit-work.js';
 import { pressKey } from './key-press.js';
 import { renderSchematic, schematicBounds } from '../schematic/schematic.js';
@@ -25,6 +25,8 @@ export function init() {
   $('#btnPause').addEventListener('click', pause);
   const rec = $('#btnRecordSim');
   if (rec) rec.addEventListener('click', () => recordPhenomenon(rec));
+  const replay = $('#btnReplayRecord');
+  if (replay) replay.addEventListener('click', replayRecording);
   $('#btnStep').addEventListener('click', stepOnce);
   $('#btnResetSim').addEventListener('click', resetSim);
   const simCanvasEl = $('#simCanvas');
@@ -151,7 +153,9 @@ async function recordPhenomenon(btn) {
      * 时长由学生自选（1~10 秒），按 150ms 一帧换算帧数。
      * 1 秒 ≈ 7 帧、10 秒 ≈ 67 帧；帧率固定，播放速度才和真实现象一致。
      */
-    const sec = Math.max(1, Math.min(10, Number($('#recordSec')?.value) || 4));
+    const rawSec = Number($('#recordSec')?.value);
+    const sec = Math.max(0, Math.min(30, Number.isFinite(rawSec) ? Math.round(rawSec) : 4));
+    if (sec === 0) return toast('录制时长为 0 秒，未录制；请填写 1~30 秒', 'warn');
     const gap = 150;
     const count = Math.round((sec * 1000) / gap);
     if (hint) hint.textContent = `录制 ${sec} 秒（${count} 帧）…`;
@@ -163,13 +167,37 @@ async function recordPhenomenon(btn) {
     state.recordedFrames = frames;
     state.recordedAt = Date.now();
     state.recordedSeconds = sec;
-    toast(`已录制 ${sec} 秒（${frames.length} 帧），提交时会一起上传`, 'ok', 5000);
+    const replay = $('#btnReplayRecord'); if (replay) replay.classList.remove('hidden');
+    toast(`已录制 ${sec} 秒（${frames.length} 帧），可点「回看录制」随时查看；提交时会一起上传`, 'ok', 5000);
     if (hint) hint.textContent = `已录制 ${sec} 秒 / ${frames.length} 帧`;
   } finally {
     recording = false;
     btn.classList.remove('busy');
     btn.textContent = old;
   }
+}
+
+/** 随时回看刚录制的现象（循环播放，可暂停/逐帧查看） */
+function replayRecording() {
+  const frames = state.recordedFrames;
+  if (!Array.isArray(frames) || frames.length < 2) return toast('还没有录制内容，请先点「录制现象」', 'warn');
+  let i = 0, timer = 0;
+  const body = el('div', {}, [
+    el('img', { src: frames[0], style: 'width:100%;max-width:720px;border:1px solid #d0d7e2;border-radius:6px;display:block;margin:0 auto' }),
+    el('p', { class: 'small muted', style: 'text-align:center;margin-top:8px' }, [
+      el('span', { id: 'replayInfo', text: `第 1 / ${frames.length} 帧 · 约 ${state.recordedSeconds || Math.round(frames.length * 0.15)} 秒` })
+    ])
+  ]);
+  const img = body.querySelector('img');
+  const info = body.querySelector('#replayInfo');
+  const stop = () => { if (timer) { clearInterval(timer); timer = 0; } };
+  const start = () => { stop(); timer = setInterval(() => { if (!img.isConnected) { stop(); return; } i = (i + 1) % frames.length; img.src = frames[i]; info.textContent = `第 ${i + 1} / ${frames.length} 帧 · 约 ${state.recordedSeconds || Math.round(frames.length * 0.15)} 秒`; }, 150); };
+  modal(`回看录制（${frames.length} 帧）`, body, [
+    { label: '◀ 上一帧', onClick: () => { stop(); i = (i - 1 + frames.length) % frames.length; img.src = frames[i]; info.textContent = `第 ${i + 1} / ${frames.length} 帧`; return false; } },
+    { label: '⏸ 暂停/播放', onClick: () => { timer ? stop() : start(); return false; } },
+    { label: '关闭', primary: true, onClick: () => { stop(); } }
+  ]);
+  start();
 }
 
 /* ================================================================ 运行控制 */

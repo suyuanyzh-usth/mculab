@@ -82,7 +82,11 @@ export function init() {
     if (!sch || !sch.parts.length) { toast('画布是空的，先画/载入电路再保存', 'warn'); return; }
     const p = state.problem;
     const { saveToBankDialog } = await import('./view-bank.js');
-    saveToBankDialog({ defaultTitle: (p ? p.title : '自定义电路'), schematicData: JSON.stringify(sch.toJSON()) });
+    saveToBankDialog({
+      defaultTitle: (p ? p.title : '自定义电路'),
+      defaultId: state.pendingBankId || '',
+      schematicData: JSON.stringify(sch.toJSON())
+    });
   });
   $('#btnSaveSketch').addEventListener('click', saveSketch);
   const bPre = $('#btnSavePresetSch');
@@ -631,13 +635,13 @@ function undo() {
   if (histIdx <= 0) return toast('没有更多可撤销的操作', 'warn');
   histIdx--;
   sch.loadJSON(JSON.parse(history[histIdx]));
-  render(); fitView();
+  render();   // 撤销/重做保持当前视口，不 fitView 缩放，方便定位刚撤销的位置
 }
 function redo() {
   if (histIdx >= history.length - 1) return toast('没有更多可重做的操作', 'warn');
   histIdx++;
   sch.loadJSON(JSON.parse(history[histIdx]));
-  render(); fitView();
+  render();
 }
 
 /* ================================================================ 画布交互 */
@@ -1195,6 +1199,23 @@ function bindCanvas() {
        */
       const dblCandidate = !e.shiftKey && lastClickPart === partId && (now - lastClickAt) < 400;
 
+      /*
+       * 由连线创建的接线端子：与导线端点绑定，禁止单独拖动/分离，
+       * 否则端子会被拖离导线导致断路（用户明确要求"除非直接删除该条导线"）。
+       * 判据是"有导线顶点 comp 绑定该端子"，自动覆盖历史题库里已保存的端子。
+       */
+      const hitPart = sch.parts.find(p => p.id === partId);
+      if (hitPart?.type === 'terminal' && sch.wires.some(w => w.vertices.some(v => v.comp === partId))) {
+        if (!e.shiftKey) sch.sel = new Set([partId]);
+        render();
+        // 双击仍可编辑端子网络标号（引出器件/引脚）
+        const now = Date.now();
+        if (!e.shiftKey && lastClickPart === partId && now - lastClickAt < 400) {
+          lastClickPart = null; lastClickAt = 0;
+          editPartProps(hitPart);
+        } else { lastClickPart = partId; lastClickAt = now; }
+        return toast('接线端子由导线创建，不能与导线分离；如需调整请先删除该导线再重新连线', 'warn', 4500);
+      }
       if (e.shiftKey) { sch.sel.has(partId) ? sch.sel.delete(partId) : sch.sel.add(partId); }
       else if (!sch.sel.has(partId)) sch.sel = new Set([partId]);
       render();

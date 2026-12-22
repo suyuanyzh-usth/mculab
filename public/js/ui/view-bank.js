@@ -75,7 +75,7 @@ function viewItem(it) {
     <div class="bank-view"><b>题目说明</b><pre>${esc(it.statement || '（无）')}</pre>
     <b>起始代码</b><pre>${esc(it.starter || '（无）')}</pre>
     ${hasCode ? '<button class="btn sm" id="bkOpenCode">在代码 IDE 中打开/编辑这段代码</button>' : ''}
-    <b>原理图</b>${schHtml}</div>`);
+    <div class="bank-view-title"><b>原理图</b></div>${schHtml}</div>`);
   const b1 = $('#bkOpenDrawn');
   if (b1) b1.addEventListener('click', () => openDrawnInEditor(it));
   const b2 = $('#bkOpenSch');
@@ -100,15 +100,16 @@ function schBrief(json) {
 }
 
 /** 打开题库条目的手绘原理图（而非内置预设） */
-function openDrawnInEditor(it) {
+export function openDrawnInEditor(it) {
   if (!it.schematic_data) { toast('该条目没有手绘原理图', 'warn'); return; }
   state.bankSchematicJson = it.schematic_data;
+  state.pendingBankId = it.id;
   setView('circuit');
   toast('已载入题库条目的原理图', 'ok');
 }
 
 /** 在原理图编辑器中打开题库条目的预设（预设下拉是全量的，塞值触发 change 即可） */
-function openInEditor(it) {
+export function openInEditor(it) {
   setView('circuit');
   setTimeout(() => {
     const sel = document.querySelector('#presetSelect');
@@ -264,30 +265,47 @@ async function removeItem(it) {
  * 保存到题库弹窗（代码 IDE 与原理图页共用）。
  * 只传当前手里的东西（starter 或 schematicData），另一个字段不传 = 保留题库里的原值。
  */
-export async function saveToBankDialog({ defaultTitle = '', starter = null, schematicData = null } = {}) {
+export async function saveToBankDialog({ defaultTitle = '', starter = null, schematicData = null, defaultId = '' } = {}) {
   let items = [];
   try { const r = await api('/api/teacher/bank'); items = r.items || []; } catch (e) { }
   const opts = items.map(i => `<option value="${esc(i.id)}">${esc(i.title)}</option>`).join('');
   const what = [starter != null ? '当前代码作为起始代码' : '', schematicData != null ? '当前原理图作为题目原理图' : ''].filter(Boolean).join('、');
+  // 优先选中来源题目，其次按同名匹配，避免误改已有题目的名称与说明
+  const match = items.find(i => i.id === defaultId) || items.find(i => defaultTitle && i.title === defaultTitle);
+  const initId = match ? match.id : '';
   modal('保存到题库', `
-    <label class="fld">标题 <input id="bkSaveTitle" value="${esc(defaultTitle)}"></label>
-    <label class="fld">题目说明 <textarea id="bkSaveStatement" rows="3" placeholder="可后补；发布为实验时显示给学生"></textarea></label>
     <label class="fld">保存到
       <select id="bkSaveTarget"><option value="">新建题库条目</option>${opts}</select></label>
-    <p class="small muted">将保存${what || '题库条目'}。发布为实验后，学生在题目页点「载入起始代码 / 载入对应预设电路」即可得到。</p>`,
+    <div id="bkSaveNewRow" style="display:none">
+      <label class="fld">新条目标题 <input id="bkSaveTitle" value="${esc(defaultTitle || '自定义题目')}"></label>
+    </div>
+    <p class="small muted">将保存${what || '题库条目'}到选定题目，<b>不会修改该题目的名称与说明</b>。发布为实验后，学生在题目页点「载入起始代码 / 载入对应预设电路」即可得到。</p>`,
     [{
       label: '保存', primary: true, onClick: async () => {
-        const id = $('#bkSaveTarget').value || undefined;
-        const body = { title: $('#bkSaveTitle').value.trim(), statement: $('#bkSaveStatement').value, published: true };
+        const id = $('#bkSaveTarget').value;
+        const body = {};
         if (id) body.id = id;
+        else {
+          body.published = true;
+          const title = $('#bkSaveTitle').value.trim();
+          if (!title) { toast('请填写新条目标题', 'err'); return false; }
+          body.title = title;
+          body.statement = '';
+        }
         if (starter != null) body.starter = starter;
         if (schematicData != null) body.schematicData = schematicData;
-        if (!body.title) { toast('请填写标题', 'err'); return false; }
         try {
           await api('/api/teacher/bank', { method: 'POST', body });
-          toast(id ? '已更新题库条目' : '已新建题库条目', 'ok');
+          toast(id ? '已更新题库条目（题目名称与说明保持不变）' : '已新建题库条目', 'ok');
           return true;
         } catch (e) { toast(e.message, 'err'); return false; }
       }
     }]);
+  const sel = $('#bkSaveTarget');
+  if (sel) {
+    sel.value = initId;
+    const toggle = () => { const row = $('#bkSaveNewRow'); if (row) row.style.display = sel.value ? 'none' : ''; };
+    sel.addEventListener('change', toggle);
+    toggle();
+  }
 }

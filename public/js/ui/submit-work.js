@@ -61,17 +61,45 @@ export async function captureSimFrames(count = 10, gap = 160) {
   if (!svg || !state.sch || !state.sch.parts?.length) return [];
   const frames = [];
   let bytes = 0;
+  let captureScopeCanvas = null;
+  try { ({ captureScopeCanvas } = await import('./scope-win.js')); } catch { /* 示波器未加载时只录原理图 */ }
   for (let i = 0; i < count; i++) {
     try {
       const { dataUrl } = await svgToJpeg(svg, { maxWidth: 620, scale: 1, quality: 0.6, padding: 6 });
+      // 做法一：把示波器浮窗当前画面合成到右下角，让录屏同时包含电路与波形动态
+      let finalUrl = dataUrl;
+      const scopeCv = captureScopeCanvas ? captureScopeCanvas() : null;
+      if (scopeCv) {
+        try { finalUrl = await overlayScope(dataUrl, scopeCv); } catch { /* 合成失败则退回原理图帧 */ }
+      }
       // 总量封顶 700KB，超了就停下（宁可少几帧，也不要把库撑爆）
-      if (bytes + dataUrl.length > 700000) break;
-      bytes += dataUrl.length;
-      frames.push(dataUrl);
+      if (bytes + finalUrl.length > 700000) break;
+      bytes += finalUrl.length;
+      frames.push(finalUrl);
     } catch { break; }
     if (i < count - 1) await new Promise(r => setTimeout(r, gap));
   }
   return frames;
+}
+
+/** 把示波器画布按右上角小窗叠加到原理图 JPEG 上 */
+async function overlayScope(baseUrl, scopeCv) {
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = baseUrl; });
+  const cv = document.createElement('canvas');
+  cv.width = img.width; cv.height = img.height;
+  const g = cv.getContext('2d');
+  g.drawImage(img, 0, 0);
+  // 示波器窗口占宽度的 38%，放右上角，留白边与深色底框
+  const sw = Math.round(cv.width * 0.38);
+  const sh = Math.round(sw * (scopeCv.height / Math.max(1, scopeCv.width)));
+  const sx = cv.width - sw - 8, sy = 8;
+  g.fillStyle = '#0c1424';
+  g.fillRect(sx - 3, sy - 3, sw + 6, sh + 6);
+  g.strokeStyle = '#4ad6a8'; g.lineWidth = 2;
+  g.strokeRect(sx - 3, sy - 3, sw + 6, sh + 6);
+  g.drawImage(scopeCv, sx, sy, sw, sh);
+  return cv.toDataURL('image/jpeg', 0.62);
 }
 
 /** 抓一张仿真画面（没跑过仿真、或没有画布就跳过） */

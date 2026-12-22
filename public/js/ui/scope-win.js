@@ -17,6 +17,20 @@ const SAMPLE_US = 19.6 * 8;   // 与 circuit.js 的 ANALOG_EVERY 对齐：模拟
 let win = null, canvas = null, partId = null, timer = 0, ro = null;
 let opts = { timePerDiv: 1000, voltPerDiv: 2, show: [true, true, true, true] };
 
+/**
+ * 供录制功能调用：返回当前示波器浮窗的画布快照（含实时波形）。
+ * 浮窗未打开或画布未就绪时返回 null，不影响正常的原理图录制。
+ */
+export function captureScopeCanvas() {
+  if (!win || win.style.display === 'none' || !canvas || !canvas.width || !canvas.height) return null;
+  try {
+    const out = document.createElement('canvas');
+    out.width = canvas.width; out.height = canvas.height;
+    out.getContext('2d').drawImage(canvas, 0, 0);
+    return out;
+  } catch { return null; }
+}
+
 export function openScopeWindow(id) {
   partId = id;
   if (!win) build();

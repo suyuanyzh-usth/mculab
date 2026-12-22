@@ -38,7 +38,9 @@ export function init() {
   if (bPrev) bPrev.textContent = '显示预览';
   $('#btnReportPreview').addEventListener('click', togglePreview);
   const repEd = $('#reportEditor');
-  if (repEd) repEd.addEventListener('input', schedulePreview);
+  if (repEd) {
+    repEd.addEventListener('input', () => { schedulePreview(); scheduleAutoSave(); });
+  }
   $('#btnPrintPdf').addEventListener('click', printReport);
   const imgInp = $('#reportImageInput');
   if (imgInp) imgInp.addEventListener('change', () => { insertImages([...imgInp.files]); imgInp.value = ''; });
@@ -174,6 +176,33 @@ async function loadSaved(silent = false) {
       toast('该实验还没有保存过的报告', 'warn');
     }
   } catch (e) { if (!silent) toast(e.message, 'err'); }
+}
+
+/* 自动保存草稿：避免学生没点「保存」就切页/刷新导致报告丢失 */
+let autoSaveTimer = 0, autoSaving = false;
+function scheduleAutoSave() {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => autoSaveDraft(), 2500);
+}
+async function autoSaveDraft() {
+  if (autoSaving) return;
+  const p = selectedProblem();
+  if (!p) return;
+  const content = getReportMd();
+  if (!content || content === (current?.content || '')) return;
+  // 已被教师批阅的报告不能改，静默跳过
+  if (current?.status === 'reviewed') return;
+  autoSaving = true;
+  try {
+    const r = await api('/api/reports', {
+      method: 'POST',
+      body: { id: current?.id || null, problemId: p.id, title: p.title, content, status: 'draft', evidence: state.evidence }
+    });
+    current = { ...(current || {}), id: r.id, content, status: 'draft', updated_at: Date.now() };
+    const hint = $('#reportImgHint');
+    if (hint) hint.textContent = `已自动保存草稿 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+  } catch { /* 自动保存失败静默，不打断写作；手动保存会给出明确提示 */ }
+  finally { autoSaving = false; }
 }
 
 async function save(submit) {

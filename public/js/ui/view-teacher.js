@@ -88,6 +88,14 @@ export function init() {
   bindBtn('#btnUnpubAll', () => publishProblems(null, false));
   bindBtn('#btnPubSelected', () => publishProblems(selectedProblems(), true));
   bindBtn('#btnUnpubSelected', () => publishProblems(selectedProblems(), false));
+  bindBtn('#btnRefreshAiUsage', loadAiUsage);
+  const aiPer = $('#aiUsagePeriod');
+  if (aiPer) aiPer.addEventListener('change', () => {
+    const row = $('#aiUsageRangeRow'); if (row) row.classList.toggle('hidden', aiPer.value !== 'range');
+    loadAiUsage();
+  });
+  bindBtn('#aiUsageFrom', loadAiUsage);
+  bindBtn('#aiUsageTo', loadAiUsage);
   const pal = $('#problemAdminList');
   if (pal) pal.addEventListener('change', (e) => {
     if (e.target.id === 'chkAllProblems') {
@@ -164,7 +172,7 @@ function buildPanelNav() {
 
 export async function show() {
   buildPanelNav();
-  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA(), loadProblemAdmin()]);
+  await Promise.all([loadStudents(), loadStats(), loadSettings(), loadTeacherQA(), loadProblemAdmin(), loadAiUsage()]);
   // 名单一起拉：默认停"已注册账号"，但教师切过去时不能再等一次网络
   await loadRoster();
   /*
@@ -223,6 +231,19 @@ async function loadProblemAdmin() {
   }
 }
 
+/** 1~99 转中文数字（实验序号前缀用） */
+function cnNum(n) {
+  const d = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (n < 10) return d[n];
+  if (n < 20) return '十' + (n % 10 ? d[n % 10] : '');
+  return d[Math.floor(n / 10)] + '十' + (n % 10 ? d[n % 10] : '');
+}
+/** 剥离标题里写死的"实验X "旧前缀，改由当前列表位置动态生成，增删实验后自动重排 */
+function displayExpTitle(title, idx) {
+  const clean = String(title || '').replace(/^实验[一二三四五六七八九十百\d]+\s*/, '');
+  return `实验${cnNum(idx)} ${clean}`;
+}
+
 function renderProblemAdmin() {
   const box = $('#problemAdminList');
   if (!box) return;
@@ -238,10 +259,10 @@ function renderProblemAdmin() {
         <th style="width:28px"><input type="checkbox" id="chkAllProblems" title="全选/全不选"></th>
         <th>实验</th><th>章节</th><th>难度</th><th>状态</th><th>最近修改</th><th style="width:56px">操作</th>
       </tr></thead>
-      <tbody>${adminProblems.map(p => `
+      <tbody>${adminProblems.map((p, i) => `
         <tr>
           <td><input type="checkbox" data-pid="${esc(p.id)}"></td>
-          <td>${esc(p.title)}${p.edited ? ' <span class="tag basic" title="教师改过预设">已修改</span>' : ''}</td>
+          <td>${esc(displayExpTitle(p.title, i + 1))}${p.edited ? ' <span class="tag basic" title="教师改过预设">已修改</span>' : ''}</td>
           <td class="small">${esc(p.chapter || '')}</td>
           <td class="small">${esc(p.difficulty || '')}</td>
           <td class="small">${p.published ? '<span class="tag basic">已发布</span>' : '<span class="tag warn">未发布</span>'}</td>
@@ -1122,4 +1143,77 @@ async function showStudentActivity(id) {
       : '<p class="muted small">暂无实验任务记录。</p>'}
     <h4 style="margin:14px 0 4px">最近操作（含代码快照，最多 50 条）</h4>
     <div>${tl}</div>`;
+}
+
+/* ================================================================ AI Token 消耗统计 */
+const AI_KIND_LABEL = {
+  chat: 'AI 答疑', report: '报告生成', grade: 'AI 批改', ai_grade_batch: '批量批改',
+  search: '联网搜索', test: '连接测试', analyze: '学情分析'
+};
+const AI_COLORS = ['#1a73e8', '#0f9d58', '#f4b400', '#d93025', '#8e24aa', '#00acc1', '#e8710a'];
+
+async function loadAiUsage() {
+  const bar = $('#aiUsageBar'), donut = $('#aiUsageDonut');
+  if (!bar || !donut) return;
+  const period = $('#aiUsagePeriod')?.value || 'day';
+  const from = $('#aiUsageFrom')?.value || '', to = $('#aiUsageTo')?.value || '';
+  try {
+    const q = new URLSearchParams({ period });
+    if (period === 'range') { if (from) q.set('from', from); if (to) q.set('to', to); }
+    const r = await api('/api/teacher/ai-usage?' + q);
+    const tot = r.total || {};
+    const totalEl = $('#aiUsageTotal');
+    if (totalEl) totalEl.textContent = `调用 ${tot.calls || 0} 次 · 总 tokens ${tot.total || 0}（输入 ${tot.prompt || 0} / 输出 ${tot.completion || 0}）`;
+    bar.innerHTML = aiBarSvg(r.byTime || []);
+    donut.innerHTML = aiDonutSvg(r.byKind || []);
+  } catch (e) { bar.innerHTML = `<span class="small muted">加载失败：${esc(e.message)}</span>`; }
+}
+
+function aiBarSvg(rows) {
+  if (!rows.length) return '<p class="small muted">该时间段暂无调用记录（统计从新版本上线后开始记录）</p>';
+  const show = rows.slice(-16);
+  const W = 560, H = 200, padL = 44, padB = 42, padT = 12;
+  const max = Math.max(1, ...show.map(r => r.total));
+  const step = (W - padL - 12) / show.length;
+  const bw = Math.min(26, Math.max(6, step * 0.6));
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:580px;height:auto" role="img" aria-label="AI token 按时间柱状图">`;
+  for (let i = 0; i <= 3; i++) {
+    const y = padT + (H - padT - padB) * i / 3;
+    s += `<line x1="${padL}" y1="${y}" x2="${W - 8}" y2="${y}" stroke="#e5e9f0"/>
+      <text x="${padL - 4}" y="${y + 3}" text-anchor="end" font-size="9" fill="#7a8699">${Math.round(max * (3 - i) / 3)}</text>`;
+  }
+  show.forEach((r, i) => {
+    const x = padL + i * step + (step - bw) / 2;
+    const hIn = (r.prompt / max) * (H - padT - padB);
+    const hOut = (r.completion / max) * (H - padT - padB);
+    const y0 = H - padB;
+    s += `<rect x="${x}" y="${y0 - hIn}" width="${bw}" height="${hIn}" fill="#1a73e8"><title>${r.key} 输入 ${r.prompt}</title></rect>`;
+    s += `<rect x="${x}" y="${y0 - hIn - hOut}" width="${bw}" height="${hOut}" fill="#0f9d58"><title>${r.key} 输出 ${r.completion}</title></rect>`;
+    s += `<text x="${x + bw / 2}" y="${H - padB + 12}" text-anchor="middle" font-size="9" fill="#5c6675">${r.key.length > 10 ? r.key.slice(5) : r.key}</text>`;
+    s += `<text x="${x + bw / 2}" y="${y0 - hIn - hOut - 3}" text-anchor="middle" font-size="9" fill="#334155">${r.total}</text>`;
+  });
+  s += '</svg><div class="small muted">■ 蓝：输入 tokens　■ 绿：输出 tokens</div>';
+  return s;
+}
+
+function aiDonutSvg(rows) {
+  const total = rows.reduce((n, r) => n + (r.total || 0), 0);
+  if (!total) return '<p class="small muted">暂无数据</p>';
+  const R = 66, C = 2 * Math.PI * R, cx = 88, cy = 88;
+  let acc = 0;
+  let s = `<svg viewBox="0 0 176 176" style="width:176px;height:176px" role="img" aria-label="AI token 按用途占比环状图">`;
+  rows.forEach((r, i) => {
+    const frac = (r.total || 0) / total;
+    const len = frac * C;
+    s += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${AI_COLORS[i % AI_COLORS.length]}"
+      stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-acc}"
+      transform="rotate(-90 ${cx} ${cy})"><title>${AI_KIND_LABEL[r.key] || r.key}: ${r.total} (${(frac * 100).toFixed(1)}%)</title></circle>`;
+    acc += len;
+  });
+  s += `<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="12" fill="#334155">总 tokens</text>
+    <text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="15" font-weight="700" fill="#1e293b">${total}</text></svg>`;
+  s += '<div class="small muted" style="margin-top:6px">' + rows.map((r, i) =>
+    `<div><span style="display:inline-block;width:9px;height:9px;background:${AI_COLORS[i % AI_COLORS.length]};margin-right:5px"></span>${esc(AI_KIND_LABEL[r.key] || r.key)}：${r.total}（${(r.total / total * 100).toFixed(1)}%）</div>`
+  ).join('') + '</div>';
+  return s;
 }

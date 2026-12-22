@@ -2404,8 +2404,10 @@ export function renderSchematic(sch, sim, opts = {}) {
      * 与导线完全融为一体，用户"一个都没看见"。改为白色描边(1.6px)形成强对比轮廓，
      * 内部仍是导线绿(选中蓝)，r 增到 4.2；与白色自由端点(白底蓝边)也能区分。
      */
-    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="4.2" fill="${jcol}"
-      stroke="#ffffff" stroke-width="1.6" data-junction="${j.id}" style="cursor:pointer"/>`;
+    /* 导线 2.4px；结点无白圈，直径略大于线宽（r=2.4→4.8px），选中时稍大便于识别 */
+    const r = sch.sel.has(j.id) ? 3.4 : 2.4;
+    junctionSvg += `<circle cx="${g2p(j.x)}" cy="${g2p(j.y)}" r="${r}" fill="${jcol}"
+      data-junction="${j.id}" style="cursor:pointer"/>`;
   }
   // 引脚名标注（MCU 之外）
   let labels = '';

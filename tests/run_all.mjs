@@ -13,6 +13,7 @@ const suites = [
   ['api.test.mjs', '服务端 API 与数据库'],
   ['client.test.mjs', '前端 API 客户端契约（登录 401 语义/输入归一化）'],
   ['roster.test.mjs', '名单准入与注册安全'],
+  ['report-assets.test.mjs', '报告图片拆存与AI Token统计'],
   ['assignment-bank.test.mjs', '题库发布实验可新建实验任务'],
   ['login-fallback.test.mjs', '学号/姓名登录不被停用账号抢占'],
   ['deploy.test.mjs', '部署关键假设（PORT/数据目录/无 SDCC 降级）'],

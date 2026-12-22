@@ -315,6 +315,20 @@ export class DB {
     this.ensureColumn('submissions', 'status', "TEXT DEFAULT 'submitted'");
     this.ensureColumn('submissions', 'returned_at', 'TEXT');
     this.ensureColumn('submissions', 'return_reason', "TEXT DEFAULT ''");
+    // 报告图片与正文分离存储：正文只留 asset:N 短引用，图片单独存 JSON 数组
+    this.ensureColumn('reports', 'images', "TEXT DEFAULT '[]'");
+    this.ensureColumn('submissions', 'images', "TEXT DEFAULT '[]'");
+    // AI 大模型 token 消耗统计表
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS ai_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      kind TEXT DEFAULT '',          -- chat / report / grade / ai_grade_batch / ...
+      model TEXT DEFAULT '',
+      prompt_tokens INTEGER DEFAULT 0,
+      completion_tokens INTEGER DEFAULT 0,
+      total_tokens INTEGER DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now','localtime'))
+    );`);
   }
 
   /** 表里缺这一列就加上（幂等） */
@@ -398,7 +412,7 @@ export class DB {
    * revision 从 1 开始，每次覆盖 +1 —— 教师能看到"改了几次"，
    * 学生也能知道自己还剩几次修改机会。
    */
-  saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '', evidence = '' }) {
+  saveSubmission({ userId, problemId, code = '', files = '', schematic = '', report = '', evidence = '', images = '[]' }) {
     const pid = String(problemId || '');
     /*
      * 存一份轻量摘要：教师列表要显示"交了什么"（几个文件、几个元件、多少字、
@@ -415,13 +429,13 @@ export class DB {
     const at = new Date().toLocaleString('sv-SE').replace('T', ' ');
     const exist = this.getSubmission(userId, pid);
     if (exist) {
-      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, evidence=?, summary=?,
+      this.sql.prepare(`UPDATE submissions SET code=?, files=?, schematic=?, report=?, evidence=?, images=?, summary=?,
         revision=revision+1, updated_at=?, status='submitted', returned_at=NULL WHERE id=?`)
-        .run(code, files, schematic, report, evidence || '', summary, at, exist.id);
+        .run(code, files, schematic, report, evidence || '', images, summary, at, exist.id);
       return { row: this.sql.prepare('SELECT * FROM submissions WHERE id=?').get(exist.id), created: false };
     }
-    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,summary,revision,submitted_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, evidence || '', summary, at, at);
+    this.sql.prepare(`INSERT INTO submissions (user_id,problem_id,code,files,schematic,report,evidence,images,summary,revision,submitted_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,1,?,?)`).run(userId, pid, code, files, schematic, report, evidence || '', images, summary, at, at);
     return { row: this.getSubmission(userId, pid), created: true };
   }
   listSubmissions(problemId) {
@@ -678,23 +692,41 @@ export class DB {
   deleteSketch(id, userId) { this.sql.prepare('DELETE FROM sketches WHERE id=? AND user_id=?').run(id, userId); }
 
   /* ---------------------------------------------------------- 实验报告 */
-  saveReport({ userId, problemId, title, content, status = 'draft', evidence = '' }) {
+  saveReport({ userId, problemId, title, content, status = 'draft', evidence = '', images = '[]' }) {
     const exist = this.sql.prepare('SELECT * FROM reports WHERE user_id=? AND problem_id=?').get(userId, problemId || '');
     const submittedAt = status === 'submitted' ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null;
     if (exist) {
-      this.sql.prepare(`UPDATE reports SET title=?, content=?, status=?, evidence=?,
+      this.sql.prepare(`UPDATE reports SET title=?, content=?, status=?, evidence=?, images=?,
         submitted_at=COALESCE(?, submitted_at), updated_at=datetime('now','localtime') WHERE id=?`)
-        .run(title || exist.title, content, status, evidence || '', submittedAt, exist.id);
+        .run(title || exist.title, content, status, evidence || '', images, submittedAt, exist.id);
       return exist.id;
     }
-    const r = this.sql.prepare(`INSERT INTO reports (user_id,problem_id,title,content,status,evidence,submitted_at)
-      VALUES (?,?,?,?,?,?,?)`).run(userId, problemId || '', title || '', content, status, evidence || '', submittedAt);
+    const r = this.sql.prepare(`INSERT INTO reports (user_id,problem_id,title,content,status,evidence,images,submitted_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(userId, problemId || '', title || '', content, status, evidence || '', images, submittedAt);
     return Number(r.lastInsertRowid);
   }
   getReport(userId, problemId) {
     return this.sql.prepare('SELECT * FROM reports WHERE user_id=? AND problem_id=?').get(userId, problemId || '') || null;
   }
   report(id) { return this.sql.prepare('SELECT * FROM reports WHERE id=?').get(id) || null; }
+
+  /* ---------------------------------------------------------- AI token 消耗 */
+  recordAiUsage({ userId = null, kind = 'chat', model = '', usage = null }) {
+    if (!usage) return;
+    const p = Number(usage.prompt_tokens || usage.input_tokens || 0) || 0;
+    const c = Number(usage.completion_tokens || usage.output_tokens || 0) || 0;
+    const t = Number(usage.total_tokens || (p + c)) || 0;
+    if (!p && !c && !t) return;
+    this.sql.prepare(`INSERT INTO ai_usage (user_id,kind,model,prompt_tokens,completion_tokens,total_tokens)
+      VALUES (?,?,?,?,?,?)`).run(userId, String(kind || 'chat').slice(0, 40), String(model || '').slice(0, 80), p, c, t);
+  }
+  aiUsageRows({ from = '', to = '', userId = null } = {}) {
+    const where = [], args = [];
+    if (from) { where.push('created_at >= ?'); args.push(from); }
+    if (to) { where.push('created_at <= ?'); args.push(to + (to.length === 10 ? ' 23:59:59' : '')); }
+    if (userId) { where.push('user_id = ?'); args.push(userId); }
+    return this.sql.prepare(`SELECT * FROM ai_usage ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at`).all(...args);
+  }
   listReports({ problemId = null, status = null } = {}) {
     const where = [], args = [];
     if (problemId) { where.push('r.problem_id=?'); args.push(problemId); }

@@ -12,6 +12,7 @@
  */
 import { $, $$, el, api, state, toast, bus, esc, setView, promptBox, confirmBox, choosePresetSaveMode, modal, closeModal } from './core.js';
 import { exportCodeZip, exportText } from './exports.js';
+import { PRESETS } from '../schematic/schematic.js';
 
 let cm = null;
 let lastErrors = [];
@@ -80,7 +81,12 @@ export function init() {
     if (!code.trim()) { toast('编辑器是空的', 'warn'); return; }
     const p = state.problem;
     const { saveToBankDialog } = await import('./view-bank.js');
-    saveToBankDialog({ defaultTitle: p ? p.title : '自定义程序', starter: code });
+    const pk = String(state.pendingProblem || '');
+    saveToBankDialog({
+      defaultTitle: p ? p.title : '自定义程序',
+      defaultId: pk.startsWith('bank_') ? pk.slice(5) : '',
+      starter: code
+    });
   });
   if (bZip) bZip.addEventListener('click', () => {
     if (!PROJ) return;
@@ -114,7 +120,21 @@ export function init() {
 
   /* 右上角：跳转到该实验对应的原理图 */
   const btnToCircuit = $('#btnIdeToCircuit');
-  if (btnToCircuit) btnToCircuit.addEventListener('click', () => {
+  if (btnToCircuit) btnToCircuit.addEventListener('click', async () => {
+    // 从题库题目打开的代码：跳回同一题库条目的原理图，而不是要求先选实验项目
+    const bkId = String(state.pendingProblem || '').startsWith('bank_') ? String(state.pendingProblem).slice(5) : '';
+    if (bkId) {
+      try {
+        const r = await api('/api/teacher/bank');
+        const it = (r.items || []).find(x => x.id === bkId);
+        if (!it) return toast('题库中未找到该条目', 'warn', 5000);
+        const { openDrawnInEditor, openInEditor } = await import('./view-bank.js');
+        if (it.schematic_data && it.schematic_data.trim()) openDrawnInEditor(it);
+        else if (it.preset && PRESETS[it.preset]) openInEditor(it);
+        else return toast('该题库条目还没有保存原理图', 'warn', 5000);
+        return;
+      } catch (e) { return toast('载入题库原理图失败：' + e.message, 'err'); }
+    }
     if (!openedProblem) return toast('请先选择实验项目，再跳转到对应原理图', 'warn');
     setView('circuit');
     bus.emit('circuit-load-preset', { preset: openedProblem.preset, problemId: openedProblem.id });
