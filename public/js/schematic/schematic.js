@@ -961,6 +961,23 @@ export class Schematic {
     return best;
   }
 
+  /**
+   * 找离点击点 (gx,gy) 最近的导线（用于修正 DOM 热区重叠导致的误选中）。
+   * 每条导线宽 14px 的透明热区在密集区域（按键横排）会互相覆盖，e.target 命中的
+   * 是 DOM 里靠后的那条，而非用户真正想点的那条。按几何距离选最近的才符合直觉。
+   * @returns { wire, dist, proj } 最近导线及距离；无导线返回 null
+   */
+  nearestWire(gx, gy, maxDist = 1.2) {
+    let best = null, bestD = Infinity, bestProj = null;
+    for (const w of this.wires) {
+      const proj = this.projectOnWire(w, gx, gy);
+      if (!proj) continue;
+      const d = Math.abs(proj.x - gx) + Math.abs(proj.y - gy);
+      if (d < bestD) { bestD = d; best = w; bestProj = proj; }
+    }
+    return best && bestD <= maxDist ? { wire: best, dist: bestD, proj: bestProj } : null;
+  }
+
   /* ---------------------------------------------------- 网表 */
   refresh() {
     /*
@@ -2302,8 +2319,9 @@ export function renderSchematic(sch, sim, opts = {}) {
   for (const w of sch.wires) {
     const pts = w.vertices.map(v => `${g2p(v.x)},${g2p(v.y)}`).join(' ');
     const sel = sch.sel.has(w.id);
-    // 透明加粗热区：细线（2.4px）几乎点不中，这是"导线选不中/删不掉"的主因之一
-    wires += `<polyline points="${pts}" fill="none" stroke="rgba(0,0,0,0)" stroke-width="14"
+    // 透明加粗热区：细线（2.4px）点不中，故加宽；但不超过 GRID(12) 太多，
+    // 否则密集导线(按键横排)热区互相覆盖→点A命中B。配合 pointerdown 的 nearestWire 几何校正。
+    wires += `<polyline points="${pts}" fill="none" stroke="rgba(0,0,0,0)" stroke-width="10"
       stroke-linejoin="round" stroke-linecap="round" data-wire="${w.id}" style="cursor:move"/>`;
     // 锁定导线用虚线描边标识（一眼看出它不会被元件拖动带乱）
     wires += `<polyline points="${pts}" fill="none" stroke="${sel ? '#1a73e8' : (crossWarnOn && w.crossings ? '#e8710a' : w.color)}"
@@ -2372,11 +2390,12 @@ export function renderSchematic(sch, sim, opts = {}) {
       <feDropShadow dx="0" dy="0" stdDeviation="3" flood-color="#1a73e8" flood-opacity="0.45"/>
     </filter>
   </defs>`;
-  // handles 放最后：保证顶点手柄盖在导线与元件之上，才能抓得住
-  /* 绘制顺序：导线→端点→标注→器件→结点→手柄。
-   * 结点必须画在器件之后，否则会被器件(按键/VCC符号/电阻/运放)盖住看不见；
-   * 手柄(白色空心圆)最后画，选中/编辑时仍可见。 */
-  return { viewBox, svg: `${defs}${wires}${dots}${labels}${parts}${junctionSvg}${handles}` };
+  /* 绘制顺序：导线→标注→器件→手柄→结点。
+   * 结点必须画在【最后】——既在器件之上(否则被按键/VCC符号/电阻/运放盖住)，
+   * 也在手柄之上(否则选中导线时白色空心手柄盖住结点，用户误以为"没有结点")。
+   * 手柄仍可抓取(pointer 事件按 DOM 顺序命中，结点不设 pointer-events 拦截时手柄仍可点；
+   * 结点本身有 data-junction 供删除/选中，两者不冲突)。 */
+  return { viewBox, svg: `${defs}${wires}${dots}${labels}${parts}${handles}${junctionSvg}` };
 }
 
 export function schematicBounds(sch) {

@@ -1018,9 +1018,23 @@ function bindCanvas() {
     const wireEl = up('[data-wire]');
     const partId = partEl ? partEl.dataset.part : undefined;
     const pinIdx = pinEl ? pinEl.dataset.pin : undefined;
-    const wireId = wireEl ? wireEl.dataset.wire : undefined;
-    const vertexIdx = (wireEl && wireEl.dataset.vertex !== undefined) ? Number(wireEl.dataset.vertex) : null;
+    let wireId = wireEl ? wireEl.dataset.wire : undefined;
+    let vertexIdx = (wireEl && wireEl.dataset.vertex !== undefined) ? Number(wireEl.dataset.vertex) : null;
     const { gx, gy } = toGrid(e);
+
+    /*
+     * 修正"点A导线却选中B导线"（用户实测：选中的是不相关的另一根，拖它时该动的不动）：
+     * 每条导线有 14px 透明热区，密集区域(按键横排间距≈12px)热区互相覆盖，
+     * e.target 命中的是 DOM 里后绘制、盖在上面的那条，不是用户真正想点的那条。
+     * 在选择模式、且没点中器件/引脚/顶点手柄时，按几何距离重新挑最近的导线覆盖 wireId。
+     */
+    if (wireId && !partId && !pinIdx && vertexIdx === null && sch.tool === 'select') {
+      const near = sch.nearestWire(gx, gy);
+      if (near && near.wire.id !== wireId) {
+        wireId = near.wire.id;
+        vertexIdx = null;   // 换线后手柄索引失效
+      }
+    }
 
     /* ---- 放置新模式 ---- */
     if (pendingType) {
