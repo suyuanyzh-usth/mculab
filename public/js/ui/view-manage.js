@@ -74,7 +74,10 @@ function editAssignment(a) {
 
   const labP = el('label', {}, ['对应实验']);
   const selP = el('select', { class: 'input' });
-  for (const p of problems) selP.append(el('option', { value: p.id, text: p.title }));
+  for (const p of problems) selP.append(el('option', {
+    value: p.id,
+    text: p.published === false ? `${p.title}（未对学生发布）` : p.title
+  }));
   if (a) selP.value = a.problemId;
   labP.append(selP); wrap.append(labP);
 

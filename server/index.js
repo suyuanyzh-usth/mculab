@@ -1980,9 +1980,16 @@ route('POST', '/api/assignments/:id/submit', async (req, res, params) => {
 route('GET', '/api/teacher/assignments', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const rows = db.sql.prepare('SELECT * FROM assignments ORDER BY id DESC').all();
+  /*
+   * 与「实验题目」页同源，直接读 problems 表：
+   * 题库「发布为实验」写入的 bk_* 实验也在其中，否则教师无法为这些实验新建任务
+   * （历史 bug：只列 PROBLEMS 静态 18 项，线上唯一已发布的 bk_bank_mxmy4ut7 
+   * 「例11-2波形发生器」在新建任务下拉框里找不到）。
+   */
+  const probs = db.sql.prepare('SELECT id,title,published FROM problems ORDER BY order_no').all();
   sendJSON(res, 200, {
     assignments: rows.map(rowToAssignment),
-    problems: PROBLEMS.map(p => ({ id: p.id, title: p.title }))
+    problems: probs.map(p => ({ id: p.id, title: p.title, published: p.published !== 0 }))
   });
 });
 
