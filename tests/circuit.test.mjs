@@ -226,6 +226,22 @@ D2:     DJNZ R6, D2
   ok('E9 HD44780 写入后读出 "Hello"', txt[0].startsWith('Hello'), JSON.stringify(txt));
   ok('E10 HD44780 第二行 "MCU Lab"', txt[1].startsWith('MCU Lab'), JSON.stringify(txt));
   ok('E11 HD44780 显示开关位生效', lcd.displayOn === true);
+
+  // E12~E16：0x01 清屏 / 0x02 归位（教材程序必写，漏实现会让上电误采的 0xFF 永久残留）
+  lcd.command(0x80); lcd.writeData(0xFF);       // 模拟上电误采的 ÿ 留在第 0 格
+  lcd.command(0x85);
+  for (const ch of 'Welcome') lcd.writeData(ch.charCodeAt(0));
+  ok('L1 0x01 前 DDRAM 含误采的 0xFF 与 Welcome', lcd.ddram[0] === 0xFF && lcd.ddram[5] === 0x57,
+    `ddram[0]=0x${lcd.ddram[0].toString(16)} ddram[5]=0x${lcd.ddram[5].toString(16)}`);
+  lcd.command(0x01);
+  ok('L2 0x01 清屏把整片 DDRAM 置为空格', Array.from(lcd.ddram).every(b => b === 0x20),
+    '非空格字节数=' + Array.from(lcd.ddram).filter(b => b !== 0x20).length);
+  ok('L3 0x01 清屏后地址归 0、移位归 0', lcd.address === 0 && lcd.shift === 0,
+    `address=${lcd.address} shift=${lcd.shift}`);
+  ok('L4 0x01 不改显示开关/输入模式（不是复位）', lcd.displayOn === true && lcd.incMode === true);
+  lcd.command(0x80); lcd.writeData(0x41); lcd.command(0x02);
+  ok('L5 0x02 归位只动地址，不清屏', lcd.address === 0 && lcd.ddram[0] === 0x41,
+    `address=${lcd.address} ddram[0]=0x${lcd.ddram[0].toString(16)}`);
   // 4 位总线（两次半字节）
   const lcd4 = new HD44780(16, 2);
   lcd4.command(0x28);                    // 4 位模式（先按 8 位解释）

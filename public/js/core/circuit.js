@@ -1721,7 +1721,21 @@ export class HD44780 {
       else this.address = (this.address + dir + 80) % 80;
       return;
     }
-    if ((b & 0xFC) === 0x20) { return; }                        // Return home / set DDRAM addr 0
+    /*
+     * 0x01 清屏 / 0x02 归位：教材程序几乎都会在初始化和循环里写 0x01。
+     * 以前这里漏了 0x01（最后一条 `(b & 0xFC) === 0x20` 实际只匹配 0x20~0x23，
+     * 而那一段早被 Function set 分支截走，是死代码），于是上电误采进 DDRAM[0]
+     * 的 0xFF（显示为 ÿ）永远擦不掉，学生以为程序错。
+     * 真实 HD44780：0x01 清 DDRAM + 地址/移位归零；0x02 只归位不清屏。
+     * 忙标志/延时由程序自己的 delay 模拟，这里不模拟 busy 等待。
+     */
+    if (b === 0x01) {
+      this.ddram.fill(0x20);
+      this.address = 0;
+      this.shift = 0;
+      return;
+    }
+    if (b === 0x02) { this.address = 0; this.shift = 0; return; }
   }
   writeData(byte) {
     if (this.inCgram) {
