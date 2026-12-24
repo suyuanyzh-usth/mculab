@@ -2912,8 +2912,25 @@ route('GET', '/api/gradebook', async (req, res) => {
     m.scores[`${r.stage_key}|${r.item_key}`] = r.score;
     if (r.comment) m.comments[`${r.stage_key}|${r.item_key}`] = r.comment;
   }
+  /*
+   * 环节标题实时跟随各实验/开放题当前名称：成绩方案里的 stage.title 是保存时的快照，
+   * 题库改过题目名或发布为实验后，成绩册仍显示旧名（用户反馈"没有跟随实验名更改"）。
+   * 这里按 stage.key 关联当前 problems / open_problems 的标题覆盖；自定义环节保留原标题。
+   * 实验标题再做去旧序号处理，与实验题目列表一致显示为「实验十八 …」。
+   */
+  const curProblems = db.sql.prepare('SELECT id,title FROM problems ORDER BY order_no').all();
+  const curOpen = db.sql.prepare('SELECT id,title FROM open_problems').all();
+  const curProbMap = new Map(curProblems.map(p => [p.id, p.title]));
+  const curOpenMap = new Map(curOpen.map(p => [String(p.id), p.title]));
+  for (const st of scheme.stages || []) {
+    let t = '';
+    if (String(st.key || '').startsWith('p:')) t = curProbMap.get(String(st.key).slice(2)) || '';
+    else if (String(st.key || '').startsWith('o:')) t = curOpenMap.get(String(st.key).slice(2)) || '';
+    if (t) st.title = t;
+  }
   sendJSON(res, 200, {
     scheme,
+    problems: curProblems.map(p => ({ id: p.id, title: p.title })),
     aiModes: Object.values(AI_MODES).map(m => ({ id: m.id, label: m.label, weight: m.weight })),
     students: students.map(s => {
       const m = byUser.get(s.id) || { scores: {}, comments: {} };

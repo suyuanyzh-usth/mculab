@@ -7,12 +7,23 @@
  * 未打分的子项当 0；某环节全部未打分则该环节不参与总评。
  * 及格线、保留小数位均可配置（默认 60 分、0 位小数）。
  */
-import { $, $$, el, api, toast, modal, confirmBox, esc } from './core.js';
+import { $, $$, el, api, toast, modal, confirmBox, esc, expTitleWithNo, state } from './core.js';
 
 let scheme = null;
 let students = [];
 let aiModes = [];   // 平台内置评分方式（/api/gradebook 返回）
 let activeStage = null;
+let allProblems = [];   // 当前实验题目列表（用于序号前缀与实时名称）
+
+/** 成绩册环节名称：关联实验的环节实时跟随实验当前名称并带动态序号，自定义环节保留原名 */
+function stageDisplayTitle(s) {
+  if (String(s.key || '').startsWith('p:')) {
+    const id = String(s.key).slice(2);
+    const p = allProblems.find(x => x.id === id);
+    if (p) return expTitleWithNo(p.title, allProblems.indexOf(p) + 1);
+  }
+  return s.title;
+}
 
 export function init() {
   $('#btnAddStage').addEventListener('click', () => addRow('stage'));
@@ -43,6 +54,7 @@ async function load(notify) {
     scheme = r.scheme;
     students = r.students || [];
     aiModes = r.aiModes || [];
+    allProblems = r.problems || [];
     if (!activeStage || !scheme.stages.some(s => s.key === activeStage)) {
       activeStage = scheme.stages[0] ? scheme.stages[0].key : null;
     }
@@ -61,13 +73,16 @@ function renderScheme() {
   const items = scheme.items || [];
   const wSum = stages.reduce((a, b) => a + (Number(b.weight) || 0), 0);
 
-  const stageRows = stages.map((s, i) => `
+  const stageRows = stages.map((s, i) => {
+    const linked = String(s.key || '').startsWith('p:') || String(s.key || '').startsWith('o:');
+    return `
     <div class="scheme-row" data-kind="stage" data-idx="${i}">
       <span class="small muted" style="width:18px">${i + 1}</span>
-      <input class="input sm" data-field="title" value="${escapeAttr(s.title)}" style="flex:1">
+      <input class="input sm" data-field="title" value="${escapeAttr(stageDisplayTitle(s))}" ${linked ? 'readonly title="该环节关联实验题目，名称随题目自动更新"' : ''} style="flex:1">
       <input class="input sm" data-field="weight" type="number" min="0" step="0.5" value="${s.weight}" style="width:74px">
       <button class="btn sm" data-act="del">删</button>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 
   const itemRows = items.map((s, i) => {
     const mode = s.mode || 'manual';
@@ -111,7 +126,7 @@ async function addRow(kind) {
      * 和开放题都对不上号。
      */
     let problems = [], opens = [];
-    try { const r = await api('/api/problems'); problems = r.problems || []; } catch (e) { }
+    try { const r = await api('/api/problems'); problems = r.problems || []; allProblems = problems; } catch (e) { }
     try { const r = await api('/api/open-problems'); opens = r.problems || r.items || []; } catch (e) { }
     const opts = problems.map(p => `<option value="p:${esc(p.id)}">实验：${esc(p.title)}</option>`).join('')
       + opens.map((o, i) => `<option value="o:${esc(o.id ?? i)}">开放题：${esc(o.title || o.name || o.question || ('#' + (i + 1)))}</option>`).join('');
@@ -130,6 +145,8 @@ async function addRow(kind) {
             } else { toast('请填写环节名称', 'err'); return false; }
           }
           scheme.stages.push({ key: pick || ('k' + Date.now().toString(36) + Math.floor(Math.random() * 100)), title, weight: 10 });
+          // 题库新增实验后，本地列表可能过期：重新拉一次实验列表，保证序号与标题最新
+          api('/api/problems').then(r => { allProblems = r.problems || []; renderScheme(); }).catch(() => { });
           renderScheme();
           return true;
         }
@@ -137,7 +154,12 @@ async function addRow(kind) {
     setTimeout(() => {
       const pickEl = $('#stagePick'), lb = $('#stageLabel');
       if (pickEl && lb) pickEl.addEventListener('change', () => {
-        if (pickEl.value) lb.value = pickEl.options[pickEl.selectedIndex].textContent.replace(/^(实验|开放题)：/, '');
+        if (pickEl.value) {
+          const optText = pickEl.options[pickEl.selectedIndex].textContent.replace(/^(实验|开放题)：/, '');
+          const p = pickEl.value.startsWith('p:') ? allProblems.find(x => x.id === pickEl.value.slice(2)) : null;
+          // 关联实验时显示与实验题目列表一致的动态序号名称
+          lb.value = p ? expTitleWithNo(p.title, allProblems.indexOf(p) + 1) : optText;
+        }
       });
     }, 60);
     return;
@@ -232,7 +254,7 @@ function renderTable() {
   const stage = stages.find(s => s.key === activeStage) || stages[0];
 
   const stageOpts = stages.map(s =>
-    `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(s.title)}（权重 ${s.weight}）</option>`).join('');
+    `<option value="${escapeAttr(s.key)}"${s.key === activeStage ? ' selected' : ''}>${escapeAttr(stageDisplayTitle(s))}（权重 ${s.weight}）</option>`).join('');
 
   /*
    * 权重满分制（2026-12-14）：列头的数字就是这一格的满分——权重 20 就填 0~20。
@@ -457,7 +479,7 @@ function showDetail(st) {
       const v = st.scores[`${s.key}|${it.key}`];
       return `${it.title} ${v == null ? '—' : v}`;
     }).join('　');
-    return `${s.title}（权重 ${s.weight}）：${ss == null ? '未评分' : ss}　｜　${cells}`;
+    return `${stageDisplayTitle(s)}（权重 ${s.weight}）：${ss == null ? '未评分' : ss}　｜　${cells}`;
   }).join('\n');
   const wrap = el('div', {}, [
     el('p', { text: `学生：${st.name || ''}　${st.studentNo || st.username}` }),
@@ -473,7 +495,7 @@ function exportCsv() {
   const stages = scheme.stages || [];
   const items = scheme.items || [];
   const head = ['班级', '学号', '姓名'];
-  for (const s of stages) for (const it of items) head.push(`${s.title}-${it.title}`);
+  for (const s of stages) for (const it of items) head.push(`${stageDisplayTitle(s)}-${it.title}`);
   head.push('总评', '是否及格');
 
   const lines = [head.join(',')];
