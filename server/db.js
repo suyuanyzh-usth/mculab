@@ -304,6 +304,22 @@ export class DB {
     // 发布时是否公开预设原理图/起始代码：默认公开（1），教师可关闭——关闭后
     // 学生端不显示"载入起始代码/预设电路"按钮，且学生请求拿到的题目数据不含这些内容
     this.ensureColumn('problems', 'show_preset', 'INTEGER DEFAULT 1');
+    /*
+     * 实验题目层：程序代码与预设原理图分别独立公开，互不影响。
+     * 老库只有 show_preset 一列，首次迁移时按旧值同步到两列，保持历史行为不变。
+     */
+    const addedShowCode = this.ensureColumn('problems', 'show_code', 'INTEGER DEFAULT 1');
+    const addedShowSchematic = this.ensureColumn('problems', 'show_schematic', 'INTEGER DEFAULT 1');
+    if (addedShowCode) this.sql.exec('UPDATE problems SET show_code=COALESCE(show_preset,1)');
+    if (addedShowSchematic) this.sql.exec('UPDATE problems SET show_schematic=COALESCE(show_preset,1)');
+    /*
+     * 实验任务层：同样拥有独立的代码/原理图公开开关，以及仅教师可见的
+     * AI 批改参考代码与专属批改要点（学生端接口绝不返回这两个字段）。
+     */
+    this.ensureColumn('assignments', 'show_code', 'INTEGER DEFAULT 1');
+    this.ensureColumn('assignments', 'show_schematic', 'INTEGER DEFAULT 1');
+    this.ensureColumn('assignments', 'ai_ref_code', "TEXT DEFAULT ''");
+    this.ensureColumn('assignments', 'ai_rubric', "TEXT DEFAULT ''");
     // 题库表补章节/难度列（发布为实验时带到 problems）
     this.ensureColumn('bank_items', 'chapter', "TEXT DEFAULT ''");
     this.ensureColumn('bank_items', 'difficulty', "TEXT DEFAULT ''");
@@ -482,9 +498,14 @@ export class DB {
     const presetDraft = patch.presetDraft != null ? String(patch.presetDraft) : (row.preset_draft || '');
     const preset = patch.preset != null ? String(patch.preset) : row.preset;
     const published = patch.published != null ? (patch.published ? 1 : 0) : (row.published ?? 1);
-    const showPreset = patch.showPreset != null ? (patch.showPreset ? 1 : 0) : (row.show_preset ?? 1);
-    this.sql.prepare(`UPDATE problems SET starter=?, starter_draft=?, preset_data=?, preset_draft=?, preset=?, published=?, show_preset=?, edited=1, updated_at=? WHERE id=?`)
-      .run(starter, starterDraft, presetData, presetDraft, preset, published, showPreset, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
+    const statement = patch.statement != null ? String(patch.statement) : (row.statement || '');
+    const showCode = patch.showCode != null ? (patch.showCode ? 1 : 0) : (row.show_code ?? row.show_preset ?? 1);
+    const showSchematic = patch.showSchematic != null ? (patch.showSchematic ? 1 : 0) : (row.show_schematic ?? row.show_preset ?? 1);
+    // 兼容旧调用方：只传 showPreset 时同步两列；传了任一新列则新列优先、另一列保持独立
+    const showPreset = patch.showPreset != null ? (patch.showPreset ? 1 : 0)
+      : (patch.showCode == null && patch.showSchematic == null ? (row.show_preset ?? 1) : (showCode && showSchematic ? 1 : 0));
+    this.sql.prepare(`UPDATE problems SET statement=?, starter=?, starter_draft=?, preset_data=?, preset_draft=?, preset=?, published=?, show_preset=?, show_code=?, show_schematic=?, edited=1, updated_at=? WHERE id=?`)
+      .run(statement, starter, starterDraft, presetData, presetDraft, preset, published, showPreset, showCode, showSchematic, new Date().toLocaleString('sv-SE').replace('T', ' '), id);
     return this.sql.prepare('SELECT * FROM problems WHERE id=?').get(id);
   }
 

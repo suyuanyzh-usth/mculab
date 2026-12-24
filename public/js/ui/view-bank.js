@@ -144,7 +144,8 @@ function publishDialog(it) {
     <label class="fld chk"><input type="radio" name="bkMode" value="replace"> 替换已有实验（目标对学生隐藏，新实验占用其位置；可随时重新发布目标实验恢复）</label>
     <label class="fld" id="bkTargetWrap" style="display:none">选择要替换的实验
       <select id="bkTarget">${targets}</select></label>
-    <label class="fld chk"><input type="checkbox" id="bkShowPreset" checked> 公开预设原理图/起始代码（学生可见并载入）</label>`,
+    <label class="fld chk"><input type="checkbox" id="bkShowCode" checked> 公开程序代码（学生可载入起始代码）</label>
+    <label class="fld chk"><input type="checkbox" id="bkShowSchematic" checked> 公开预设原理图（学生可载入电路）</label>`,
     [{
       label: '发布', primary: true, onClick: async () => {
         const mode = document.querySelector('input[name=bkMode]:checked')?.value || 'new';
@@ -153,7 +154,7 @@ function publishDialog(it) {
         try {
           const r = await api('/api/teacher/bank/publish', {
             method: 'POST',
-            body: { id: it.id, mode, targetId, showPreset: $('#bkShowPreset').checked }
+            body: { id: it.id, mode, targetId, showCode: $('#bkShowCode').checked, showSchematic: $('#bkShowSchematic').checked }
           });
           toast(mode === 'replace'
             ? '已替换：原实验对学生隐藏，新实验已占用其位置'

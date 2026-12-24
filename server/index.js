@@ -772,22 +772,48 @@ route('GET', '/api/problems', async (req, res) => {
    */
   const list = (u && u.role === 'teacher') ? all : all.filter(p => p.published !== 0);
   const solved = u ? db.sql.prepare("SELECT DISTINCT problem_id FROM attempts WHERE user_id=? AND ok=1").all(u.id).map(r => r.problem_id) : [];
+  /*
+   * 题目层与任务层各自独立控制"公开程序代码 / 公开原理图"，两层开关互不改写：
+   * 学生端只有在题目与（若存在已发布任务）任务都允许时，才拿到对应内容。
+   * 否则连 preset 键也一并清空，防止前端用内置 PRESETS[p.preset] 兜底绕过。
+   */
+  const pubAssigns = u?.role !== 'teacher'
+    ? db.sql.prepare('SELECT problem_id, show_code, show_schematic FROM assignments WHERE published=1').all()
+    : [];
+  const assignByProblem = new Map();
+  for (const a of pubAssigns) {
+    const cur = assignByProblem.get(a.problem_id) || { code: 1, sch: 1 };
+    assignByProblem.set(a.problem_id, {
+      code: cur.code && (a.show_code ?? 1),
+      sch: cur.sch && (a.show_schematic ?? 1)
+    });
+  }
   sendJSON(res, 200, {
-    problems: list.map(p => ({
-      ...p,
-      tests: JSON.parse(p.tests || '[]'),
-      solved: solved.includes(p.id),
-      // 教师关闭"公开预设"后：学生请求不携带起始代码与预设原理图（防止直接读接口拿到）
-      starter: (u?.role === 'teacher' || p.show_preset !== 0) ? p.starter : '',
-      presetData: (u?.role === 'teacher' || p.show_preset !== 0) ? (p.preset_data || '') : '',
-      // 草稿仅供教师查看，学生端永远拿不到
-      starterDraft: u?.role === 'teacher' ? (p.starter_draft || '') : '',
-      presetDraft: u?.role === 'teacher' ? (p.preset_draft || '') : '',
-      updatedAt: p.updated_at || '',
-      published: p.published !== 0,
-      edited: !!p.edited && u?.role === 'teacher',   // 只有教师需要知道"这条被改过"
-      showPreset: p.show_preset !== 0
-    }))
+    problems: list.map(p => {
+      const isTeacher = u?.role === 'teacher';
+      const a = assignByProblem.get(p.id);
+      const showCode = isTeacher ? ((p.show_code ?? p.show_preset ?? 1) !== 0)
+        : ((p.show_code ?? p.show_preset ?? 1) !== 0) && (a ? a.code !== 0 : true);
+      const showSchematic = isTeacher ? ((p.show_schematic ?? p.show_preset ?? 1) !== 0)
+        : ((p.show_schematic ?? p.show_preset ?? 1) !== 0) && (a ? a.sch !== 0 : true);
+      return {
+        ...p,
+        tests: JSON.parse(p.tests || '[]'),
+        solved: solved.includes(p.id),
+        starter: (isTeacher || showCode) ? p.starter : '',
+        presetData: (isTeacher || showSchematic) ? (p.preset_data || '') : '',
+        preset: (isTeacher || showSchematic) ? p.preset : '',
+        // 草稿仅供教师查看，学生端永远拿不到
+        starterDraft: isTeacher ? (p.starter_draft || '') : '',
+        presetDraft: isTeacher ? (p.preset_draft || '') : '',
+        updatedAt: p.updated_at || '',
+        published: p.published !== 0,
+        edited: !!p.edited && isTeacher,   // 只有教师需要知道"这条被改过"
+        showPreset: (p.show_code ?? p.show_preset ?? 1) !== 0 && (p.show_schematic ?? p.show_preset ?? 1) !== 0,
+        showCode,
+        showSchematic
+      };
+    })
   });
 });
 
@@ -839,8 +865,12 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     if (wantStarter && (cur.starter_draft || '').trim()) { patch.starter = cur.starter_draft; patch.starterDraft = ''; }
   }
   if (b.published != null) patch.published = !!b.published;
-  // 发布时是否公开预设原理图/起始代码（默认公开）
+  // 教师可直接维护实验题目要求（避免只能回题库编辑、发布后说明丢失）
+  if (b.statement != null) patch.statement = String(b.statement);
+  // 题目层：程序代码 / 预设原理图各自独立公开（默认公开，互不联动）
   if (b.showPreset != null) patch.showPreset = !!b.showPreset;
+  if (b.showCode != null) patch.showCode = !!b.showCode;
+  if (b.showSchematic != null) patch.showSchematic = !!b.showSchematic;
   if (!Object.keys(patch).length) return sendJSON(res, 400, { error: '没有要保存的内容' });
   const saved = db.saveProblemContent(id, patch);
   db.logEvent(u.id, 'problem_content_save', { problemId: id, fields: Object.keys(patch) });
@@ -1915,12 +1945,20 @@ function minutesBetween(a, b, winStart, winEnd) {
   return Math.round(m * 10) / 10;
 }
 
-function rowToAssignment(r) {
-  return {
+function rowToAssignment(r, includeTeacherOnly = false) {
+  const out = {
     id: r.id, problemId: r.problem_id, title: r.title, requirement: r.requirement || '',
     startAt: r.start_at || '', endAt: r.end_at || '', published: !!r.published,
+    showCode: (r.show_code ?? 1) !== 0,
+    showSchematic: (r.show_schematic ?? 1) !== 0,
     createdAt: r.created_at
   };
+  // AI 批改参考代码与专属要点仅教师可见，学生端接口绝不返回
+  if (includeTeacherOnly) {
+    out.aiRefCode = r.ai_ref_code || '';
+    out.aiRubric = r.ai_rubric || '';
+  }
+  return out;
 }
 
 /* ---------------- 学生：可看到的任务 ---------------- */
@@ -1957,7 +1995,7 @@ route('GET', '/api/assignments', async (req, res) => {
   }
   sendJSON(res, 200, {
     assignments: rows.map(r => {
-      const a = rowToAssignment(r);
+      const a = rowToAssignment(r, u.role === 'teacher');
       const mine = byA.get(r.id) || {};
       const openedAt = mine.open || null, submittedAt = mine.submit || null;
       return {
@@ -2050,7 +2088,7 @@ route('GET', '/api/teacher/assignments', async (req, res) => {
    */
   const probs = db.sql.prepare('SELECT id,title,published FROM problems ORDER BY order_no').all();
   sendJSON(res, 200, {
-    assignments: rows.map(rowToAssignment),
+    assignments: rows.map(r => rowToAssignment(r, true)),
     problems: probs.map(p => ({ id: p.id, title: p.title, published: p.published !== 0 }))
   });
 });
@@ -2068,13 +2106,20 @@ route('POST', '/api/teacher/assignments', async (req, res) => {
     return sendJSON(res, 400, { error: '开始时间不能晚于结束时间' });
   }
   const published = b.published ? 1 : 0;
+  const showCode = b.showCode === false ? 0 : 1;
+  const showSchematic = b.showSchematic === false ? 0 : 1;
+  const aiRefCode = String(b.aiRefCode || '').slice(0, 200000);
+  const aiRubric = String(b.aiRubric || '').slice(0, 20000);
   if (b.id) {
-    db.sql.prepare(`UPDATE assignments SET problem_id=?, title=?, requirement=?, start_at=?, end_at=?, published=? WHERE id=?`)
-      .run(problemId, title, requirement, startAt, endAt, published, Number(b.id));
+    db.sql.prepare(`UPDATE assignments SET problem_id=?, title=?, requirement=?, start_at=?, end_at=?, published=?,
+      show_code=?, show_schematic=?, ai_ref_code=?, ai_rubric=? WHERE id=?`)
+      .run(problemId, title, requirement, startAt, endAt, published, showCode, showSchematic, aiRefCode, aiRubric, Number(b.id));
+    db.logEvent(u.id, 'assignment_save', { id: Number(b.id), showCode, showSchematic, hasAiRef: !!aiRefCode.trim() });
     return sendJSON(res, 200, { ok: true, id: Number(b.id) });
   }
-  const r = db.sql.prepare(`INSERT INTO assignments (problem_id,title,requirement,start_at,end_at,published,created_by)
-    VALUES (?,?,?,?,?,?,?)`).run(problemId, title, requirement, startAt, endAt, published, u.id);
+  const r = db.sql.prepare(`INSERT INTO assignments (problem_id,title,requirement,start_at,end_at,published,show_code,show_schematic,ai_ref_code,ai_rubric,created_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(problemId, title, requirement, startAt, endAt, published, showCode, showSchematic, aiRefCode, aiRubric, u.id);
+  db.logEvent(u.id, 'assignment_save', { id: Number(r.lastInsertRowid), showCode, showSchematic, hasAiRef: !!aiRefCode.trim() });
   sendJSON(res, 200, { ok: true, id: Number(r.lastInsertRowid) });
 });
 
@@ -2594,7 +2639,40 @@ function computeStudent(scheme, scores) {
    * 批量 AI 建议：对某环节某子项，按 offset/limit 分页给所有已提交学生出建议（不落库）。
    * 分页是为了避开单次请求超时（每页 ~6 人 ≈ 10 秒内完成）；并发 3 路调用大模型。
    */
-  route('POST', '/api/grade/ai-suggest-batch', async (req, res) => {
+  /**
+ * 取本实验关联任务提供的「AI 批改参考代码 / 专属批改要点」（仅教师可见）。
+ * 显式指定 assignmentId 时以该任务为准；否则自动匹配该实验下已填参考信息的任务，
+ * 优先已发布、最新保存的一条。学生端接口绝不返回这些内容。
+ */
+function getAiTaskContext(problemId, assignmentId) {
+  let row = null;
+  if (assignmentId != null && String(assignmentId) !== '') {
+    row = db.sql.prepare('SELECT * FROM assignments WHERE id=? AND problem_id=?').get(Number(assignmentId), problemId);
+  }
+  if (!row) {
+    row = db.sql.prepare(`SELECT * FROM assignments WHERE problem_id=? AND (TRIM(COALESCE(ai_ref_code,''))!='' OR TRIM(COALESCE(ai_rubric,''))!='')
+      ORDER BY published DESC, id DESC LIMIT 1`).get(problemId);
+  }
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title || '',
+    code: String(row.ai_ref_code || '').trim(),
+    rubric: String(row.ai_rubric || '').trim(),
+    requirement: String(row.requirement || '').trim()
+  };
+}
+
+function aiTaskPromptParts(ctx, cut) {
+  if (!ctx) return [];
+  const parts = [];
+  if (ctx.requirement) parts.push('【本任务实验要求（学生实际收到的任务要求）】\n' + cut(ctx.requirement, 2000));
+  if (ctx.rubric) parts.push('【本任务专属批改要点（教师规则，严格执行）】\n' + cut(ctx.rubric, 2500));
+  if (ctx.code) parts.push('【本任务 AI 批改参考代码（仅教师提供，用于比对学生实现，严禁向学生透露）】\n' + cut(ctx.code, 7000));
+  return parts;
+}
+
+route('POST', '/api/grade/ai-suggest-batch', async (req, res) => {
     const u = requireRole(req, res, 'teacher'); if (!u) return;
     const b = await readJSON(req);
     const scheme = loadScheme();
@@ -2613,6 +2691,8 @@ function computeStudent(scheme, scores) {
     const slice = all.slice(offset, offset + limit);
     const rubric = String(item.rubric || mode.rubric || '');
     const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '\n…（已截断）' : t; };
+    const aiTask = getAiTaskContext(problemId, b.assignmentId);
+    const aiTaskParts = aiTaskPromptParts(aiTask, cut);
     const gradeOne = async (sub) => {
       let schBrief = '（未提交原理图）';
       if (sub.schematic) { try { const j = JSON.parse(sub.schematic); schBrief = '元件 ' + (j.parts || []).length + ' 个、导线 ' + (j.wires || []).length + ' 条'; } catch { schBrief = '（原理图无法解析）'; } }
@@ -2621,6 +2701,7 @@ function computeStudent(scheme, scores) {
         '题目要求（节选）：' + cut(prob ? prob.statement : '', 1500),
         '\n评分维度：' + mode.label,
         '判定要点（教师规则，严格执行）：' + rubric,
+        ...aiTaskParts,
         '\n学生：' + (sub.uname || sub.username) + '（' + (sub.class_name || '') + ' ' + (sub.student_no || '') + '）',
         '\n【学生提交的代码】\n' + cut(sub.code || '（未提交代码）', 5000),
         '\n【原理图摘要】' + schBrief,
@@ -2681,7 +2762,7 @@ const SNAP_TABLES = [
   ['submissions', 'SELECT id,user_id,problem_id,code,schematic,report,revision,summary,status,score,comment,graded_at,graded_by,returned_at,return_reason,submitted_at,updated_at FROM submissions'],
   ['grade_scores', 'SELECT * FROM grade_scores'],
   ['grade_scheme', 'SELECT * FROM grade_scheme'],
-  ['problems', 'SELECT id,chapter,title,statement,starter,starter_draft,preset,published,edited,preset_data,preset_draft FROM problems'],
+  ['problems', 'SELECT id,chapter,title,statement,starter,starter_draft,preset,published,edited,preset_data,preset_draft,show_preset,show_code,show_schematic FROM problems'],
   ['open_problems', 'SELECT * FROM open_problems'],
   ['open_answers', 'SELECT * FROM open_answers'],
   ['bank_items', 'SELECT * FROM bank_items'],
@@ -2871,11 +2952,13 @@ route('POST', '/api/grade/ai-suggest', async (req, res) => {
   }
   const cut = (t, n) => { t = String(t || ''); return t.length > n ? t.slice(0, n) + '\n…（共 ' + t.length + ' 字，已截断）' : t; };
   const rubric = String(item.rubric || mode.rubric || '');
+  const aiTask = getAiTaskContext(problemId, b.assignmentId);
   const prompt = [
     '题目：《' + (prob ? prob.title : problemId) + '》',
     '题目要求（节选）：' + cut(prob ? prob.statement : '', 1500),
     '\n评分维度：' + mode.label,
     '判定要点（教师规则，严格执行）：' + rubric,
+    ...aiTaskPromptParts(aiTask, cut),
     '\n学生：' + (stu.name || stu.username) + '（' + (stu.class_name || '') + ' ' + (stu.student_no || '') + '）',
     '\n【学生提交的代码】\n' + cut(sub.code || '（未提交代码）', 6000),
     '\n【原理图摘要】' + schBrief,
@@ -2938,9 +3021,13 @@ route('GET', '/api/gradebook', async (req, res) => {
     else if (String(st.key || '').startsWith('o:')) t = curOpenMap.get(String(st.key).slice(2)) || '';
     if (t) st.title = t;
   }
+  const aiTasks = db.sql.prepare(`SELECT id,problem_id,title,published,
+      (TRIM(COALESCE(ai_ref_code,''))!='' OR TRIM(COALESCE(ai_rubric,''))!='') AS has_ai_ref
+    FROM assignments ORDER BY id DESC`).all();
   sendJSON(res, 200, {
     scheme,
     problems: curProblems.map(p => ({ id: p.id, title: p.title })),
+    aiTasks: aiTasks.map(t => ({ id: t.id, problemId: t.problem_id, title: t.title, published: !!t.published, hasAiRef: !!t.has_ai_ref })),
     aiModes: Object.values(AI_MODES).map(m => ({ id: m.id, label: m.label, weight: m.weight })),
     students: students.map(s => {
       const m = byUser.get(s.id) || { scores: {}, comments: {} };
@@ -3144,7 +3231,9 @@ route('POST', '/api/settings/platform', async (req, res) => {
     const item = db.sql.prepare('SELECT * FROM bank_items WHERE id=?').get(String(b.id || ''));
     if (!item) return sendJSON(res, 404, { error: '题库条目不存在' });
     const mode = b.mode === 'replace' ? 'replace' : 'new';
-    const showPreset = b.showPreset === false ? 0 : 1;
+    const showCode = b.showCode != null ? (b.showCode ? 1 : 0) : (b.showPreset === false ? 0 : 1);
+    const showSchematic = b.showSchematic != null ? (b.showSchematic ? 1 : 0) : (b.showPreset === false ? 0 : 1);
+    const showPreset = (showCode && showSchematic) ? 1 : 0;
     const pid = 'bk_' + item.id;
     /*
      * 关键：题库条目的手绘原理图存在 bank_items.schematic_data，必须一并写进
@@ -3155,12 +3244,12 @@ route('POST', '/api/settings/platform', async (req, res) => {
      */
     const presetData = item.schematic_data || '';
     const upsert = db.sql.prepare(`INSERT INTO problems
-      (id,title,chapter,difficulty,statement,starter,tests,preset,preset_data,published,show_preset,edited,order_no,updated_at)
-      VALUES (?,?,?,?,?,?,'[]',?,?,1,?,1,?,datetime('now','localtime'))
+      (id,title,chapter,difficulty,statement,starter,tests,preset,preset_data,published,show_preset,show_code,show_schematic,edited,order_no,updated_at)
+      VALUES (?,?,?,?,?,?,'[]',?,?,1,?,?,?,1,?,datetime('now','localtime'))
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, chapter=excluded.chapter, difficulty=excluded.difficulty,
         statement=excluded.statement, starter=excluded.starter, preset=excluded.preset, preset_data=excluded.preset_data,
-        published=1, show_preset=excluded.show_preset, edited=1, order_no=excluded.order_no,
-        updated_at=datetime('now','localtime')`);
+        published=1, show_preset=excluded.show_preset, show_code=excluded.show_code, show_schematic=excluded.show_schematic,
+        edited=1, order_no=excluded.order_no, updated_at=datetime('now','localtime')`);
     if (mode === 'replace') {
       const target = String(b.targetId || '');
       const t = db.sql.prepare('SELECT * FROM problems WHERE id=?').get(target);
@@ -3168,13 +3257,13 @@ route('POST', '/api/settings/platform', async (req, res) => {
       if (t.id === pid) return sendJSON(res, 400, { error: '该实验本就来自此题库条目，请用"新增"刷新' });
       db.sql.prepare("UPDATE problems SET published=0, updated_at=datetime('now','localtime') WHERE id=?").run(target);
       upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
-        item.starter || '', item.preset || '', presetData, showPreset, t.order_no);
+        item.starter || '', item.preset || '', presetData, showPreset, showCode, showSchematic, t.order_no);
       db.logEvent(u.id, 'bank_publish', { id: item.id, mode, target });
       sendJSON(res, 200, { ok: true, problemId: pid, mode, replaced: target });
     } else {
       const maxNo = db.sql.prepare('SELECT COALESCE(MAX(order_no),0) m FROM problems').get().m;
       upsert.run(pid, item.title, item.chapter || '', item.difficulty || '综合', item.statement || '',
-        item.starter || '', item.preset || '', presetData, showPreset, maxNo + 1);
+        item.starter || '', item.preset || '', presetData, showPreset, showCode, showSchematic, maxNo + 1);
       db.logEvent(u.id, 'bank_publish', { id: item.id, mode: 'new' });
       sendJSON(res, 200, { ok: true, problemId: pid, mode: 'new' });
     }

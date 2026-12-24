@@ -112,13 +112,13 @@ function selectProblem(id) {
     <h3 style="margin-top:16px">评分要点</h3>
     <ul>${tests.map(t => `<li>${esc(t.desc || t.kind)}</li>`).join('') || '<li class="muted">—</li>'}</ul>
     <div class="row wrap" style="margin-top:16px;gap:8px">
-    ${(isTeacher() || p.showPreset !== false) ? `
-      <button class="btn primary sm" id="pdLoadStarter">载入起始代码并打开 IDE</button>
-      <button class="btn sm" id="pdLoadPreset">载入对应预设电路</button>
-    ` : ''}
+    ${(isTeacher() || p.showCode !== false) ? `
+      <button class="btn primary sm" id="pdLoadStarter">载入起始代码并打开 IDE</button>` : ''}
+    ${(isTeacher() || p.showSchematic !== false) ? `
+      <button class="btn sm" id="pdLoadPreset">载入对应预设电路</button>` : ''}
       <button class="btn sm" id="pdOpenSim">直接进入仿真</button>
     </div>
-    ${(isTeacher() || p.showPreset !== false) ? '' : '<p class="small warn-text" style="margin-top:8px">教师未公开本实验的预设原理图与起始代码——请按题目要求自行搭建电路、编写代码。</p>'}
+    ${(isTeacher() || (p.showCode !== false && p.showSchematic !== false)) ? '' : `<p class="small warn-text" style="margin-top:8px">教师未公开本实验的${p.showCode === false && p.showSchematic === false ? '程序代码与预设原理图' : (p.showCode === false ? '程序代码' : '预设原理图')}——请按题目要求自行${p.showCode === false && p.showSchematic === false ? '编写代码、搭建电路' : (p.showCode === false ? '编写代码' : '搭建电路')}。</p>`}
     <p class="small muted" style="margin-top:10px">建议流程：读题 → 载入起始代码 → 编写/编译 → 载入预设电路 → 仿真观察 → 用仪器看时序 → 生成实验报告。</p>
     ${isTeacher() ? `
     <div class="teacher-edit-box">
@@ -129,11 +129,18 @@ function selectProblem(id) {
         <label class="inline" style="margin-left:auto">
           <input type="checkbox" id="pdPublished" ${p.published !== false ? 'checked' : ''}> 对学生发布
         </label>
-        <label class="inline" style="margin-left:12px">
-          <input type="checkbox" id="pdShowPreset" ${p.showPreset !== false ? 'checked' : ''}> 公开预设原理图/代码
+        <label class="inline" style="margin-left:12px" title="仅控制本实验题目的起始/参考代码公开，不影响实验任务里的同名开关">
+          <input type="checkbox" id="pdShowCode" ${p.showCode !== false ? 'checked' : ''}> 公开程序代码
+        </label>
+        <label class="inline" style="margin-left:12px" title="仅控制本实验题目的预设原理图公开，不影响实验任务里的同名开关">
+          <input type="checkbox" id="pdShowSchematic" ${p.showSchematic !== false ? 'checked' : ''}> 公开预设原理图
         </label>
       </div>
+      <p class="small muted" style="margin:6px 0 0">
+        两项开关相互独立，且只作用于「实验题目」层；「实验任务」里另有独立开关，两层都允许时学生才能载入对应内容。
+      </p>
       <div class="row wrap" style="gap:8px;margin-top:6px">
+        <button class="btn sm" id="pdEditStatement">编辑题目要求</button>
         <button class="btn sm ghost" id="pdResetContent">恢复默认预设</button>
         ${((p.presetDraft && p.presetDraft.trim()) || (p.starterDraft && p.starterDraft.trim())) ? `
           <span class="tag warn">有未发布的草稿</span>
@@ -354,13 +361,22 @@ async function onDetailClick(e) {
       .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
     return;
   }
-  if (t.id === 'pdShowPreset') {
+  if (t.id === 'pdShowCode' || t.id === 'pdShowSchematic') {
     const on = t.checked;
-    api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body: { showPreset: on } })
-      .then(() => { p.showPreset = on; toast(on ? '预设对学生公开' : '已对学生隐藏预设原理图与起始代码', 'ok'); selectProblem(p.id); })
+    const isCode = t.id === 'pdShowCode';
+    const body = isCode ? { showCode: on } : { showSchematic: on };
+    api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body })
+      .then(() => {
+        if (isCode) p.showCode = on; else p.showSchematic = on;
+        p.showPreset = p.showCode !== false && p.showSchematic !== false;
+        toast(on ? (isCode ? '本实验的程序代码已对学生公开' : '本实验的预设原理图已对学生公开')
+                 : (isCode ? '已对学生隐藏本实验的程序代码' : '已对学生隐藏本实验的预设原理图'), 'ok');
+        selectProblem(p.id);
+      })
       .catch(e => { t.checked = !on; toast('操作失败：' + e.message, 'err'); });
     return;
   }
+  if (t.id === 'pdEditStatement') { editStatement(p); return; }
   if (t.id === 'pdResetContent') { resetContent(p); }
   if (t.id === 'pdPublishDraft') {
     const parts = [];
@@ -400,6 +416,26 @@ function isTeacher() { return state.user && state.user.role === 'teacher'; }
  * 这里用一个带等宽字体的弹窗，而不是跳去 IDE —— 教师改的是"预设"，
  * 不属于任何学生的工程；混进 IDE 会跟"学生自己的草稿"打架。
  */
+/** 教师直接维护本实验题目要求（保存后立即生效，不会因题库重新发布而丢） */
+function editStatement(p) {
+  modal('编辑题目要求 · ' + (p.title || ''), `
+    <label class="fld">题目要求（支持 Markdown）
+      <textarea id="pdStmtInput" rows="16" style="font-family:var(--mono)">${esc(p.statement || '')}</textarea></label>
+    <p class="small muted">保存后学生题目页立即显示新的要求；如需题库条目也同步，请到「题库」编辑对应条目。</p>`,
+    [{ label: '取消' }, {
+      label: '保存', primary: true, onClick: async () => {
+        const statement = $('#pdStmtInput')?.value || '';
+        try {
+          await api('/api/teacher/problems/' + encodeURIComponent(p.id) + '/content', { method: 'POST', body: { statement } });
+          p.statement = statement;
+          toast('题目要求已保存', 'ok');
+          selectProblem(p.id);
+          return true;
+        } catch (e) { toast('保存失败：' + e.message, 'err'); return false; }
+      }
+    }]);
+}
+
 async function resetContent(p) {
   const ok = await confirmBox('恢复默认预设',
     `把「${p.title}」的起始代码和预设原理图恢复成平台自带的版本？\n\n教师之前的修改会被清掉，学生端随即恢复默认。`,

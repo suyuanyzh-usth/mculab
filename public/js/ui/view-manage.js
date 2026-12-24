@@ -55,7 +55,9 @@ function renderList() {
       <td>${esc(a.title)}</td>
       <td class="muted small">${esc(a.problemId)}</td>
       <td class="small">${fmtWindow(a)}</td>
-      <td>${a.published ? '<span class="pill ok">已发布</span>' : '<span class="pill">草稿</span>'}</td>
+      <td>${a.published ? '<span class="pill ok">已发布</span>' : '<span class="pill">草稿</span>'}
+        <div class="small muted" style="margin-top:3px">${a.showCode !== false ? '公开代码' : '隐藏代码'} · ${a.showSchematic !== false ? '公开原理图' : '隐藏原理图'}${a.aiRefCode ? ' · AI参考代码' : ''}</div>
+      </td>
       <td class="row" style="gap:4px">
         <button class="btn sm" data-pick="${a.id}">完成情况</button>
         <button class="btn sm" data-edit="${a.id}">编辑</button>
@@ -106,6 +108,38 @@ function editAssignment(a) {
   labPub.append(chkPub, el('span', { text: ' 立即发布（不勾选则保存为草稿）' }));
   wrap.append(labPub);
 
+  /* 任务层独立公开开关：与「实验题目」层的同名开关各自保存、互不改写 */
+  const boxVis = el('div', { class: 'small muted', style: 'margin-top:8px;padding:8px 10px;background:var(--surface-2,#f4f6fa);border-radius:6px' });
+  const labCode = el('label', { class: 'inline', style: 'display:inline-flex;flex-direction:row;align-items:center;gap:5px;margin-bottom:4px' }, []);
+  const chkCode = el('input', { type: 'checkbox' });
+  chkCode.checked = a ? a.showCode !== false : true;
+  labCode.append(chkCode, el('span', { text: ' 公开程序代码（学生可载入起始代码）' }));
+  const labSch = el('label', { class: 'inline', style: 'display:inline-flex;flex-direction:row;align-items:center;gap:5px;margin-left:16px' }, []);
+  const chkSch = el('input', { type: 'checkbox' });
+  chkSch.checked = a ? a.showSchematic !== false : true;
+  labSch.append(chkSch, el('span', { text: ' 公开预设原理图（学生可载入电路）' }));
+  boxVis.append(el('div', { style: 'font-weight:600;margin-bottom:4px', text: '本任务公开控制（与实验题目层的开关各自独立、互不影响）' }), labCode, labSch);
+  wrap.append(boxVis);
+
+  /* 仅教师可见：本任务专属 AI 批改参考代码与要点，学生端 API 绝不返回 */
+  const labAiCode = el('label', {}, ['AI 批改参考代码（仅教师可见，学生拿不到）']);
+  const taAiCode = el('textarea', {
+    class: 'import-box sm',
+    placeholder: '粘贴本任务的标准/参考程序，供 AI 批改时比对学生实现。学生端不会返回该内容。'
+  });
+  taAiCode.value = a ? (a.aiRefCode || '') : '';
+  taAiCode.style.minHeight = '110px';
+  labAiCode.append(taAiCode); wrap.append(labAiCode);
+
+  const labAiRubric = el('label', {}, ['本任务专属 AI 批改要点（可选，与四维评分标准合并执行）']);
+  const taAiRubric = el('textarea', {
+    class: 'import-box sm',
+    placeholder: '例如：必须用到 P1 口输出DAC波形；延时误差不超过10%；LCD首行显示 Welcome。'
+  });
+  taAiRubric.value = a ? (a.aiRubric || '') : '';
+  taAiRubric.style.minHeight = '70px';
+  labAiRubric.append(taAiRubric); wrap.append(labAiRubric);
+
   modal(isNew ? '新建实验任务' : '编辑实验任务', wrap, [
     { label: '取消' },
     {
@@ -117,7 +151,11 @@ function editAssignment(a) {
           requirement: taR.value,
           startAt: inpS.value ? inpS.value.replace('T', ' ') : '',
           endAt: inpE.value ? inpE.value.replace('T', ' ') : '',
-          published: chkPub.checked
+          published: chkPub.checked,
+          showCode: chkCode.checked,
+          showSchematic: chkSch.checked,
+          aiRefCode: taAiCode.value,
+          aiRubric: taAiRubric.value
         };
         if (!body.title) { toast('请填写任务名称', 'warn'); return false; }
         try {

@@ -787,6 +787,13 @@
             <button class="btn sm" id="btnRefreshGrades">刷新</button>
           </div>
         </div>
+        <div class="row wrap" style="gap:8px;margin-bottom:8px;align-items:center">
+          <label class="small" title="AI 批改时读取该实验任务里填写的「AI 批改参考代码/专属要点」（仅教师可见，学生端不返回）">
+            AI 批改参考任务
+            <select id="gradeAiRef" class="input sm" style="width:auto;max-width:340px"></select>
+          </label>
+          <span class="small muted">参考代码与要点请在「实验任务」→ 编辑 → 最下方填写</span>
+        </div>
         <div class="small muted" id="gradeHint">总分 = Σ(环节权重×环节得分) ÷ Σ环节权重；环节得分 = Σ(子项权重×子项分) ÷ Σ子项权重。留空表示未评分。</div>
         <div id="gradeTable" class="table-wrap"></div>
       </div>

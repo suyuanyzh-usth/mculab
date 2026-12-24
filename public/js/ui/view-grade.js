@@ -14,6 +14,8 @@ let students = [];
 let aiModes = [];   // 平台内置评分方式（/api/gradebook 返回）
 let activeStage = null;
 let allProblems = [];   // 当前实验题目列表（用于序号前缀与实时名称）
+let aiTasks = [];       // 实验任务列表（供选择任务级 AI 批改参考代码）
+let aiRefAssignmentId = '';  // '' = 自动按当前实验匹配已发布任务
 
 /** 成绩册环节名称：关联实验的环节实时跟随实验当前名称并带动态序号，自定义环节保留原名 */
 function stageDisplayTitle(s) {
@@ -32,6 +34,12 @@ export function init() {
   const b4 = $('#btnFourDim');
   if (b4) b4.addEventListener('click', insertFourDimTemplate);
   $('#btnRefreshGrades').addEventListener('click', () => load(true));
+  const aiRefSel = $('#gradeAiRef');
+  if (aiRefSel) aiRefSel.addEventListener('change', () => {
+    aiRefAssignmentId = aiRefSel.value || '';
+    const t = aiTasks.find(x => String(x.id) === String(aiRefAssignmentId));
+    toast(t ? `AI 批改将使用任务「${t.title}」的参考代码/要点` : 'AI 批改将自动匹配本实验的已发布任务', 'ok');
+  });
   $('#btnExportGrades').addEventListener('click', exportCsv);
   $('#schemeEditor').addEventListener('click', onSchemeClick);
   $('#gradeTable').addEventListener('change', onScoreChange);
@@ -55,6 +63,8 @@ async function load(notify) {
     students = r.students || [];
     aiModes = r.aiModes || [];
     allProblems = r.problems || [];
+    aiTasks = r.aiTasks || [];
+    renderAiRefSelect();
     if (!activeStage || !scheme.stages.some(s => s.key === activeStage)) {
       activeStage = scheme.stages[0] ? scheme.stages[0].key : null;
     }
@@ -64,6 +74,19 @@ async function load(notify) {
     renderTable();
     if (notify) toast('已刷新', 'ok');
   } catch (e) { toast('加载成绩册失败：' + e.message, 'err'); }
+}
+
+/** 成绩册顶部选择「AI 批改参考代码」来自哪个实验任务（仅教师可见，学生端不返回） */
+function renderAiRefSelect() {
+  const sel = $('#gradeAiRef');
+  if (!sel) return;
+  const opts = ['<option value="">自动匹配本实验的已发布任务</option>'];
+  for (const t of aiTasks) {
+    opts.push(`<option value="${t.id}">${esc(t.title || ('任务#' + t.id))}${t.hasAiRef ? ' ★含参考代码/要点' : '（无参考代码）'}${t.published ? '' : ' · 草稿'}</option>`);
+  }
+  sel.innerHTML = opts.join('');
+  sel.value = aiRefAssignmentId;
+  if (sel.value !== aiRefAssignmentId) aiRefAssignmentId = '';
 }
 
 /* ---------------- 成绩构成编辑 ---------------- */
@@ -317,7 +340,7 @@ async function aiBatch(item) {
   while (!done) {
     let r;
     try {
-      r = await api('/api/grade/ai-suggest-batch', { method: 'POST', body: { stageKey: activeStage, itemKey: item.key, offset, limit: 6 } });
+      r = await api('/api/grade/ai-suggest-batch', { method: 'POST', body: { stageKey: activeStage, itemKey: item.key, offset, limit: 6, assignmentId: aiRefAssignmentId } });
     } catch (e) { if (prog) prog.textContent = '批量评分失败：' + e.message; return; }
     const got = r.rows || [];
     rows.push(...got);
@@ -376,7 +399,7 @@ async function onAiClick(e) {
   const stage = (scheme.stages || []).find(s => s.key === activeStage);
   btn.disabled = true; btn.textContent = '…';
   try {
-    const r = await api('/api/grade/ai-suggest', { method: 'POST', body: { userId, itemKey, stageKey: activeStage } });
+    const r = await api('/api/grade/ai-suggest', { method: 'POST', body: { userId, itemKey, stageKey: activeStage, assignmentId: aiRefAssignmentId } });
     modal('AI 评分建议', `
       <p><b>${escapeAttr(r.itemTitle || '')}</b>　建议分：<span class="ai-score">${r.score}</span> / 100</p>
       <p class="small"><b>依据：</b>${escapeAttr(r.reason || '（无）')}</p>
