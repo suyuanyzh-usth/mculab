@@ -2908,6 +2908,25 @@ route('POST', '/api/admin/backup/upload', async (req, res) => {
   sendJSON(res, 200, { ok: true, name, bytes, append: b.append === true });
 });
 
+/**
+ * 轻量数据摘要：供单位服务器监测进程判断"云端与单位库是否一致"，
+ * 数据一致时跳过 260MB 全库导出与恢复，避免每次重启动后无谓重复同步。
+ */
+route('GET', '/api/admin/data-digest', async (req, res) => {
+  const u = requireRole(req, res, 'teacher'); if (!u) return;
+  const tables = ['users', 'students', 'submissions', 'reports', 'problems', 'assignments', 'assignment_events',
+    'bank_items', 'grade_scores', 'grade_scheme', 'attempts', 'questions', 'answers', 'sketches',
+    'events', 'open_problems', 'open_submissions', 'ai_usage', 'settings'];
+  const out = {};
+  for (const t of tables) {
+    try {
+      const r = db.sql.prepare(`SELECT COUNT(*) c, COALESCE(MAX(id),0) m FROM ${t}`).get();
+      out[t] = [r.c, r.m];
+    } catch { out[t] = null; }
+  }
+  sendJSON(res, 200, { tables: out });
+});
+
 route('GET', '/api/admin/backups', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const dir = ensureBackupDir();

@@ -48,6 +48,29 @@ async function getSw(base, withShare = false) {
   } catch { return 'unreachable'; }
 }
 
+async function getDigest(base, withShare = false) {
+  try {
+    const h = { 'Content-Type': 'application/json' };
+    if (withShare) {
+      const r = await fetch(base + '/?sharecode=' + SHARE, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      const ck = (r.headers.getSetCookie ? r.headers.getSetCookie() : []).map(c => c.split(';')[0]).join('; ');
+      h.Cookie = ck;
+    }
+    const lg = await fetch(base + '/api/auth/login', {
+      method: 'POST', headers: h, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ username: 'teacher', password: 'yangzhou123' })
+    });
+    const j = await lg.json();
+    if (!j.token) return null;
+    const r = await fetch(base + '/api/admin/data-digest', {
+      headers: { ...h, 'x-mculab-token': j.token }, signal: AbortSignal.timeout(8000)
+    });
+    if (!r.ok) return null;   // 老版本服务端尚无摘要接口
+    const d = await r.json();
+    return JSON.stringify(d.tables || {});
+  } catch { return null; }
+}
+
 log('监测启动：每 20 秒探测 ' + UNIT + '，连通即自动同步');
 let lastDown = '';
 for (;;) {
@@ -65,7 +88,12 @@ for (;;) {
     await new Promise(r => setTimeout(r, 60_000));
     continue;
   }
-  log(`单位服务器已连通且版本一致（${cSw}），执行数据同步…`);
+  const uDig = await getDigest(UNIT), cDig = await getDigest(CLOUD, true);
+  if (uDig && cDig && uDig === cDig) {
+    log(`已完全一致（${cSw}，数据摘要一致），监测进程结束`);
+    break;
+  }
+  log(`单位服务器已连通且版本一致（${cSw}），数据有差异，执行数据同步…`);
   if (locked()) {
     log('检测到 5 分钟内的同步锁，跳过本轮避免并发');
     await new Promise(r => setTimeout(r, 60_000));
