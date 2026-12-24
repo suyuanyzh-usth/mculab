@@ -2803,15 +2803,25 @@ route('POST', '/api/admin/restore', async (req, res) => {
   });
 });
 
+/*
+ * 备份快照上传：支持 append 分片追加。
+ * 数据库随报告图片与录屏帧增长后，单份 gzip 快照可达数十 MB，
+ * 超过 readJSON 的 8MB 单次请求上限；分片按 4 的倍数切 base64 依次追加，
+ * 拼出的仍是完整的单一 gzip 流，restore 端无需改动。
+ */
 route('POST', '/api/admin/backup/upload', async (req, res) => {
   const u = requireRole(req, res, 'teacher'); if (!u) return;
   const b = await readJSON(req);
   const name = String(b.name || '').replace(/[^\w.\-]/g, '').slice(0, 80);
   const data = String(b.dataBase64 || '');
   if (!/\.(json|gz)$/.test(name) || data.length < 64) return sendJSON(res, 400, { error: '参数不合法' });
-  fs.writeFileSync(path.join(ensureBackupDir(), name), Buffer.from(data, 'base64'));
-  db.logEvent(u.id, 'backup_upload', { name, bytes: Math.round(data.length * 0.75) });
-  sendJSON(res, 200, { ok: true, name, bytes: Math.round(data.length * 0.75) });
+  const fp = path.join(ensureBackupDir(), name);
+  const buf = Buffer.from(data, 'base64');
+  if (b.append === true) fs.appendFileSync(fp, buf);
+  else fs.writeFileSync(fp, buf);
+  const bytes = Math.round(data.length * 0.75);
+  if (b.append !== true) db.logEvent(u.id, 'backup_upload', { name, bytes });
+  sendJSON(res, 200, { ok: true, name, bytes, append: b.append === true });
 });
 
 route('GET', '/api/admin/backups', async (req, res) => {

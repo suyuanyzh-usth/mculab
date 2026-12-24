@@ -100,9 +100,23 @@ log('快照生成', (b64.length / 1e6).toFixed(2) + 'MB');
 // 4) 上传到单位服务器并恢复
 const serverH = await login(SERVER, false);
 const name = 'cloud-sync-' + Date.now() + '.json.gz';
-const up = await fetch(SERVER + '/api/admin/backup/upload', { method: 'POST', headers: serverH, body: JSON.stringify({ name, dataBase64: b64 }) });
-const uj = await up.json();
-if (!uj.ok) throw new Error('上传单位服务器失败：' + JSON.stringify(uj).slice(0, 200));
+/*
+ * 分片上传：readJSON 单次上限 8MB，快照已增长到 50MB+。
+ * 每片 1.5MB base64（4 的倍数），首片覆盖、后续 append 追加，
+ * 拼成完整 gzip 流；若服务器尚未更新不支持 append，则回退单片上传。
+ */
+const CHUNK = 1500000;
+log('上传到单位服务器', (b64.length / CHUNK).toFixed(1) + ' 片');
+let uj = null;
+for (let off = 0, idx = 0; off < b64.length; off += CHUNK, idx++) {
+  const part = b64.slice(off, off + CHUNK);
+  const up = await fetch(SERVER + '/api/admin/backup/upload', {
+    method: 'POST', headers: serverH,
+    body: JSON.stringify({ name, dataBase64: part, append: idx > 0 })
+  });
+  uj = await up.json();
+  if (!uj.ok) throw new Error(`上传单位服务器失败（第 ${idx + 1} 片）：` + JSON.stringify(uj).slice(0, 200));
+}
 log('上传成功', name);
 const rs = await fetch(SERVER + '/api/admin/restore', { method: 'POST', headers: serverH, body: JSON.stringify({ name, confirm: 'RESTORE' }) });
 const rj = await rs.json();

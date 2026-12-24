@@ -60,7 +60,12 @@ for (;;) {
   }
   lastDown = '';
   const uSw = await getSw(UNIT), cSw = await getSw(CLOUD, true);
-  log(`单位服务器已连通：单位 ${uSw} / 云端 ${cSw}，执行自动同步…`);
+  if (uSw !== cSw) {
+    log(`单位服务器已连通但代码版本落后（单位 ${uSw} / 云端 ${cSw}），等待服务器 cron 自动拉取新代码…`);
+    await new Promise(r => setTimeout(r, 60_000));
+    continue;
+  }
+  log(`单位服务器已连通且版本一致（${cSw}），执行数据同步…`);
   if (locked()) {
     log('检测到 5 分钟内的同步锁，跳过本轮避免并发');
     await new Promise(r => setTimeout(r, 60_000));
