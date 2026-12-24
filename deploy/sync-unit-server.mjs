@@ -74,8 +74,9 @@ if (stat.users < 100 || stat.submissions < 300 || stat.students < 50) {
 const SNAP_TABLES = [
   ['submissions', 'SELECT id,user_id,problem_id,code,schematic,report,revision,summary,status,score,comment,graded_at,graded_by,returned_at,return_reason,submitted_at,updated_at FROM submissions'],
   ['grade_scores', 'SELECT * FROM grade_scores'], ['grade_scheme', 'SELECT * FROM grade_scheme'],
-  ['problems', 'SELECT id,chapter,title,statement,starter,starter_draft,preset,published,edited,preset_data,preset_draft FROM problems'],
+  ['problems', 'SELECT id,chapter,title,statement,starter,starter_draft,preset,published,edited,preset_data,preset_draft,show_preset,show_code,show_schematic FROM problems'],
   ['open_problems', 'SELECT * FROM open_problems'], ['open_answers', 'SELECT * FROM open_answers'],
+  ['ai_usage', 'SELECT * FROM ai_usage'],
   ['bank_items', 'SELECT * FROM bank_items'], ['roster', 'SELECT * FROM roster'],
   ['assignments', 'SELECT * FROM assignments'], ['assignment_events', 'SELECT * FROM assignment_events'],
   ['attempts', 'SELECT * FROM attempts'], ['questions', 'SELECT * FROM questions'],
@@ -88,7 +89,7 @@ const safe = (sql) => { try { return db.prepare(sql).all(); } catch { return [];
 const snap = {
   exportedAt: new Date().toISOString(),
   users: safe("SELECT id,username,role,name,class_name,student_no,active,must_change_pwd,pwd_salt,pwd_hash,created_at,last_login FROM users WHERE role='student'"),
-  teachers: safe("SELECT username,pwd_salt,pwd_hash,name,must_change_pwd FROM users WHERE role='teacher'"),
+  teachers: safe("SELECT id,username,role,name,class_name,student_no,active,must_change_pwd,pwd_salt,pwd_hash,created_at,last_login FROM users WHERE role='teacher'"),
   stats: stat
 };
 for (const [t, sql] of SNAP_TABLES) snap[t] = safe(sql);

@@ -2786,7 +2786,8 @@ const SNAP_TABLES = [
   ['reports', 'SELECT * FROM reports'],
   ['open_submissions', 'SELECT * FROM open_submissions'],
   ['kb_docs', 'SELECT * FROM kb_docs'],
-  ['teacher_invites', 'SELECT * FROM teacher_invites']
+  ['teacher_invites', 'SELECT * FROM teacher_invites'],
+  ['ai_usage', 'SELECT * FROM ai_usage']
 ];
 function exportSnapshotNow() {
   const out = { exportedAt: new Date().toISOString(), users: [], stats: {} };
@@ -2847,15 +2848,26 @@ route('POST', '/api/admin/restore', async (req, res) => {
      * 没有某个教师，也不会把当前唯一的管理员删掉。
      */
     if (Array.isArray(snap.teachers)) {
-      let tn = 0;
+      let tn = 0, added = 0;
       for (const t of snap.teachers) {
         try {
           const r = db.sql.prepare('UPDATE users SET pwd_salt=?, pwd_hash=?, name=?, must_change_pwd=? WHERE username=? AND role=?')
             .run(t.pwd_salt ?? null, t.pwd_hash ?? null, t.name ?? null, t.must_change_pwd ?? 0, t.username, 'teacher');
           if (r.changes) tn++;
+          // 云端新增教师账号若目标环境缺，按快照补建（保留本地已有教师，不删除）
+          const exists = db.sql.prepare("SELECT 1 FROM users WHERE username=? AND role='teacher'").get(t.username);
+          if (!exists) {
+            db.sql.prepare(`INSERT INTO users (id,username,role,name,class_name,student_no,active,must_change_pwd,pwd_salt,pwd_hash,created_at,last_login)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(t.id ?? null, t.username, 'teacher', t.name ?? null, t.class_name ?? '', t.student_no ?? '',
+                t.active ?? 1, t.must_change_pwd ?? 0, t.pwd_salt ?? null, t.pwd_hash ?? null,
+                t.created_at ?? nowLocal(), t.last_login ?? '');
+            added++;
+          }
         } catch { }
       }
       report.teachers = tn;
+      report.teachersAdded = added;
     }
     db.sql.exec('DELETE FROM grade_scores');
     db.sql.exec('DELETE FROM submissions');

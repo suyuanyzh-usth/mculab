@@ -67,7 +67,10 @@ async function getDigest(base, withShare = false) {
     });
     if (!r.ok) return null;   // 老版本服务端尚无摘要接口
     const d = await r.json();
-    return JSON.stringify(d.tables || {});
+    // events 为各环境本地日志（登录/恢复等），ai_usage 含本地调用，不参与权威数据一致性判定
+    const t = { ...(d.tables || {}) };
+    delete t.events; delete t.ai_usage;
+    return JSON.stringify(t);
   } catch { return null; }
 }
 
