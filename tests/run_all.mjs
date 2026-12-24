@@ -24,6 +24,7 @@ const suites = [
   ['draft.test.mjs', '预设只保存不发布草稿流程'],
   ['problem-delete.test.mjs', '删除实验题目与内置题保护'],
   ['publish-persist.test.mjs', '发布状态重启持久化(不被seed覆盖)'],
+  ['publish-switches.test.mjs', '两层独立公开开关与AI参考代码'],
   ['bank-lcd.test.mjs', '题库LCD1602题(接线/结点/显示Welcome)'],
   ['junction-sim.test.mjs', '结点入仿真网表+按键连通性+删线清结点'],
   ['scope-trigger.test.mjs', '示波器触发公式(不越界/40%位置/环绕)'],

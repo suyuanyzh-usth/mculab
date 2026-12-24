@@ -879,6 +879,7 @@ route('POST', '/api/teacher/problems/:id/content', async (req, res, params) => {
     updatedAt: saved.updated_at,
     starter: saved.starter,
     starterDraft: saved.starter_draft,
+    statement: saved.statement,
     presetData: saved.preset_data,
     presetDraft: saved.preset_draft,
     published: saved.published !== 0
@@ -2106,10 +2107,12 @@ route('POST', '/api/teacher/assignments', async (req, res) => {
     return sendJSON(res, 400, { error: '开始时间不能晚于结束时间' });
   }
   const published = b.published ? 1 : 0;
-  const showCode = b.showCode === false ? 0 : 1;
-  const showSchematic = b.showSchematic === false ? 0 : 1;
-  const aiRefCode = String(b.aiRefCode || '').slice(0, 200000);
-  const aiRubric = String(b.aiRubric || '').slice(0, 20000);
+  const old = b.id ? db.sql.prepare('SELECT * FROM assignments WHERE id=?').get(Number(b.id)) : null;
+  // 未传的字段保留原值（与题库保存一致），避免局部更新把 AI 参考或公开开关意外清空
+  const showCode = b.showCode != null ? (b.showCode ? 1 : 0) : (old?.show_code ?? 1);
+  const showSchematic = b.showSchematic != null ? (b.showSchematic ? 1 : 0) : (old?.show_schematic ?? 1);
+  const aiRefCode = b.aiRefCode != null ? String(b.aiRefCode).slice(0, 200000) : (old?.ai_ref_code || '');
+  const aiRubric = b.aiRubric != null ? String(b.aiRubric).slice(0, 20000) : (old?.ai_rubric || '');
   if (b.id) {
     db.sql.prepare(`UPDATE assignments SET problem_id=?, title=?, requirement=?, start_at=?, end_at=?, published=?,
       show_code=?, show_schematic=?, ai_ref_code=?, ai_rubric=? WHERE id=?`)
