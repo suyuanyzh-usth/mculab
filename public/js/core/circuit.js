@@ -122,6 +122,17 @@ export const DEVICE_DEFS = {
     pins: [p('+', 1, 0, 0, 'left'), p('-', 2, 3, 0, 'right')],
     props: { farad: 10e-6, text: '10µF' }
   },
+  /*
+   * 可调电容（可变电容）：两端 1/2，电容量可在 0~100% 间连续调节。
+   * 样式与滑动变阻器一致：电容极板 + 斜向调节箭头 + 可拖拽百分比条。
+   * pct 为调节位置（0~100%），有效容值 = farad × pct / 100（用于标注与教学讨论）。
+   * 平台仿真按逻辑电平建模，容值不参与模拟量计算（与普通电容一致）。
+   */
+  capvar: {
+    label: '可调电容', category: 'passive', w: 8, h: 5,
+    pins: [p('1', 1, 0, 2, 'left'), p('2', 2, 8, 2, 'right')],
+    props: { farad: 100e-12, pct: 50, text: '100pF 50%' }
+  },
   inductor: {
     label: '电感', category: 'passive', w: 4, h: 2,
     pins: [p('1', 1, 0, 0, 'left'), p('2', 2, 4, 0, 'right')],
@@ -564,7 +575,7 @@ export const CATEGORIES = [
 export const PORT_PREFIX = {
   mcu: '', mcu51: '', mcu12c5a: '',
   resistor: 'R', resistor_net: 'RN', resistor_s: 'R', pot: 'RV',
-  capacitor: 'C', capacitor_pol: 'C', inductor: 'L', crystal: 'XTAL',
+  capacitor: 'C', capacitor_pol: 'C', capvar: 'CV', inductor: 'L', crystal: 'XTAL',
   led: 'LED', led_s: 'LED', diode: 'D', zener: 'DZ',
   seg7: 'SEG', seg7_ca: 'SEG', seg7x4: 'SEG',
   buzzer: 'BUZ', buzzer_passive: 'BUZ', speaker: 'SPK',

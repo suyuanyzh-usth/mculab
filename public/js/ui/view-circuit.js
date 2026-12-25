@@ -938,11 +938,12 @@ function bindCanvas() {
   });
 
   /**
-   * 拖动滑动变阻器百分比条：用轨道的屏幕变换把鼠标位置换算到元件局部坐标，
-   * 得到 0~100 的百分比，直接改这一只元件的 DOM（不整图重绘，拖拽才跟手），
+   * 拖动可调元件（滑动变阻器 pot / 可调电容 capvar）的百分比条：
+   * 用轨道的屏幕变换把鼠标位置换算到元件局部坐标，得到 0~100 的百分比，
+   * 直接改这一只元件的 DOM（不整图重绘，拖拽才跟手），
    * props 同步更新，松手时由 pointerup 统一记历史。
    */
-  function applyPotDrag(d, e) {
+  function applyVarDrag(d, e) {
     const track = d.track;
     if (!track || !track.ownerSVGElement) return;
     const ctm = track.getScreenCTM();
@@ -954,22 +955,28 @@ function bindCanvas() {
     if (!(w > 0)) return;
     let pct = Math.round((local.x - x0) / w * 100);
     pct = Math.max(0, Math.min(100, pct));
-    const part = sch.parts.find(x => x.id === d.potId);
+    const part = sch.parts.find(x => x.id === d.varId);
     if (!part) return;
     if (part.props.pct === pct) return;
     part.props.pct = pct;
     const armX = x0 + w * pct / 100;
-    const q = (role) => root.querySelector(`[data-pot="${d.potId}"][data-pot-role="${role}"]`);
+    const q = (role) => root.querySelector(`[data-${d.varAttr}="${d.varId}"][data-${d.varAttr}-role="${role}"]`);
     const arm = q('arm'), arrow = q('arrow'), knob = q('knob'), label = q('label');
     if (arm) { arm.setAttribute('x1', armX); arm.setAttribute('x2', armX); }
     if (arrow) {
       const ry = g2pLocal(part.y + part.def.pins[0].dy);
-      arrow.setAttribute('d', `M${armX-5},${ry-15} L${armX+5},${ry-15} L${armX},${ry-8} Z`);
+      if (part.type === 'capvar') {
+        const cx = g2pLocal(part.x) + g2pLocal(part.w) / 2;
+        arrow.setAttribute('d', `M${armX + 10},${ry - 24} L${cx + 4},${ry - 10} M${cx + 4},${ry - 10} l6,-2 l-2,6 z`);
+      } else {
+        arrow.setAttribute('d', `M${armX-5},${ry-15} L${armX+5},${ry-15} L${armX},${ry-8} Z`);
+      }
     }
     if (knob) knob.setAttribute('x', armX - 5);
     if (label) {
       // props.text 可能自带旧百分比（如 "1kΩ 50%"），去掉尾部百分号再拼当前值，避免出现两个百分比
-      const base = String(part.props.text || formatOhmLocal(part.props.ohm)).replace(/\s*\d+%\s*$/, '').trim();
+      const base = String(part.props.text || (part.type === 'capvar' ? formatFaradLocal(part.props.farad) : formatOhmLocal(part.props.ohm)))
+        .replace(/\s*\d+%\s*$/, '').trim();
       label.textContent = base + ' ' + pct + '%';
     }
     d.moved = true;
@@ -981,6 +988,14 @@ function bindCanvas() {
     if (n >= 1e6) return t(n / 1e6) + 'MΩ';
     if (n >= 1e3) return t(n / 1e3) + 'kΩ';
     return t(n) + 'Ω';
+  }
+  function formatFaradLocal(v) {
+    const n = Number(v); if (!isFinite(n) || n <= 0) return '?F';
+    const t = (x) => String(Math.round(x * 100) / 100);
+    if (n >= 1e-3) return t(n * 1e3) + 'mF';
+    if (n >= 1e-6) return t(n * 1e6) + 'µF';
+    if (n >= 1e-9) return t(n * 1e9) + 'nF';
+    return t(n * 1e12) + 'pF';
   }
 
   svg.addEventListener('pointerdown', (e) => {
@@ -1006,21 +1021,22 @@ function bindCanvas() {
       return;
     }
 
-    /* ---- 滑动变阻器：点/拖百分比条（优先于元件选中与连线） ---- */
-    const potEl = up('[data-pot]');
-    if (potEl) {
+    /* ---- 可调元件（滑动变阻器 / 可调电容）：点/拖百分比条（优先于元件选中与连线） ---- */
+    const varEl = up('[data-var],[data-pot]');
+    if (varEl) {
       e.preventDefault();
       e.stopPropagation();
-      const pid = potEl.dataset.pot;
-      const part = sch.parts.find(x => x.id === pid);
+      const varAttr = varEl.dataset.var !== undefined ? 'var' : 'pot';
+      const vid = varEl.dataset[varAttr];
+      const part = sch.parts.find(x => x.id === vid);
       if (!part) return;
-      const track = root.querySelector(`[data-pot="${pid}"][data-pot-role="track"]`);
-      const knob = root.querySelector(`[data-pot="${pid}"][data-pot-role="knob"]`);
+      const track = root.querySelector(`[data-${varAttr}="${vid}"][data-${varAttr}-role="track"]`);
+      const knob = root.querySelector(`[data-${varAttr}="${vid}"][data-${varAttr}-role="knob"]`);
       drag = {
-        mode: 'pot', potId: pid, track, knob, moved: false,
-        partId: pid, origPct: Number(part.props?.pct ?? 50)
+        mode: 'var', varAttr, varId: vid, track, knob, moved: false,
+        partId: vid, origPct: Number(part.props?.pct ?? 50)
       };
-      applyPotDrag(drag, e);
+      applyVarDrag(drag, e);
       svg.setPointerCapture(e.pointerId);
       return;
     }
@@ -1331,7 +1347,7 @@ function bindCanvas() {
 
   svg.addEventListener('pointermove', (e) => {
     if (!drag) { onCanvasHover(e); return; }
-    if (drag.mode === 'pot') { applyPotDrag(drag, e); return; }
+    if (drag.mode === 'var') { applyVarDrag(drag, e); return; }
     if (drag.mode === 'pan') {
       const dx = e.clientX - drag.px, dy = e.clientY - drag.py;
       const k = vb.w / (svg.clientWidth || 1);
@@ -1711,6 +1727,7 @@ const PROP_SCHEMA = {
   resistor_net: { key: 'ohm', label: '单路阻值', fmt: fmtOhm, ex: '1k / 10k' },
   capacitor: { key: 'farad', label: '容值', fmt: fmtFarad, ex: '30p / 100n / 10u' },
   capacitor_pol: { key: 'farad', label: '容值', fmt: fmtFarad, ex: '10u / 100u' },
+  capvar: { key: 'farad', label: '最大容值', fmt: fmtFarad, ex: '30p / 100p / 10u' },
   inductor: { key: 'henry', label: '电感', fmt: fmtHenry, ex: '1m / 10u' },
   crystal: { key: 'hz', label: '频率', fmt: fmtHz, ex: '12M / 11.0592M' },
   led: { key: 'vf', label: '正向压降 (V)', fmt: v => v + 'V', ex: '1.8' },
@@ -1789,16 +1806,20 @@ function editPartProps(part) {
   }
 
   /*
-   * 滑动变阻器：总阻值由上面的 schema 提供（总阻值 ohm），这里补百分比。
+   * 可调元件（滑动变阻器 / 可调电容）：总量由上面的 schema 提供，这里补百分比。
    * 用一个数字框（0~100）直接设定，拖动画布上的蓝色滑块则可以实时调整。
    */
-  if (part.type === 'pot') {
-    const lab = el('label', {}, ['滑臂位置（0~100%，也可在画布上直接拖动蓝色滑块）']);
+  if (part.type === 'pot' || part.type === 'capvar') {
+    const lab = el('label', {}, [
+      (part.type === 'pot' ? '滑臂位置' : '调节比例') + '（0~100%，也可在画布上直接拖动蓝色滑块）'
+    ]);
     const inp = el('input', { class: 'input', type: 'number', min: '0', max: '100', step: '1',
       value: String(part.props.pct ?? 50), placeholder: '0~100' });
     inputs.__pct = inp; lab.append(inp); wrap.append(lab);
     wrap.append(el('div', { class: 'props-note',
-      text: '有效阻值 = 总阻值 × 百分比。例如 1kΩ 调到 50% 时，滑动端相对一端的阻值约为 500Ω（用于标注与教学讨论）。' }));
+      text: part.type === 'pot'
+        ? '有效阻值 = 总阻值 × 百分比。例如 1kΩ 调到 50% 时，滑动端相对一端的阻值约为 500Ω（用于标注与教学讨论）。'
+        : '有效容值 = 最大容值 × 百分比。例如 100pF 调到 50% 时约为 50pF（用于标注与教学讨论）。' }));
   }
   /* 排阻：单路阻值由 schema 提供，这里补「电阻数量」（2~16），图上的引脚数随数量更新。 */
   if (part.type === 'resistor_net') {
@@ -1991,7 +2012,7 @@ function applyProps(part, inputs, schema) {
   if (inputs.__color) part.props.color = inputs.__color.value;
   if (inputs.__pct) {
     const v = Number(inputs.__pct.value);
-    if (!isFinite(v) || v < 0 || v > 100) { toast('滑臂百分比需在 0~100 之间', 'err'); return false; }
+    if (!isFinite(v) || v < 0 || v > 100) { toast('调节百分比需在 0~100 之间', 'err'); return false; }
     part.props.pct = Math.round(v);
   }
   if (inputs.__count) {

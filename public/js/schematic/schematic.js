@@ -49,6 +49,16 @@ function fmtOhmLocal(v) {
   if (n >= 1e3) return t(n / 1e3) + 'kΩ';
   return t(n) + 'Ω';
 }
+/** 渲染层把法拉值格式化为简短标注（与 view-circuit 的 fmtFarad 同口径） */
+function fmtFaradLocal(v) {
+  const n = Number(v);
+  if (!isFinite(n) || n <= 0) return '?F';
+  const t = (x) => String(Math.round(x * 100) / 100);
+  if (n >= 1e-3) return t(n * 1e3) + 'mF';
+  if (n >= 1e-6) return t(n * 1e6) + 'µF';
+  if (n >= 1e-9) return t(n * 1e9) + 'nF';
+  return t(n * 1e12) + 'pF';
+}
 
 let _idSeq = 1;
 export const newId = (prefix = 'c') => `${prefix}${(_idSeq++).toString(36)}${Date.now().toString(36).slice(-4)}`;
@@ -1791,6 +1801,35 @@ export function renderPart(part, sim, sch) {
         <rect x="${knobX-5}" y="${trackY-8}" width="10" height="16" rx="2" fill="#1a73e8" stroke="#0c4fa3" stroke-width="1" data-pot="${esc(part.id)}" data-pot-role="knob" style="cursor:ew-resize"/>
       </g>
       <text data-pot="${esc(part.id)}" data-pot-role="label" x="${X + W/2}" y="${Y - 4}" text-anchor="middle" font-size="8" font-weight="600" fill="#5a6474">${esc(ohmTxt)}</text>`;
+      break;
+    }
+    case 'capvar': {
+      /*
+       * 可调电容：平行极板 + 斜向调节箭头 + 百分比拖拽条（交互与滑动变阻器一致）。
+       * 箭头起点随 pct 沿轨道移动并始终指向极板，底部蓝滑块同步；
+       * 交互元素带 data-var / data-var-role，view-circuit 用 CTM 逆变换换算百分比，
+       * 因此元件旋转后仍可正确拖动。文字水平不倒，符号随 rot。
+       */
+      const pct = Math.max(0, Math.min(100, Number(part.props?.pct ?? 50)));
+      const capBase = String(part.props?.text || fmtFaradLocal(part.props?.farad)).replace(/\s*\d+%\s*$/, '').trim();
+      const capTxt = capBase + ' ' + pct + '%';
+      const ry = Y + g2p(2);                       // 电气轴（引脚 1/2 的 dy=2）
+      const cx = X + W / 2;                        // 极板中心
+      const trackY = Y + H - 9;                    // 拖拽条中心
+      const trackX0 = X + 8, trackW = W - 16;
+      const armX = trackX0 + trackW * pct / 100;
+      const knobX = armX;
+      const arrowPath = `M${armX + 10},${ry - 24} L${cx + 4},${ry - 10} M${cx + 4},${ry - 10} l6,-2 l-2,6 z`;
+      body = `<g ${rot}>
+        <line x1="${X}" y1="${ry}" x2="${cx - 4}" y2="${ry}" stroke="#5a6474" stroke-width="1.6"/>
+        <line x1="${cx - 4}" y1="${ry - 12}" x2="${cx - 4}" y2="${ry + 12}" stroke="#3a4250" stroke-width="2.6"/>
+        <line x1="${cx + 4}" y1="${ry - 12}" x2="${cx + 4}" y2="${ry + 12}" stroke="#3a4250" stroke-width="2.6"/>
+        <line x1="${cx + 4}" y1="${ry}" x2="${X + W}" y2="${ry}" stroke="#5a6474" stroke-width="1.6"/>
+        <path data-var="${esc(part.id)}" data-var-role="arrow" d="${arrowPath}" fill="#b06000" stroke="#b06000" stroke-width="1.6" stroke-linejoin="round"/>
+        <rect x="${trackX0}" y="${trackY-3}" width="${trackW}" height="6" rx="3" fill="#d7dce5" stroke="#9aa3b2" stroke-width="0.8" data-var="${esc(part.id)}" data-var-role="track" style="cursor:pointer"/>
+        <rect x="${knobX-5}" y="${trackY-8}" width="10" height="16" rx="2" fill="#1a73e8" stroke="#0c4fa3" stroke-width="1" data-var="${esc(part.id)}" data-var-role="knob" style="cursor:ew-resize"/>
+      </g>
+      <text data-var="${esc(part.id)}" data-var-role="label" x="${X + W/2}" y="${Y - 4}" text-anchor="middle" font-size="8" font-weight="600" fill="#5a6474">${esc(capTxt)}</text>`;
       break;
     }
     case 'resistor': case 'resistor_net': case 'inductor': case 'crystal':
