@@ -3,7 +3,7 @@
  * ------------------------------------------------------------------
  * 归属（2026-12-29 起）：仅用于团队支路（main / 协作项目），个人支路不得执行。
  * 口径：团队支路中单位服务器与公共云平台权威相同，任一方变化自动同步到另一方；
- *       本脚本只实现「云 → 单位」单方向，公共云平台发布后需补齐「单位 → 云」反向自动同步。
+ *       本脚本只实现「公共云平台 → 单位」单方向，「单位 → 公共云平台」反向自动同步待补齐。
  * 为什么需要它：云平台与单位服务器是两套独立 SQLite，代码靠 git push + 服务器 cron 同步，
  * 但数据不会自动跟上。本脚本从云平台实时导出权威库 → 生成快照 → 上传到单位服务器 →
  * 恢复 → 校验，确保单位服务器数据始终等于云平台。
@@ -19,8 +19,8 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const CLOUD = 'https://mcu-lab-00765.app.workbuddy.host';
-const SHARE = '66BKSCXL7J';
+const CLOUD = 'https://mculab-team-cloud.app.workbuddy.host';
+const SHARE = 'IF2ZFGFL7T';
 const SERVER = 'http://10.119.200.59:8080';
 const USER = 'teacher', PASS = 'yangzhou123';
 const TMP = path.join(os.tmpdir(), 'mculab-sync-' + Date.now() + '.db');
