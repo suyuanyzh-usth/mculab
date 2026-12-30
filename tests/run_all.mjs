@@ -37,7 +37,8 @@ const suites = [
   ['varcap.test.mjs', '可调电容器件'],
   ['circuit-edit.test.mjs', '编辑交互不变量(端子/移动导线)'],
   ['device-update.test.mjs', '器件更新(端子对齐/LCD/排阻)'],
-  ['network.test.mjs', '网络适应性（gzip/304/PWA/反代感知）']
+  ['network.test.mjs', '网络适应性（gzip/304/PWA/反代感知）'],
+  ['settings-restore.test.mjs', '快照恢复携带 settings（AI 配置/名单/发布开关）']
 ];
 
 console.log('================================================================');

@@ -2884,6 +2884,19 @@ route('POST', '/api/admin/restore', async (req, res) => {
         report[table] = ins(table, snap[table]);
       }
     }
+    /*
+     * 设置项必须随快照一起迁移：AI 大模型配置（含服务端密钥）、名单快照、发布开关等
+     * 都存在 settings 表，漏掉会让新环境恢复后数据回来了、设置仍是默认值。
+     * 用 INSERT OR REPLACE 而非先 DELETE，保留被快照脱敏规则排除的密钥项。
+     */
+    if (Array.isArray(snap.settings)) {
+      const st = db.sql.prepare('INSERT OR REPLACE INTO settings (key,value) VALUES (?,?)');
+      let n = 0;
+      for (const r of snap.settings) {
+        if (r && typeof r.key === 'string') { st.run(r.key, r.value == null ? '' : String(r.value)); n++; }
+      }
+      report.settings = n;
+    }
     db.sql.exec('COMMIT');
     report.fk_restored = true;
   } catch (e) {
